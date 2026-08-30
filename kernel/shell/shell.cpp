@@ -4,6 +4,7 @@
 
 #include "shell/printk.hpp"
 #include "input/readline.hpp"
+#include "interrupt/timer.hpp"
 
 namespace {
 
@@ -41,7 +42,7 @@ void PrintPrompt() {
 }
 
 void CmdHelp(const char* /*args*/) {
-  printk("commands: help clear echo\n");
+  printk("commands: help clear echo uptime\n");
 }
 
 void CmdClear(const char* /*args*/) {
@@ -58,6 +59,10 @@ void CmdEcho(const char* args) {
   printk("%s\n", args);
 }
 
+void CmdUptime(const char* /*args*/) {
+  printk("ticks: %u\n", static_cast<unsigned>(TimerGetTicks()));
+}
+
 using CommandHandler = void (*)(const char* args);
 
 struct Command {
@@ -70,6 +75,7 @@ const Command commands[] = {
     {"clear", CmdClear},
     {"clean", CmdClear},
     {"echo", CmdEcho},
+    {"uptime", CmdUptime},
 };
 
 void Execute(const char* line) {
