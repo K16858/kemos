@@ -35,6 +35,7 @@ KERNEL_OBJS := \
 	$(INTERRUPT_DIR)/interrupt.o \
 	$(INTERRUPT_DIR)/asmfunc.o \
 	$(INTERRUPT_DIR)/pic.o \
+	$(INTERRUPT_DIR)/timer.o \
 	$(INPUT_DIR)/keyboard.o \
 	$(INPUT_DIR)/keyboard_queue.o \
 	$(INPUT_DIR)/readline.o \
@@ -123,6 +124,11 @@ $(INTERRUPT_DIR)/pic.o: $(INTERRUPT_DIR)/pic.cpp devenv/buildenv.sh
 	@bash -c "source devenv/buildenv.sh && \
 		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
 		-c $(INTERRUPT_DIR)/pic.cpp -o $(INTERRUPT_DIR)/pic.o"
+
+$(INTERRUPT_DIR)/timer.o: $(INTERRUPT_DIR)/timer.cpp devenv/buildenv.sh
+	@bash -c "source devenv/buildenv.sh && \
+		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
+		-c $(INTERRUPT_DIR)/timer.cpp -o $(INTERRUPT_DIR)/timer.o"
 
 $(INTERRUPT_DIR)/asmfunc.o: $(INTERRUPT_DIR)/asmfunc.asm
 	@nasm -f elf64 -o $(INTERRUPT_DIR)/asmfunc.o $(INTERRUPT_DIR)/asmfunc.asm

@@ -39,3 +39,8 @@ void EnableKeyboardInterrupt() {
   IoOut8(kPic1Data, 0xfd);
   IoOut8(kPic2Data, 0xff);
 }
+
+void EnableTimerInterrupt() {
+  IoOut8(kPic1Data, 0xfc);
+  IoOut8(kPic2Data, 0xff);
+}

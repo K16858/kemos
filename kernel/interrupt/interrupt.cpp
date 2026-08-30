@@ -76,6 +76,8 @@ void SetupInterrupt(Console* console) {
 
   SetIDTEntry(idt[kInterruptVectorNumber], MakeAttr(14, 0),
               reinterpret_cast<uint64_t>(IntHandlerInt40), GetCS());
+  SetIDTEntry(idt[kInterruptVectorIRQ0], MakeAttr(14, 0),
+              reinterpret_cast<uint64_t>(IntHandlerTimer), GetCS());
   SetIDTEntry(idt[kInterruptVectorIRQ1], MakeAttr(14, 0),
               reinterpret_cast<uint64_t>(IntHandlerKeyboard), GetCS());
   LoadIDT(sizeof(idt) - 1, reinterpret_cast<void*>(idt));
