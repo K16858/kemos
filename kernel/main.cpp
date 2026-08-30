@@ -9,6 +9,7 @@
 #include "input/readline.hpp"
 #include "interrupt/interrupt.hpp"
 #include "interrupt/pic.hpp"
+#include "interrupt/timer.hpp"
 #include "shell/printk.hpp"
 #include "shell/shell.hpp"
 
@@ -43,12 +44,14 @@ extern "C" void KernelMain(const FrameBufferConfig& frame_buffer_config) {
 
   InitializePIC();
   InitializeKeyboard();
+  InitializeTimer();
   SetKeyListener(ReadLinePushChar);
   InitializeShell(&console);
   __asm__("sti");
 
   while (1) {
     __asm__("hlt");
+    TimerPoll();
     KeyboardPoll();
     ShellPoll();
   }
