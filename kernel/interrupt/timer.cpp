@@ -9,8 +9,11 @@ constexpr uint16_t kPitChannel0 = 0x0040;
 constexpr uint16_t kPitCommand = 0x0043;
 constexpr uint32_t kPitBaseFrequency = 1193182;
 constexpr uint32_t kTimerFrequency = 100;
+constexpr uint64_t kCursorBlinkInterval = 50;
 
 volatile uint64_t g_tick = 0;
+Console* g_console = nullptr;
+uint64_t g_last_blink_tick = 0;
 
 void ConfigurePIT() {
   const uint32_t divisor = kPitBaseFrequency / kTimerFrequency;
@@ -34,6 +37,11 @@ void InitializeTimer() {
   EnableTimerInterrupt();
 }
 
+void SetTimerConsole(Console* console) {
+  g_console = console;
+  g_last_blink_tick = g_tick;
+}
+
 uint64_t TimerGetTicks() {
   return g_tick;
 }
@@ -51,4 +59,13 @@ void SleepMs(uint32_t ms) {
   }
 }
 
-void TimerPoll() {}
+void TimerPoll() {
+  if (g_console == nullptr) {
+    return;
+  }
+  if (g_tick - g_last_blink_tick < kCursorBlinkInterval) {
+    return;
+  }
+  g_last_blink_tick = g_tick;
+  g_console->BlinkCursor();
+}

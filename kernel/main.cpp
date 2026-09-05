@@ -45,6 +45,7 @@ extern "C" void KernelMain(const FrameBufferConfig& frame_buffer_config) {
   InitializePIC();
   InitializeKeyboard();
   InitializeTimer();
+  SetTimerConsole(&console);
   SetKeyListener(ReadLinePushChar);
   InitializeShell(&console);
   __asm__("sti");
