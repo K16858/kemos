@@ -42,7 +42,7 @@ void PrintPrompt() {
 }
 
 void CmdHelp(const char* /*args*/) {
-  printk("commands: help clear echo uptime\n");
+  printk("commands: help clear echo uptime sleep\n");
 }
 
 void CmdClear(const char* /*args*/) {
@@ -68,6 +68,36 @@ void CmdUptime(const char* /*args*/) {
          static_cast<unsigned>(ticks));
 }
 
+bool ParseUint(const char* s, unsigned* out) {
+  if (s == nullptr || *s == '\0' || out == nullptr) {
+    return false;
+  }
+  unsigned value = 0;
+  bool found = false;
+  while (*s >= '0' && *s <= '9') {
+    value = value * 10 + static_cast<unsigned>(*s - '0');
+    found = true;
+    ++s;
+  }
+  while (*s == ' ') {
+    ++s;
+  }
+  if (!found || *s != '\0') {
+    return false;
+  }
+  *out = value;
+  return true;
+}
+
+void CmdSleep(const char* args) {
+  unsigned sec = 0;
+  if (!ParseUint(args, &sec)) {
+    printk("usage: sleep <seconds>\n");
+    return;
+  }
+  SleepMs(sec * 1000u);
+}
+
 using CommandHandler = void (*)(const char* args);
 
 struct Command {
@@ -81,6 +111,7 @@ const Command commands[] = {
     {"clean", CmdClear},
     {"echo", CmdEcho},
     {"uptime", CmdUptime},
+    {"sleep", CmdSleep},
 };
 
 void Execute(const char* line) {
