@@ -38,4 +38,17 @@ uint64_t TimerGetTicks() {
   return g_tick;
 }
 
+uint32_t TimerFrequency() {
+  return kTimerFrequency;
+}
+
+void SleepMs(uint32_t ms) {
+  const uint64_t start = g_tick;
+  const uint64_t wait_ticks =
+      (static_cast<uint64_t>(ms) * kTimerFrequency + 999) / 1000;
+  while (g_tick - start < wait_ticks) {
+    __asm__("hlt");
+  }
+}
+
 void TimerPoll() {}
