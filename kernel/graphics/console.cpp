@@ -8,7 +8,8 @@ Console::Console(PixelWriter& writer, const PixelColor& fg_color,
       fg_color_{fg_color},
       bg_color_{bg_color},
       cursor_row_{0},
-      cursor_column_{0} {
+      cursor_column_{0},
+      cursor_visible_{false} {
   for (int row = 0; row < kRows; ++row) {
     for (int col = 0; col < kColumns + 1; ++col) {
       buffer_[row][col] = 0;
@@ -17,6 +18,7 @@ Console::Console(PixelWriter& writer, const PixelColor& fg_color,
 }
 
 void Console::PutString(const char* s) {
+  HideCursor();
   while (*s) {
     if (*s == '\n') {
       NewLine();
@@ -33,7 +35,29 @@ void Console::PutString(const char* s) {
   }
 }
 
+void Console::DrawCursorGlyph(bool show) {
+  if (cursor_column_ >= kColumns) {
+    return;
+  }
+  const PixelColor& color = show ? fg_color_ : bg_color_;
+  WriteAscii(writer_, 8 * cursor_column_, 16 * cursor_row_, '_', color);
+}
+
+void Console::HideCursor() {
+  if (!cursor_visible_) {
+    return;
+  }
+  DrawCursorGlyph(false);
+  cursor_visible_ = false;
+}
+
+void Console::BlinkCursor() {
+  cursor_visible_ = !cursor_visible_;
+  DrawCursorGlyph(cursor_visible_);
+}
+
 void Console::Backspace() {
+  HideCursor();
   if (cursor_column_ == 0) {
     return;
   }
@@ -47,6 +71,7 @@ void Console::Backspace() {
 }
 
 void Console::Clear() {
+  cursor_visible_ = false;
   for (int y = 0; y < 16 * kRows; ++y) {
     for (int x = 0; x < 8 * kColumns; ++x) {
       writer_.Write(x, y, bg_color_);
@@ -62,6 +87,7 @@ void Console::Clear() {
 }
 
 void Console::NewLine() {
+  HideCursor();
   cursor_column_ = 0;
   if (cursor_row_ < kRows - 1) {
     ++cursor_row_;
