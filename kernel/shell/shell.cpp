@@ -60,7 +60,12 @@ void CmdEcho(const char* args) {
 }
 
 void CmdUptime(const char* /*args*/) {
-  printk("ticks: %u\n", static_cast<unsigned>(TimerGetTicks()));
+  const uint64_t ticks = TimerGetTicks();
+  const uint32_t freq = TimerFrequency();
+  const unsigned sec = static_cast<unsigned>(ticks / freq);
+  const unsigned frac = static_cast<unsigned>((ticks % freq) * 100 / freq);
+  printk("uptime: %u.%02u s (%u ticks)\n", sec, frac,
+         static_cast<unsigned>(ticks));
 }
 
 using CommandHandler = void (*)(const char* args);
