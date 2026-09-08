@@ -1,0 +1,7 @@
+-I.
+-std=c++17
+-ffreestanding
+-fno-exceptions
+-fno-rtti
+-mno-red-zone
+-Wall
