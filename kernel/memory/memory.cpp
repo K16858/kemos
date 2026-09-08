@@ -32,37 +32,108 @@ const MemoryMap* GetMemoryMap() {
   return &g_map;
 }
 
+enum {
+  kEfiReserved = 0,
+  kEfiLoaderCode = 1,
+  kEfiLoaderData = 2,
+  kEfiBootServicesCode = 3,
+  kEfiBootServicesData = 4,
+  kEfiRuntimeServicesCode = 5,
+  kEfiRuntimeServicesData = 6,
+  kEfiConventionalMemory = 7,
+  kEfiUnusableMemory = 8,
+  kEfiACPIReclaimMemory = 9,
+  kEfiACPIMemoryNVS = 10,
+  kEfiMemoryMappedIO = 11,
+  kEfiMemoryMappedIOPortSpace = 12,
+  kEfiPalCode = 13,
+  kEfiPersistentMemory = 14,
+};
+
+constexpr unsigned long long kPageSize = 4096;
+
+bool SummarizeMemoryMap(MemoryMapSummary* out) {
+  if (out == nullptr) {
+    return false;
+  }
+  *out = MemoryMapSummary{};
+
+  const MemoryMap* map = GetMemoryMap();
+  if (map == nullptr || map->buffer == nullptr || map->descriptor_size == 0) {
+    return false;
+  }
+
+  const uint8_t* p = static_cast<const uint8_t*>(map->buffer);
+  unsigned i = 0;
+  for (unsigned long long off = 0;
+       off + sizeof(MemoryDescriptor) <= map->map_size;
+       off += map->descriptor_size, ++i) {
+    const MemoryDescriptor* desc =
+        reinterpret_cast<const MemoryDescriptor*>(p + off);
+    const unsigned long long bytes = desc->number_of_pages * kPageSize;
+    switch (desc->type) {
+      case kEfiMemoryMappedIO:
+      case kEfiMemoryMappedIOPortSpace:
+        break;
+      case kEfiConventionalMemory:
+      case kEfiLoaderCode:
+      case kEfiLoaderData:
+      case kEfiBootServicesCode:
+      case kEfiBootServicesData:
+        out->usable += bytes;
+        out->total_ram += bytes;
+        break;
+      case kEfiACPIReclaimMemory:
+      case kEfiACPIMemoryNVS:
+        out->acpi += bytes;
+        out->total_ram += bytes;
+        break;
+      case kEfiRuntimeServicesCode:
+      case kEfiRuntimeServicesData:
+        out->runtime += bytes;
+        out->total_ram += bytes;
+        break;
+      default:
+        out->reserved += bytes;
+        out->total_ram += bytes;
+        break;
+    }
+  }
+  out->descriptors = i;
+  return true;
+}
+
 const char* MemoryTypeName(uint32_t type) {
   switch (type) {
-    case 0:
+    case kEfiReserved:
       return "reserved";
-    case 1:
+    case kEfiLoaderCode:
       return "loader_code";
-    case 2:
+    case kEfiLoaderData:
       return "loader_data";
-    case 3:
+    case kEfiBootServicesCode:
       return "bs_code";
-    case 4:
+    case kEfiBootServicesData:
       return "bs_data";
-    case 5:
+    case kEfiRuntimeServicesCode:
       return "rt_code";
-    case 6:
+    case kEfiRuntimeServicesData:
       return "rt_data";
-    case 7:
+    case kEfiConventionalMemory:
       return "conventional";
-    case 8:
+    case kEfiUnusableMemory:
       return "unusable";
-    case 9:
+    case kEfiACPIReclaimMemory:
       return "acpi_reclaim";
-    case 10:
+    case kEfiACPIMemoryNVS:
       return "acpi_nvs";
-    case 11:
+    case kEfiMemoryMappedIO:
       return "mmio";
-    case 12:
+    case kEfiMemoryMappedIOPortSpace:
       return "mmio_port";
-    case 13:
+    case kEfiPalCode:
       return "pal";
-    case 14:
+    case kEfiPersistentMemory:
       return "persistent";
     default:
       return "unknown";
