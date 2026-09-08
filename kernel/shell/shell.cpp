@@ -5,6 +5,7 @@
 #include "shell/printk.hpp"
 #include "input/readline.hpp"
 #include "interrupt/timer.hpp"
+#include "memory/memory.hpp"
 
 namespace {
 
@@ -42,7 +43,7 @@ void PrintPrompt() {
 }
 
 void CmdHelp(const char* /*args*/) {
-  printk("commands: help clear echo uptime sleep\n");
+  printk("commands: help clear echo uptime sleep memmap\n");
 }
 
 void CmdClear(const char* /*args*/) {
@@ -98,6 +99,25 @@ void CmdSleep(const char* args) {
   SleepMs(sec * 1000u);
 }
 
+void CmdMemmap(const char* /*args*/) {
+  const MemoryMap* map = GetMemoryMap();
+  if (map == nullptr || map->buffer == nullptr || map->descriptor_size == 0) {
+    printk("no memory map\n");
+    return;
+  }
+
+  const uint8_t* p = static_cast<const uint8_t*>(map->buffer);
+  unsigned i = 0;
+  for (unsigned long long off = 0;
+       off + sizeof(MemoryDescriptor) <= map->map_size;
+       off += map->descriptor_size, ++i) {
+    const MemoryDescriptor* desc =
+        reinterpret_cast<const MemoryDescriptor*>(p + off);
+    printk("%u %s 0x%lx %lu\n", i, MemoryTypeName(desc->type),
+           desc->physical_start, desc->number_of_pages);
+  }
+}
+
 using CommandHandler = void (*)(const char* args);
 
 struct Command {
@@ -112,6 +132,7 @@ const Command commands[] = {
     {"echo", CmdEcho},
     {"uptime", CmdUptime},
     {"sleep", CmdSleep},
+    {"memmap", CmdMemmap},
 };
 
 void Execute(const char* line) {
