@@ -10,11 +10,14 @@
 #include "interrupt/interrupt.hpp"
 #include "interrupt/pic.hpp"
 #include "interrupt/timer.hpp"
+#include "memory/memory.hpp"
 #include "shell/printk.hpp"
 #include "shell/shell.hpp"
 
-extern "C" void KernelMain(const FrameBufferConfig& frame_buffer_config) {
+extern "C" void KernelMain(const FrameBufferConfig& frame_buffer_config,
+                           const MemoryMap& memory_map) {
   __asm__("cli");
+  InitializeMemoryMap(memory_map);
 
   char pixel_writer_buf[sizeof(RGBResv8BitPerColorPixelWriter)];
   PixelWriter* writer;
