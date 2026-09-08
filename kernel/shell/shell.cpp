@@ -99,7 +99,63 @@ void CmdSleep(const char* args) {
   SleepMs(sec * 1000u);
 }
 
-void CmdMemmap(const char* /*args*/) {
+void PrintPaddedLabel(const char* label) {
+  printk("%s", label);
+  size_t n = 0;
+  while (label[n] != '\0') {
+    ++n;
+  }
+  while (n < 16) {
+    printk(" ");
+    ++n;
+  }
+}
+
+void PrintBytes(unsigned long long bytes) {
+  constexpr unsigned long long kGiB = 1024ull * 1024 * 1024;
+  constexpr unsigned long long kMiB = 1024ull * 1024;
+  constexpr unsigned long long kKiB = 1024ull;
+  if (bytes >= kGiB) {
+    const unsigned whole = static_cast<unsigned>(bytes / kGiB);
+    const unsigned frac =
+        static_cast<unsigned>((bytes % kGiB) * 10 / kGiB);
+    printk("%u.%u GiB", whole, frac);
+  } else if (bytes >= kMiB) {
+    printk("%lu MiB", bytes / kMiB);
+  } else if (bytes >= kKiB) {
+    printk("%lu KiB", bytes / kKiB);
+  } else {
+    printk("%lu B", bytes);
+  }
+}
+
+void PrintMemmapSummary() {
+  MemoryMapSummary summary;
+  if (!SummarizeMemoryMap(&summary)) {
+    printk("no memory map\n");
+    return;
+  }
+
+  PrintPaddedLabel("Total RAM:");
+  PrintBytes(summary.total_ram);
+  printk("\n");
+  PrintPaddedLabel("Usable:");
+  PrintBytes(summary.usable);
+  printk("\n");
+  PrintPaddedLabel("Reserved:");
+  PrintBytes(summary.reserved);
+  printk("\n");
+  PrintPaddedLabel("ACPI:");
+  PrintBytes(summary.acpi);
+  printk("\n");
+  PrintPaddedLabel("Runtime:");
+  PrintBytes(summary.runtime);
+  printk("\n");
+  PrintPaddedLabel("Descriptors:");
+  printk("%u\n", summary.descriptors);
+}
+
+void PrintMemmapAll() {
   const MemoryMap* map = GetMemoryMap();
   if (map == nullptr || map->buffer == nullptr || map->descriptor_size == 0) {
     printk("no memory map\n");
@@ -116,6 +172,18 @@ void CmdMemmap(const char* /*args*/) {
     printk("%u %s 0x%lx %lu\n", i, MemoryTypeName(desc->type),
            desc->physical_start, desc->number_of_pages);
   }
+}
+
+void CmdMemmap(const char* args) {
+  if (args[0] == '\0') {
+    PrintMemmapSummary();
+    return;
+  }
+  if (StrEq(args, "-a")) {
+    PrintMemmapAll();
+    return;
+  }
+  printk("usage: memmap [-a]\n");
 }
 
 using CommandHandler = void (*)(const char* args);
