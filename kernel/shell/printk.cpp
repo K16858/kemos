@@ -79,6 +79,15 @@ int printk(const char* format, ...) {
       break;
     }
 
+    bool is_long = false;
+    if (*p == 'l') {
+      is_long = true;
+      ++p;
+      if (*p == '\0') {
+        break;
+      }
+    }
+
     switch (*p) {
       case '%':
         PutChar('%');
@@ -106,11 +115,15 @@ int printk(const char* format, ...) {
         ++written;
         break;
       case 'u':
-        PutUint(va_arg(args, unsigned int), 10, false);
+        PutUint(is_long ? va_arg(args, unsigned long long)
+                        : va_arg(args, unsigned int),
+                10, false);
         ++written;
         break;
       case 'x':
-        PutUint(va_arg(args, unsigned int), 16, false);
+        PutUint(is_long ? va_arg(args, unsigned long long)
+                        : va_arg(args, unsigned int),
+                16, false);
         ++written;
         break;
       case 'p': {
