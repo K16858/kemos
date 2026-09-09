@@ -6,6 +6,7 @@ namespace {
 
 constexpr unsigned long long kMinAddr = 0x100000;
 constexpr int kMaxRanges = 128;
+constexpr int kMaxFreeStack = 1024;
 
 struct FrameRange {
   unsigned long long start;
@@ -14,6 +15,8 @@ struct FrameRange {
 
 FrameRange g_ranges[kMaxRanges];
 int g_range_count = 0;
+void* g_free_stack[kMaxFreeStack];
+int g_free_count = 0;
 unsigned long long g_used_pages = 0;
 
 unsigned long long AlignUp(unsigned long long value) {
@@ -79,6 +82,7 @@ void InitializeFrameAllocator(const FrameBufferConfig& frame_buffer_config,
                               unsigned long long kernel_first,
                               unsigned long long kernel_last) {
   g_range_count = 0;
+  g_free_count = 0;
   g_used_pages = 0;
 
   const unsigned long long kernel_start = AlignDown(kernel_first);
@@ -113,7 +117,7 @@ void InitializeFrameAllocator(const FrameBufferConfig& frame_buffer_config,
 }
 
 unsigned long long FrameFreePages() {
-  unsigned long long pages = 0;
+  unsigned long long pages = static_cast<unsigned long long>(g_free_count);
   for (int i = 0; i < g_range_count; ++i) {
     pages += g_ranges[i].pages;
   }
@@ -125,6 +129,10 @@ unsigned long long FrameUsedPages() {
 }
 
 void* AllocPage() {
+  if (g_free_count > 0) {
+    ++g_used_pages;
+    return g_free_stack[--g_free_count];
+  }
   for (int i = g_range_count - 1; i >= 0; --i) {
     if (g_ranges[i].pages == 0) {
       continue;
@@ -136,4 +144,16 @@ void* AllocPage() {
     return reinterpret_cast<void*>(addr);
   }
   return nullptr;
+}
+
+void FreePage(void* page) {
+  if (page == nullptr) {
+    return;
+  }
+  const unsigned long long addr = reinterpret_cast<unsigned long long>(page);
+  if ((addr & (kPageSize - 1)) != 0 || g_free_count >= kMaxFreeStack) {
+    return;
+  }
+  g_free_stack[g_free_count++] = page;
+  --g_used_pages;
 }
