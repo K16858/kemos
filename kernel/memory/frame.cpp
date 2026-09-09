@@ -14,6 +14,7 @@ struct FrameRange {
 
 FrameRange g_ranges[kMaxRanges];
 int g_range_count = 0;
+unsigned long long g_used_pages = 0;
 
 unsigned long long AlignUp(unsigned long long value) {
   return (value + kPageSize - 1) & ~(kPageSize - 1);
@@ -78,6 +79,7 @@ void InitializeFrameAllocator(const FrameBufferConfig& frame_buffer_config,
                               unsigned long long kernel_first,
                               unsigned long long kernel_last) {
   g_range_count = 0;
+  g_used_pages = 0;
 
   const unsigned long long kernel_start = AlignDown(kernel_first);
   const unsigned long long kernel_end = AlignUp(kernel_last);
@@ -116,4 +118,22 @@ unsigned long long FrameFreePages() {
     pages += g_ranges[i].pages;
   }
   return pages;
+}
+
+unsigned long long FrameUsedPages() {
+  return g_used_pages;
+}
+
+void* AllocPage() {
+  for (int i = g_range_count - 1; i >= 0; --i) {
+    if (g_ranges[i].pages == 0) {
+      continue;
+    }
+    --g_ranges[i].pages;
+    const unsigned long long addr =
+        g_ranges[i].start + g_ranges[i].pages * kPageSize;
+    ++g_used_pages;
+    return reinterpret_cast<void*>(addr);
+  }
+  return nullptr;
 }
