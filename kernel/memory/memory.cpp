@@ -65,7 +65,18 @@ enum {
   kEfiPersistentMemory = 14,
 };
 
-constexpr unsigned long long kPageSize = 4096;
+bool IsUsableMemoryType(uint32_t type) {
+  switch (type) {
+    case kEfiLoaderCode:
+    case kEfiLoaderData:
+    case kEfiBootServicesCode:
+    case kEfiBootServicesData:
+    case kEfiConventionalMemory:
+      return true;
+    default:
+      return false;
+  }
+}
 
 bool SummarizeMemoryMap(MemoryMapSummary* out) {
   if (out == nullptr) {
@@ -90,14 +101,6 @@ bool SummarizeMemoryMap(MemoryMapSummary* out) {
       case kEfiMemoryMappedIO:
       case kEfiMemoryMappedIOPortSpace:
         break;
-      case kEfiConventionalMemory:
-      case kEfiLoaderCode:
-      case kEfiLoaderData:
-      case kEfiBootServicesCode:
-      case kEfiBootServicesData:
-        out->usable += bytes;
-        out->total_ram += bytes;
-        break;
       case kEfiACPIReclaimMemory:
       case kEfiACPIMemoryNVS:
         out->acpi += bytes;
@@ -109,8 +112,13 @@ bool SummarizeMemoryMap(MemoryMapSummary* out) {
         out->total_ram += bytes;
         break;
       default:
-        out->reserved += bytes;
-        out->total_ram += bytes;
+        if (IsUsableMemoryType(desc->type)) {
+          out->usable += bytes;
+          out->total_ram += bytes;
+        } else {
+          out->reserved += bytes;
+          out->total_ram += bytes;
+        }
         break;
     }
   }
