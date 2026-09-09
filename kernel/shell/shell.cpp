@@ -5,6 +5,7 @@
 #include "shell/printk.hpp"
 #include "input/readline.hpp"
 #include "interrupt/timer.hpp"
+#include "memory/frame.hpp"
 #include "memory/memory.hpp"
 
 namespace {
@@ -43,7 +44,7 @@ void PrintPrompt() {
 }
 
 void CmdHelp(const char* /*args*/) {
-  printk("commands: help clear echo uptime sleep memmap\n");
+  printk("commands: help clear echo uptime sleep memmap pages alloc free\n");
 }
 
 void CmdClear(const char* /*args*/) {
@@ -186,6 +187,71 @@ void CmdMemmap(const char* args) {
   printk("usage: memmap [-a]\n");
 }
 
+void CmdPages(const char* /*args*/) {
+  const unsigned long long free_pages = FrameFreePages();
+  PrintPaddedLabel("free:");
+  printk("%lu pages (", free_pages);
+  PrintBytes(free_pages * kPageSize);
+  printk(")\n");
+  PrintPaddedLabel("used:");
+  printk("%lu pages\n", FrameUsedPages());
+}
+
+void CmdAlloc(const char* /*args*/) {
+  void* page = AllocPage();
+  if (page == nullptr) {
+    printk("alloc failed\n");
+    return;
+  }
+  printk("0x%lx\n", reinterpret_cast<unsigned long long>(page));
+}
+
+bool ParseHex(const char* s, unsigned long long* out) {
+  if (s == nullptr || *s == '\0' || out == nullptr) {
+    return false;
+  }
+  if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
+    s += 2;
+  }
+  if (*s == '\0') {
+    return false;
+  }
+  unsigned long long value = 0;
+  bool found = false;
+  while (*s != '\0' && *s != ' ') {
+    unsigned digit = 0;
+    if (*s >= '0' && *s <= '9') {
+      digit = static_cast<unsigned>(*s - '0');
+    } else if (*s >= 'a' && *s <= 'f') {
+      digit = static_cast<unsigned>(*s - 'a' + 10);
+    } else if (*s >= 'A' && *s <= 'F') {
+      digit = static_cast<unsigned>(*s - 'A' + 10);
+    } else {
+      return false;
+    }
+    value = (value << 4) | digit;
+    found = true;
+    ++s;
+  }
+  while (*s == ' ') {
+    ++s;
+  }
+  if (!found || *s != '\0') {
+    return false;
+  }
+  *out = value;
+  return true;
+}
+
+void CmdFree(const char* args) {
+  unsigned long long addr = 0;
+  if (!ParseHex(args, &addr)) {
+    printk("usage: free <addr>\n");
+    return;
+  }
+  FreePage(reinterpret_cast<void*>(addr));
+}
+
 using CommandHandler = void (*)(const char* args);
 
 struct Command {
@@ -201,6 +267,9 @@ const Command commands[] = {
     {"uptime", CmdUptime},
     {"sleep", CmdSleep},
     {"memmap", CmdMemmap},
+    {"pages", CmdPages},
+    {"alloc", CmdAlloc},
+    {"free", CmdFree},
 };
 
 void Execute(const char* line) {
