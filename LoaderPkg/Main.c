@@ -204,9 +204,9 @@ EFI_STATUS EFIAPI UefiMain(EFI_HANDLE image_handle,
   }
 
   typedef void EntryPointType(const struct FrameBufferConfig *,
-                              const struct MemoryMap *);
+                              const struct MemoryMap *, UINT64, UINT64);
   EntryPointType *entry_point = (EntryPointType *)entry_addr;
-  entry_point(&config, &memmap);
+  entry_point(&config, &memmap, kernel_first_addr, kernel_last_addr);
   // #@@range_end(pass_frame_buffer_config)
 
   Print(L"All done\n");

@@ -15,9 +15,12 @@
 #include "shell/shell.hpp"
 
 extern "C" void KernelMain(const FrameBufferConfig& frame_buffer_config,
-                           const MemoryMap& memory_map) {
+                           const MemoryMap& memory_map,
+                           unsigned long long kernel_first,
+                           unsigned long long kernel_last) {
   __asm__("cli");
   InitializeMemoryMap(memory_map);
+  SetKernelRange(kernel_first, kernel_last);
 
   char pixel_writer_buf[sizeof(RGBResv8BitPerColorPixelWriter)];
   PixelWriter* writer;

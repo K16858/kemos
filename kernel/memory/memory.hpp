@@ -12,6 +12,9 @@ struct MemoryMapSummary {
 };
 
 void InitializeMemoryMap(const MemoryMap& map);
+void SetKernelRange(unsigned long long first, unsigned long long last);
+unsigned long long KernelFirstAddr();
+unsigned long long KernelLastAddr();
 const MemoryMap* GetMemoryMap();
 bool SummarizeMemoryMap(MemoryMapSummary* out);
 const char* MemoryTypeName(uint32_t type);

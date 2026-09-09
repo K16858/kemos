@@ -5,6 +5,8 @@ namespace {
 alignas(16) uint8_t g_buffer[4096 * 4];
 MemoryMap g_map{};
 bool g_ready = false;
+unsigned long long g_kernel_first = 0;
+unsigned long long g_kernel_last = 0;
 
 }  // namespace
 
@@ -23,6 +25,19 @@ void InitializeMemoryMap(const MemoryMap& map) {
   g_map.buffer = g_buffer;
   g_map.buffer_size = sizeof(g_buffer);
   g_ready = true;
+}
+
+void SetKernelRange(unsigned long long first, unsigned long long last) {
+  g_kernel_first = first;
+  g_kernel_last = last;
+}
+
+unsigned long long KernelFirstAddr() {
+  return g_kernel_first;
+}
+
+unsigned long long KernelLastAddr() {
+  return g_kernel_last;
 }
 
 const MemoryMap* GetMemoryMap() {
