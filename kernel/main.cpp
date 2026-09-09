@@ -10,6 +10,7 @@
 #include "interrupt/interrupt.hpp"
 #include "interrupt/pic.hpp"
 #include "interrupt/timer.hpp"
+#include "memory/frame.hpp"
 #include "memory/memory.hpp"
 #include "shell/printk.hpp"
 #include "shell/shell.hpp"
@@ -21,6 +22,7 @@ extern "C" void KernelMain(const FrameBufferConfig& frame_buffer_config,
   __asm__("cli");
   InitializeMemoryMap(memory_map);
   SetKernelRange(kernel_first, kernel_last);
+  InitializeFrameAllocator(frame_buffer_config, kernel_first, kernel_last);
 
   char pixel_writer_buf[sizeof(RGBResv8BitPerColorPixelWriter)];
   PixelWriter* writer;
