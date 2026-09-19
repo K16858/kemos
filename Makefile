@@ -43,7 +43,8 @@ KERNEL_OBJS := \
 	$(SHELL_DIR)/printk.o \
 	$(SHELL_DIR)/shell.o \
 	$(MEMORY_DIR)/memory.o \
-	$(MEMORY_DIR)/frame.o
+	$(MEMORY_DIR)/frame.o \
+	$(MEMORY_DIR)/paging.o
 
 FONT_BDF := $(GRAPHICS_DIR)/font/ter-u16n.bdf
 FONT_BIN := $(GRAPHICS_DIR)/font/terminus.bin
@@ -170,6 +171,11 @@ $(MEMORY_DIR)/frame.o: $(MEMORY_DIR)/frame.cpp devenv/buildenv.sh
 	@bash -c "source devenv/buildenv.sh && \
 		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
 		-c $(MEMORY_DIR)/frame.cpp -o $(MEMORY_DIR)/frame.o"
+
+$(MEMORY_DIR)/paging.o: $(MEMORY_DIR)/paging.cpp devenv/buildenv.sh
+	@bash -c "source devenv/buildenv.sh && \
+		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
+		-c $(MEMORY_DIR)/paging.cpp -o $(MEMORY_DIR)/paging.o"
 
 $(KERNEL_ELF): $(KERNEL_OBJS) devenv/buildenv.sh
 	@echo "[BUILD] Linking kernel..."
