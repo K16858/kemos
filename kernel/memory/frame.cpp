@@ -76,6 +76,45 @@ void AddUsable(unsigned long long start, unsigned long long end,
   }
 }
 
+void CarveHole(unsigned long long hole_start, unsigned long long hole_end) {
+  hole_start = AlignDown(hole_start);
+  hole_end = AlignUp(hole_end);
+  if (hole_end <= hole_start) {
+    return;
+  }
+
+  FrameRange out[kMaxRanges];
+  int out_count = 0;
+  for (int i = 0; i < g_range_count; ++i) {
+    const unsigned long long start = g_ranges[i].start;
+    const unsigned long long end = start + g_ranges[i].pages * kPageSize;
+    if (hole_end <= start || end <= hole_start) {
+      if (out_count < kMaxRanges) {
+        out[out_count++] = g_ranges[i];
+      }
+      continue;
+    }
+    if (start < hole_start && out_count < kMaxRanges) {
+      out[out_count].start = start;
+      out[out_count].pages = (hole_start - start) / kPageSize;
+      if (out[out_count].pages > 0) {
+        ++out_count;
+      }
+    }
+    if (hole_end < end && out_count < kMaxRanges) {
+      out[out_count].start = hole_end;
+      out[out_count].pages = (end - hole_end) / kPageSize;
+      if (out[out_count].pages > 0) {
+        ++out_count;
+      }
+    }
+  }
+  g_range_count = out_count;
+  for (int i = 0; i < out_count; ++i) {
+    g_ranges[i] = out[i];
+  }
+}
+
 }  // namespace
 
 void InitializeFrameAllocator(const FrameBufferConfig& frame_buffer_config,
@@ -114,6 +153,13 @@ void InitializeFrameAllocator(const FrameBufferConfig& frame_buffer_config,
     AddUsable(start, end, kernel_start, kernel_end, AlignDown(fb_start),
               AlignUp(fb_end));
   }
+
+  unsigned long long rsp = 0;
+  __asm__ volatile("mov %%rsp, %0" : "=r"(rsp));
+  constexpr unsigned long long kStackGuard = 1024ull * 1024;
+  const unsigned long long stack_start =
+      (rsp > kStackGuard) ? (rsp - kStackGuard) : 0;
+  CarveHole(stack_start, rsp + kPageSize);
 }
 
 unsigned long long FrameFreePages() {
