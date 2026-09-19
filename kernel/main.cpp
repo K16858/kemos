@@ -24,6 +24,20 @@ extern "C" void KernelMain(const FrameBufferConfig& frame_buffer_config,
   InitializeMemoryMap(memory_map);
   SetKernelRange(kernel_first, kernel_last);
   InitializeFrameAllocator(frame_buffer_config, kernel_first, kernel_last);
+
+  {
+    constexpr int kStackPages = 16;
+    void* top = AllocPage();
+    for (int i = 1; i < kStackPages; ++i) {
+      AllocPage();
+    }
+    if (top != nullptr) {
+      const unsigned long long stack_top =
+          reinterpret_cast<unsigned long long>(top) + kPageSize;
+      __asm__ volatile("mov %0, %%rsp" : : "r"(stack_top) : "memory");
+    }
+  }
+
   InitializePaging(frame_buffer_config);
 
   char pixel_writer_buf[sizeof(RGBResv8BitPerColorPixelWriter)];
