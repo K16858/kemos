@@ -7,6 +7,7 @@
 #include "interrupt/timer.hpp"
 #include "memory/frame.hpp"
 #include "memory/memory.hpp"
+#include "memory/paging.hpp"
 
 namespace {
 
@@ -44,7 +45,8 @@ void PrintPrompt() {
 }
 
 void CmdHelp(const char* /*args*/) {
-  printk("commands: help clear echo uptime sleep memmap pages alloc free\n");
+  printk(
+      "commands: help clear echo uptime sleep memmap pages alloc free paging\n");
 }
 
 void CmdClear(const char* /*args*/) {
@@ -252,6 +254,11 @@ void CmdFree(const char* args) {
   FreePage(reinterpret_cast<void*>(addr));
 }
 
+void CmdPaging(const char* /*args*/) {
+  printk("cr3: 0x%lx\n", PagingCR3());
+  printk("map: 0x0 - 0x%lx (identity, 4KiB)\n", PagingMapEnd());
+}
+
 using CommandHandler = void (*)(const char* args);
 
 struct Command {
@@ -270,6 +277,7 @@ const Command commands[] = {
     {"pages", CmdPages},
     {"alloc", CmdAlloc},
     {"free", CmdFree},
+    {"paging", CmdPaging},
 };
 
 void Execute(const char* line) {
