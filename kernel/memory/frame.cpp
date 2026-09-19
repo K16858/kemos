@@ -179,13 +179,13 @@ void* AllocPage() {
     ++g_used_pages;
     return g_free_stack[--g_free_count];
   }
-  for (int i = g_range_count - 1; i >= 0; --i) {
+  for (int i = 0; i < g_range_count; ++i) {
     if (g_ranges[i].pages == 0) {
       continue;
     }
+    const unsigned long long addr = g_ranges[i].start;
+    g_ranges[i].start += kPageSize;
     --g_ranges[i].pages;
-    const unsigned long long addr =
-        g_ranges[i].start + g_ranges[i].pages * kPageSize;
     ++g_used_pages;
     return reinterpret_cast<void*>(addr);
   }
