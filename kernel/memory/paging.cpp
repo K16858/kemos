@@ -1,5 +1,6 @@
 #include "memory/paging.hpp"
 
+#include "interrupt/asmfunc.h"
 #include "memory/frame.hpp"
 #include "memory/memory.hpp"
 
@@ -134,5 +135,8 @@ uint64_t PagingMapEnd() {
 }
 
 void InitializePaging(const FrameBufferConfig& frame_buffer_config) {
-  SetupIdentityPaging(frame_buffer_config);
+  if (!SetupIdentityPaging(frame_buffer_config)) {
+    return;
+  }
+  LoadCR3(g_cr3);
 }

@@ -128,3 +128,16 @@ IoIn8:
     mov dx, di
     in al, dx
     ret
+
+; void LoadCR3(uint64_t value);
+; rdi = value
+global LoadCR3
+LoadCR3:
+    mov cr3, rdi
+    ret
+
+; uint64_t GetCR3(void);
+global GetCR3
+GetCR3:
+    mov rax, cr3
+    ret
