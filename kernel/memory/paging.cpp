@@ -37,29 +37,28 @@ PageMapEntry* GetOrCreate(PageMapEntry* table, int index) {
   return reinterpret_cast<PageMapEntry*>(table[index].Pointer());
 }
 
-bool MapPage4K(PageMapEntry* pml4, uint64_t virt, uint64_t phys) {
-  PageMapEntry* pdpt = GetOrCreate(pml4, PML4Index(virt));
-  if (pdpt == nullptr) {
-    return false;
-  }
-  PageMapEntry* pd = GetOrCreate(pdpt, PDPTIndex(virt));
-  if (pd == nullptr) {
-    return false;
-  }
-  PageMapEntry* pt = GetOrCreate(pd, PDIndex(virt));
-  if (pt == nullptr) {
-    return false;
-  }
-  pt[PTIndex(virt)].Set(phys, kPagePresent | kPageWritable);
-  return true;
-}
-
 bool MapRange4K(PageMapEntry* pml4, uint64_t start, uint64_t end) {
   start &= ~(kPageSize - 1);
   end = (end + kPageSize - 1) & ~(kPageSize - 1);
-  for (uint64_t addr = start; addr < end; addr += kPageSize) {
-    if (!MapPage4K(pml4, addr, addr)) {
+  for (uint64_t addr = start; addr < end; ) {
+    PageMapEntry* pdpt = GetOrCreate(pml4, PML4Index(addr));
+    if (pdpt == nullptr) {
       return false;
+    }
+    PageMapEntry* pd = GetOrCreate(pdpt, PDPTIndex(addr));
+    if (pd == nullptr) {
+      return false;
+    }
+    PageMapEntry* pt = GetOrCreate(pd, PDIndex(addr));
+    if (pt == nullptr) {
+      return false;
+    }
+
+    int idx = PTIndex(addr);
+    while (idx < 512 && addr < end) {
+      pt[idx].Set(addr, kPagePresent | kPageWritable);
+      ++idx;
+      addr += kPageSize;
     }
   }
   return true;
