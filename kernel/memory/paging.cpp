@@ -65,14 +65,10 @@ bool MapRange4K(PageMapEntry* pml4, uint64_t start, uint64_t end) {
   return true;
 }
 
-bool IsMmioType(uint32_t type) {
-  return type == 11 || type == 12;
-}
-
-uint64_t FindPhysicalMapEnd() {
+bool FindPhysicalMapEnd() {
   const MemoryMap* map = GetMemoryMap();
   if (map == nullptr || map->buffer == nullptr || map->descriptor_size == 0) {
-    return 0;
+    return false;
   }
 
   uint64_t end = 0;
@@ -82,7 +78,7 @@ uint64_t FindPhysicalMapEnd() {
        off += map->descriptor_size) {
     const MemoryDescriptor* desc =
         reinterpret_cast<const MemoryDescriptor*>(p + off);
-    if (IsMmioType(desc->type)) {
+    if (!IsUsableMemoryType(desc->type)) {
       continue;
     }
     const uint64_t desc_end =
@@ -91,7 +87,8 @@ uint64_t FindPhysicalMapEnd() {
       end = desc_end;
     }
   }
-  return end;
+  g_map_end = end;
+  return end != 0;
 }
 
 bool SetupIdentityPaging(const FrameBufferConfig& frame_buffer_config) {
@@ -100,8 +97,7 @@ bool SetupIdentityPaging(const FrameBufferConfig& frame_buffer_config) {
     return false;
   }
 
-  g_map_end = FindPhysicalMapEnd();
-  if (g_map_end == 0) {
+  if (!FindPhysicalMapEnd()) {
     return false;
   }
   if (!MapRange4K(pml4, 0, g_map_end)) {
