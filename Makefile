@@ -24,6 +24,7 @@ INTERRUPT_DIR := $(KERNEL_DIR)/interrupt
 INPUT_DIR := $(KERNEL_DIR)/input
 SHELL_DIR := $(KERNEL_DIR)/shell
 MEMORY_DIR := $(KERNEL_DIR)/memory
+CPU_DIR := $(KERNEL_DIR)/cpu
 
 KERNEL_CXXFLAGS := --target=x86_64-elf -O2 -Wall -g --std=c++17 \
 	-ffreestanding -mno-red-zone -fno-exceptions -fno-rtti -I$(KERNEL_DIR) \
@@ -45,7 +46,8 @@ KERNEL_OBJS := \
 	$(SHELL_DIR)/shell.o \
 	$(MEMORY_DIR)/memory.o \
 	$(MEMORY_DIR)/frame.o \
-	$(MEMORY_DIR)/paging.o
+	$(MEMORY_DIR)/paging.o \
+	$(CPU_DIR)/segment.o
 
 FONT_BDF := $(GRAPHICS_DIR)/font/ter-u16n.bdf
 FONT_BIN := $(GRAPHICS_DIR)/font/terminus.bin
@@ -177,6 +179,11 @@ $(MEMORY_DIR)/paging.o: $(MEMORY_DIR)/paging.cpp devenv/buildenv.sh
 	@bash -c "source devenv/buildenv.sh && \
 		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
 		-c $(MEMORY_DIR)/paging.cpp -o $(MEMORY_DIR)/paging.o"
+
+$(CPU_DIR)/segment.o: $(CPU_DIR)/segment.cpp devenv/buildenv.sh
+	@bash -c "source devenv/buildenv.sh && \
+		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
+		-c $(CPU_DIR)/segment.cpp -o $(CPU_DIR)/segment.o"
 
 $(KERNEL_ELF): $(KERNEL_OBJS) devenv/buildenv.sh
 	@echo "[BUILD] Linking kernel..."

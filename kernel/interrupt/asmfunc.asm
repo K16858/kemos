@@ -24,6 +24,43 @@ LoadIDT:
     pop rbp
     ret
 
+; void LoadGDT(uint16_t limit, void* offset);
+global LoadGDT
+LoadGDT:
+    push rbp
+    mov rbp, rsp
+    sub rsp, 10
+    mov [rsp], di
+    mov [rsp + 2], rsi
+    lgdt [rsp]
+    add rsp, 10
+    pop rbp
+    ret
+
+; void SetCSSS(uint16_t cs, uint16_t ss);
+global SetCSSS
+SetCSSS:
+    push rbp
+    mov rbp, rsp
+    mov ss, si
+    mov rax, .next
+    push rdi
+    push rax
+    o64 retf
+.next:
+    mov rsp, rbp
+    pop rbp
+    ret
+
+; void SetDSAll(uint16_t value);
+global SetDSAll
+SetDSAll:
+    mov ds, di
+    mov es, di
+    mov fs, di
+    mov gs, di
+    ret
+
 ; Software interrupt stub for vector 0x40 (no error code)
 align 16
 IntHandlerInt40:

@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <new>
 
+#include "cpu/segment.hpp"
 #include "graphics/console.hpp"
 #include "graphics/frame_buffer_config.hpp"
 #include "graphics/graphics.hpp"
@@ -21,6 +22,7 @@ extern "C" void KernelMain(const FrameBufferConfig& frame_buffer_config,
                            unsigned long long kernel_first,
                            unsigned long long kernel_last) {
   __asm__("cli");
+  SetupSegments();
   InitializeMemoryMap(memory_map);
   SetKernelRange(kernel_first, kernel_last);
   InitializeFrameAllocator(frame_buffer_config, kernel_first, kernel_last);
