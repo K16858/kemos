@@ -83,6 +83,8 @@ CASES = [
     ("irqtest x", False),
     ("usb", NEEDS_XHCI),
     ("usb x", False),
+    ("mouse", True),
+    ("mouse x", False),
     ("lsblk", True),
     ("dread nvme0n1 0", NEEDS_NVME),
     ("dread nvme0n1 0 2", NEEDS_NVME),
