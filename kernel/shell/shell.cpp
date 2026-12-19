@@ -30,6 +30,7 @@ const CommandTable* const kTables[] = {
     &kProcCommands,
     &kFsCommands,
     &kGuiCommands,
+    &kRandomCommands,
 };
 
 char* SplitLine(char* line, char* cmd, size_t cmd_max) {
