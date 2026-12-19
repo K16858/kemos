@@ -74,21 +74,9 @@ Block* TakeFromFreeList(size_t size) {
 
 Block* AllocContiguous(size_t total) {
   const size_t pages = (total + kPageSize - 1) / kPageSize;
-  const unsigned long long first = AllocPage();
+  const unsigned long long first = AllocPages(pages);
   if (first == 0) {
     return nullptr;
-  }
-  for (size_t i = 1; i < pages; ++i) {
-    const unsigned long long page = AllocPage();
-    if (page != first + i * kPageSize) {
-      if (page != 0) {
-        FreePage(page);
-      }
-      for (size_t j = 0; j < i; ++j) {
-        FreePage(first + j * kPageSize);
-      }
-      return nullptr;
-    }
   }
   Block* b = static_cast<Block*>(PhysToVirt(first));
   b->size = pages * kPageSize - sizeof(Block);
