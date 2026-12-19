@@ -3,6 +3,7 @@
 #include <new>
 
 #include "cpu/segment.hpp"
+#include "drivers/serial.hpp"
 #include "graphics/console.hpp"
 #include "graphics/frame_buffer_config.hpp"
 #include "graphics/graphics.hpp"
@@ -62,6 +63,7 @@ extern "C" void KernelMain(const FrameBufferConfig& frame_buffer_config,
     }
   }
 
+  SerialInit();
   Console console{*writer, white, black};
   SetLogConsole(&console);
   printk("Hello, KEMOS!\n");
@@ -80,6 +82,7 @@ extern "C" void KernelMain(const FrameBufferConfig& frame_buffer_config,
     __asm__("hlt");
     TimerPoll();
     KeyboardPoll();
+    SerialPoll();
     ShellPoll();
   }
 }
