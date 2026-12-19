@@ -14,6 +14,7 @@
 #include "graphics/console.hpp"
 #include "graphics/frame_buffer_config.hpp"
 #include "graphics/graphics.hpp"
+#include "graphics/screen.hpp"
 #include "input/keyboard.hpp"
 #include "input/mouse.hpp"
 #include "input/readline.hpp"
@@ -76,6 +77,7 @@ void DevicePollMain(void* /*arg*/) {
     }
   }
 
+  InitializeScreen(frame_buffer_config);
   SerialInit();
   Console console{*writer, white, black};
   SetLogConsole(&console);
