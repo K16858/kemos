@@ -1,0 +1,133 @@
+#include "ulib.h"
+
+#include <stdarg.h>
+
+void exit(int code) {
+  syscall3(SYS_EXIT, code, 0, 0);
+  for (;;) {
+  }
+}
+
+long write(int fd, const void* buf, size_t len) {
+  return syscall3(SYS_WRITE, fd, (long)buf, (long)len);
+}
+
+long read(int fd, void* buf, size_t len) {
+  return syscall3(SYS_READ, fd, (long)buf, (long)len);
+}
+
+long getpid(void) { return syscall3(SYS_GETPID, 0, 0, 0); }
+
+long sleep_ms(unsigned long ms) {
+  return syscall3(SYS_SLEEP_MS, (long)ms, 0, 0);
+}
+
+unsigned long uptime_ms(void) {
+  return (unsigned long)syscall3(SYS_UPTIME_MS, 0, 0, 0);
+}
+
+size_t strlen(const char* s) {
+  size_t n = 0;
+  while (s[n] != '\0') {
+    ++n;
+  }
+  return n;
+}
+
+int strcmp(const char* a, const char* b) {
+  while (*a != '\0' && *a == *b) {
+    ++a;
+    ++b;
+  }
+  return (unsigned char)*a - (unsigned char)*b;
+}
+
+void* memset(void* dst, int c, size_t n) {
+  unsigned char* d = dst;
+  while (n-- > 0) {
+    *d++ = (unsigned char)c;
+  }
+  return dst;
+}
+
+void* memcpy(void* dst, const void* src, size_t n) {
+  unsigned char* d = dst;
+  const unsigned char* s = src;
+  while (n-- > 0) {
+    *d++ = *s++;
+  }
+  return dst;
+}
+
+static int FormatUnsigned(char* out, unsigned long value, unsigned base) {
+  char tmp[24];
+  int n = 0;
+  do {
+    tmp[n++] = "0123456789abcdef"[value % base];
+    value /= base;
+  } while (value != 0);
+  for (int i = 0; i < n; ++i) {
+    out[i] = tmp[n - 1 - i];
+  }
+  return n;
+}
+
+int printf(const char* format, ...) {
+  char buf[256];
+  size_t len = 0;
+  va_list args;
+  va_start(args, format);
+  for (const char* p = format; *p != '\0' && len + 24 < sizeof(buf); ++p) {
+    if (*p != '%') {
+      buf[len++] = *p;
+      continue;
+    }
+    ++p;
+    int is_long = 0;
+    if (*p == 'l') {
+      is_long = 1;
+      ++p;
+    }
+    switch (*p) {
+      case 's': {
+        const char* s = va_arg(args, const char*);
+        while (*s != '\0' && len + 24 < sizeof(buf)) {
+          buf[len++] = *s++;
+        }
+        break;
+      }
+      case 'c':
+        buf[len++] = (char)va_arg(args, int);
+        break;
+      case 'd': {
+        long v = is_long ? va_arg(args, long) : va_arg(args, int);
+        if (v < 0) {
+          buf[len++] = '-';
+          v = -v;
+        }
+        len += FormatUnsigned(buf + len, (unsigned long)v, 10);
+        break;
+      }
+      case 'u':
+      case 'x': {
+        unsigned long v =
+            is_long ? va_arg(args, unsigned long) : va_arg(args, unsigned);
+        len += FormatUnsigned(buf + len, v, *p == 'u' ? 10 : 16);
+        break;
+      }
+      case '%':
+        buf[len++] = '%';
+        break;
+      case '\0':
+        --p;
+        break;
+      default:
+        buf[len++] = '%';
+        buf[len++] = *p;
+        break;
+    }
+  }
+  va_end(args);
+  write(1, buf, len);
+  return (int)len;
+}

@@ -1,7 +1,7 @@
 # KEMOS Makefile
 # ビルドからQEMU起動テストまでを一貫して実行
 
-.PHONY: all build loader kernel disk run clean help test test-qemu test-all
+.PHONY: all build loader kernel user disk run clean help test test-qemu test-all
 
 # === 設定 ===
 PROJECT_ROOT := $(shell pwd)
@@ -30,8 +30,18 @@ FONT_BDF := $(GRAPHICS_DIR)/font/ter-u16n.bdf
 FONT_BIN := $(GRAPHICS_DIR)/font/terminus.bin
 FONT_DATA_CPP := $(GRAPHICS_DIR)/font/terminus_data.cpp
 
+USER_DIR := $(PROJECT_ROOT)/user
+USER_BUILD := $(USER_DIR)/build
+USER_PROGS := hello fault sleeper spin ask
+USER_ELFS := $(USER_PROGS:%=$(USER_BUILD)/%.elf)
+USER_LIB_OBJS := $(USER_BUILD)/crt0.o $(USER_BUILD)/ulib.o
+USER_CFLAGS := --target=x86_64-elf -O2 -Wall -ffreestanding -nostdlib -static \
+	-fno-pic -fno-stack-protector -mgeneral-regs-only \
+	-I$(KERNEL_DIR)/proc -I$(USER_DIR)/lib -MMD -MP
+
 KERNEL_SRCS := $(filter-out $(FONT_DATA_CPP),$(shell find $(KERNEL_DIR) -name '*.cpp')) $(FONT_DATA_CPP)
-KERNEL_OBJS := $(KERNEL_SRCS:.cpp=.o) $(INTERRUPT_DIR)/asmfunc.o
+KERNEL_ASM_SRCS := $(shell find $(KERNEL_DIR) -name '*.asm')
+KERNEL_OBJS := $(KERNEL_SRCS:.cpp=.o) $(KERNEL_ASM_SRCS:.asm=.o)
 
 # === デフォルトターゲット ===
 all: build
@@ -44,6 +54,7 @@ help:
 	@echo "  make build      - Build bootloader and kernel"
 	@echo "  make loader     - Build bootloader only"
 	@echo "  make kernel     - Build kernel only"
+	@echo "  make user       - Build user programs"
 	@echo "  make disk       - Create disk image"
 	@echo "  make run        - Run on QEMU"
 	@echo "  make test-qemu  - Headless QEMU test over serial (CMDS=\"echo hi\")"
@@ -88,8 +99,26 @@ $(KERNEL_DIR)/%.o: $(KERNEL_DIR)/%.cpp Makefile devenv/buildenv.sh
 	@bash -c "source devenv/buildenv.sh && \
 		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) -c $< -o $@"
 
-$(INTERRUPT_DIR)/asmfunc.o: $(INTERRUPT_DIR)/asmfunc.asm Makefile
-	@nasm -f elf64 -o $(INTERRUPT_DIR)/asmfunc.o $(INTERRUPT_DIR)/asmfunc.asm
+$(KERNEL_DIR)/%.o: $(KERNEL_DIR)/%.asm Makefile
+	@nasm -f elf64 -I $(USER_BUILD)/ -o $@ $<
+
+# ユーザプログラムのELFをカーネルへ埋め込む(将来ファイルシステムからの読み込みに置き換える)
+$(KERNEL_DIR)/proc/program_images.o: $(USER_ELFS)
+
+$(USER_BUILD)/%.o: $(USER_DIR)/prog/%.c Makefile
+	@mkdir -p $(USER_BUILD)
+	@clang $(USER_CFLAGS) -c $< -o $@
+
+$(USER_BUILD)/%.o: $(USER_DIR)/lib/%.c Makefile
+	@mkdir -p $(USER_BUILD)
+	@clang $(USER_CFLAGS) -c $< -o $@
+
+$(USER_BUILD)/%.elf: $(USER_BUILD)/%.o $(USER_LIB_OBJS) $(USER_DIR)/user.ld
+	@ld.lld -T $(USER_DIR)/user.ld -z norelro --static -o $@ $< $(USER_LIB_OBJS)
+
+.SECONDARY:
+
+user: $(USER_ELFS)
 
 $(KERNEL_ELF): $(KERNEL_OBJS) $(KERNEL_DIR)/kernel.ld devenv/buildenv.sh
 	@echo "[BUILD] Linking kernel..."
@@ -154,6 +183,7 @@ clean:
 	@rm -f Loader.efi $(KERNEL_ELF) $(DISK_IMG)
 	@rm -f $(KERNEL_OBJS) $(KERNEL_OBJS:.o=.d)
 	@rm -f $(FONT_BIN) $(FONT_DATA_CPP)
+	@rm -rf $(USER_BUILD)
 	@rm -rf $(MOUNT_POINT)
 	@if [ -d $(BUILD_DIR) ]; then \
 		echo "  Cleaning EDK2 build directory..."; \
@@ -190,3 +220,4 @@ setup-edk2:
 	@echo "[DONE] EDK2 setup completed"
 
 -include $(KERNEL_OBJS:.o=.d)
+-include $(wildcard $(USER_BUILD)/*.d)
