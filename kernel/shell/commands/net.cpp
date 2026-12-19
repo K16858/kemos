@@ -2,6 +2,7 @@
 #include "interrupt/timer.hpp"
 #include "net/arp.hpp"
 #include "net/dhcp.hpp"
+#include "net/dns.hpp"
 #include "net/icmp.hpp"
 #include "net/ip.hpp"
 #include "net/netif.hpp"
@@ -266,9 +267,35 @@ Status CmdDhcp(const char* args, Output& out) {
   return Ok();
 }
 
+Status CmdResolve(const char* args, Output& out) {
+  if (args[0] == '\0') {
+    return UsageError();
+  }
+  for (const char* c = args; *c != '\0'; ++c) {
+    if (*c == ' ') {
+      return UsageError();
+    }
+  }
+  DnsResult result;
+  const char* err = DnsResolve(args, result);
+  if (err != nullptr) {
+    return Failure(err);
+  }
+  char ip[16];
+  FormatIp(result.ip, ip);
+  out.Text("%s has address %s (ttl %us%s)\n", args, ip, result.ttl,
+           result.cached ? ", cached" : "");
+  out.Str("name", args);
+  out.Str("ip", ip);
+  out.Uint("ttl", result.ttl);
+  out.Bool("cached", result.cached);
+  return Ok();
+}
+
 const Command kCommands[] = {
     {"ifconfig", "show network interfaces", "ifconfig", CmdIfconfig},
     {"dhcp", "obtain the IPv4 configuration with DHCP", "dhcp", CmdDhcp},
+    {"resolve", "look up an A record with DNS", "resolve <name>", CmdResolve},
     {"ping", "send ICMP echo requests", "ping <a.b.c.d> [count]", CmdPing},
     {"arping", "resolve an IPv4 address with ARP", "arping <a.b.c.d>",
      CmdArping},
