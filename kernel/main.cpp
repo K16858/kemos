@@ -6,6 +6,7 @@
 #include "boot_info.hpp"
 #include "cpu/segment.hpp"
 #include "drivers/e1000.hpp"
+#include "drivers/nvme.hpp"
 #include "drivers/rtc.hpp"
 #include "drivers/serial.hpp"
 #include "graphics/console.hpp"
@@ -85,6 +86,7 @@ BootInfo g_boot_info;
   SetKeyListener(ReadLinePushChar);
   __asm__("sti");
   InitializeXhci();
+  InitializeNvme();
   InitializeShell(&console);
 
   while (1) {
