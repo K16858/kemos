@@ -2,7 +2,10 @@
 
 #include "input/keyboard_queue.hpp"
 #include "interrupt/asmfunc.h"
-#include "interrupt/pic.hpp"
+#include "interrupt/apic.hpp"
+#include "interrupt/interrupt.hpp"
+#include "interrupt/ioapic.hpp"
+#include "shell/printk.hpp"
 
 namespace {
 
@@ -64,12 +67,14 @@ void ProcessScancode(uint8_t keycode) {
 
 extern "C" void IntHandlerKeyboard_C() {
   KeyboardQueuePush(IoIn8(kKeyboardDataPort));
-  NotifyEndOfInterrupt();
+  LocalApicEoi();
 }
 
 void InitializeKeyboard() {
   shift_pressed = false;
-  EnableKeyboardInterrupt();
+  if (!IoApicRouteIsaIrq(1, kInterruptVectorKeyboard)) {
+    printk("keyboard IRQ routing failed\n");
+  }
 }
 
 void SetKeyListener(void (*listener)(char c)) {

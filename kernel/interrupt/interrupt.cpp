@@ -77,10 +77,16 @@ void SetupInterrupt(Console* console) {
   }
   SetIDTEntry(idt[kInterruptVectorNumber], MakeAttr(14, 0),
               reinterpret_cast<uint64_t>(IntHandlerInt40), kKernelCS);
-  SetIDTEntry(idt[kInterruptVectorIRQ0], MakeAttr(14, 0),
+  SetIDTEntry(idt[kInterruptVectorTimer], MakeAttr(14, 0),
               reinterpret_cast<uint64_t>(IntHandlerTimer), kKernelCS);
-  SetIDTEntry(idt[kInterruptVectorIRQ1], MakeAttr(14, 0),
+  SetIDTEntry(idt[kInterruptVectorKeyboard], MakeAttr(14, 0),
               reinterpret_cast<uint64_t>(IntHandlerKeyboard), kKernelCS);
+  const int pic_spurious[] = {kInterruptVectorPicSpurious1,
+                              kInterruptVectorPicSpurious2};
+  for (int vector : pic_spurious) {
+    SetIDTEntry(idt[vector], MakeAttr(14, 0),
+                reinterpret_cast<uint64_t>(IntHandlerSpurious), kKernelCS);
+  }
   SetIDTEntry(idt[kInterruptVectorSpurious], MakeAttr(14, 0),
               reinterpret_cast<uint64_t>(IntHandlerSpurious), kKernelCS);
   LoadIDT(sizeof(idt) - 1, reinterpret_cast<void*>(idt));

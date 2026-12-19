@@ -13,6 +13,7 @@
 #include "input/readline.hpp"
 #include "interrupt/apic.hpp"
 #include "interrupt/interrupt.hpp"
+#include "interrupt/ioapic.hpp"
 #include "interrupt/pic.hpp"
 #include "interrupt/timer.hpp"
 #include "memory/frame.hpp"
@@ -76,9 +77,12 @@ extern "C" void KernelMain(const BootInfo* boot_info) {
 
   SetupInterrupt(&console);
 
-  InitializePIC();
+  DisablePIC();
   if (!InitializeLocalApic()) {
     printk("local APIC init failed\n");
+  }
+  if (!InitializeIoApic()) {
+    printk("IO APIC init failed\n");
   }
   InitializeKeyboard();
   InitializeTimer();

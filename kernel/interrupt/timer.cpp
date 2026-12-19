@@ -1,7 +1,10 @@
 #include "interrupt/timer.hpp"
 
 #include "interrupt/asmfunc.h"
-#include "interrupt/pic.hpp"
+#include "interrupt/apic.hpp"
+#include "interrupt/interrupt.hpp"
+#include "interrupt/ioapic.hpp"
+#include "shell/printk.hpp"
 
 namespace {
 
@@ -29,12 +32,14 @@ void ConfigurePIT() {
 
 extern "C" void IntHandlerTimer_C() {
   ++g_tick;
-  NotifyEndOfInterrupt();
+  LocalApicEoi();
 }
 
 void InitializeTimer() {
   ConfigurePIT();
-  EnableTimerInterrupt();
+  if (!IoApicRouteIsaIrq(0, kInterruptVectorTimer)) {
+    printk("timer IRQ routing failed\n");
+  }
 }
 
 void SetTimerConsole(Console* console) {
