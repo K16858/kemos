@@ -1,0 +1,42 @@
+#pragma once
+
+#include <cstdint>
+
+// Command output writer. JSON mode renders the structure calls as one compact
+// single-line document; text mode renders only Text(). Structure calls are
+// no-ops in text mode and Text() is a no-op in JSON mode.
+class Output {
+ public:
+  explicit Output(bool json) : json_(json) {}
+
+  bool json() const { return json_; }
+
+  void Text(const char* format, ...);
+
+  void Str(const char* key, const char* value);
+  void Uint(const char* key, uint64_t value);
+  void Hex(const char* key, uint64_t value);
+  void Bool(const char* key, bool value);
+  void BeginObject(const char* key = nullptr);
+  void EndObject();
+  void BeginArray(const char* key);
+  void EndArray();
+
+  // Ends the command: closes the JSON document ({"ok":true,...}).
+  void Finish();
+  // Reports a failure. In JSON mode this must be called before any structure
+  // output of the command; in text mode it prints the message.
+  void Error(const char* message);
+
+ private:
+  void Open();
+  void Item(const char* key);
+  void Quote(const char* s);
+
+  static constexpr int kMaxDepth = 8;
+
+  bool json_;
+  bool opened_ = false;
+  int depth_ = 0;
+  bool has_item_[kMaxDepth] = {};
+};
