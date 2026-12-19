@@ -2,6 +2,7 @@
 
 #include "interrupt/asmfunc.h"
 #include "proc/process.hpp"
+#include "shell/machine.hpp"
 #include "shell/printk.hpp"
 
 extern "C" [[noreturn]] void ExceptionHandler_C(uint64_t vector, uint64_t error_code,
@@ -10,6 +11,7 @@ extern "C" [[noreturn]] void ExceptionHandler_C(uint64_t vector, uint64_t error_
   if ((cs & 3) == 3) {
     ProcessFault(vector, error_code, rip);
   }
+  MachineAbort();
   printk("EXCEPTION %lu\n", vector);
   printk("error code: 0x%lx\n", error_code);
   printk("RIP: 0x%lx\n", rip);

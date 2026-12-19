@@ -9,3 +9,5 @@ void InitializeShell(Console* console);
 void ShellWake();
 // 1行入力されるまで待つ(タスク文脈)。シェルとユーザプロセスのread(0)が共用する
 void ShellReadLine(char* line, size_t max);
+// 実行中のコマンドの完了後にマシンモードへ入る/出る
+void ShellRequestMode(bool machine);

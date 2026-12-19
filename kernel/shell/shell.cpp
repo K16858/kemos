@@ -9,6 +9,7 @@
 #include "input/readline.hpp"
 #include "interrupt/timer.hpp"
 #include "shell/command.hpp"
+#include "shell/machine.hpp"
 #include "shell/printk.hpp"
 #include "task/task.hpp"
 
@@ -109,24 +110,17 @@ const Command* FindCommand(const char* name) {
 
 WaitQueue g_input_wait;
 
-void PollSerial() {
-  char c;
-  while (!ReadLineReady() && SerialRxPop(&c)) {
-    if (c == '\r') {
-      c = '\n';
-    } else if (c == 0x7f) {
-      c = '\b';
-    }
-    ReadLinePushChar(c);
-  }
-}
-
 void PrintPrompt() {
-  printk("> ");
+  printk_console("> ");
 }
 
-void Execute(const char* line) {
-  char buf[128];
+constexpr size_t kLineMax = 256;
+constexpr int kModeNone = -1;
+
+int g_mode_request = kModeNone;
+
+void Execute(const char* line, bool machine, int64_t id) {
+  char buf[kLineMax];
   size_t n = 0;
   while (line[n] != '\0' && n + 1 < sizeof(buf)) {
     buf[n] = line[n];
@@ -136,12 +130,16 @@ void Execute(const char* line) {
 
   char cmd[32];
   char* args = SplitLine(buf, cmd, sizeof(cmd));
+  const bool json = ExtractJsonFlag(args);
+  Output out = machine ? Output::Machine(id) : Output(json);
+  char message[96];
+
   if (cmd[0] == '\0') {
+    if (machine) {
+      out.Error("empty command", ErrorKind::kUsage);
+    }
     return;
   }
-
-  Output out(ExtractJsonFlag(args));
-  char message[96];
 
   const Command* command = FindCommand(cmd);
   if (command == nullptr) {
@@ -168,12 +166,79 @@ void Execute(const char* line) {
   }
 }
 
+// "<id> <command line>" を解釈して実行し、応答フレームを1つ返す
+void ExecuteRequest(const char* line, bool too_long) {
+  int64_t id = 0;
+  size_t digits = 0;
+  while (line[digits] >= '0' && line[digits] <= '9' && digits < 18) {
+    id = id * 10 + (line[digits] - '0');
+    ++digits;
+  }
+  if (digits == 0 || (line[digits] != ' ' && line[digits] != '\0')) {
+    Output::Machine(-1).Error("bad request: expected '<id> <command>'",
+                              ErrorKind::kUsage);
+  } else if (too_long) {
+    Output::Machine(id).Error("request too long", ErrorKind::kUsage);
+  } else {
+    Execute(line + digits, true, id);
+  }
+  MachineEndResponse();
+}
+
+void ApplyModeRequest() {
+  const int request = g_mode_request;
+  g_mode_request = kModeNone;
+  if (request == 1) {
+    MachineEnter();
+  } else if (request == 0) {
+    MachineLeave();
+    PrintPrompt();
+  }
+}
+
+void PollSerial() {
+  char c;
+  if (MachineActive()) {
+    while (!MachineLineReady() && SerialRxPop(&c)) {
+      MachineFeed(c);
+    }
+    return;
+  }
+  while (!ReadLineReady() && SerialRxPop(&c)) {
+    if (c == '\r') {
+      c = '\n';
+    } else if (c == 0x7f) {
+      c = '\b';
+    }
+    ReadLinePushChar(c);
+  }
+}
+
+bool InputPending() {
+  return ReadLineReady() || MachineLineReady() || !KeyboardQueueEmpty() ||
+         !SerialRxEmpty() || TimerBlinkDue();
+}
+
 void ShellMain(void* /*arg*/) {
   for (;;) {
-    char line[128];
-    ShellReadLine(line, sizeof(line));
-    Execute(line);
-    PrintPrompt();
+    KeyboardPoll();
+    PollSerial();
+    TimerPoll();
+    char line[kLineMax];
+    bool too_long;
+    if (MachineTryGetLine(line, sizeof(line), &too_long)) {
+      ExecuteRequest(line, too_long);
+    } else if (ReadLineTryGetLine(line, sizeof(line))) {
+      Execute(line, false, 0);
+      PrintPrompt();
+    } else {
+      InterruptGuard guard;
+      if (!InputPending()) {
+        g_input_wait.Wait();
+      }
+      continue;
+    }
+    ApplyModeRequest();
   }
 }
 
@@ -219,10 +284,14 @@ void ShellReadLine(char* line, size_t max) {
       return;
     }
     InterruptGuard guard;
-    if (!ReadLineReady() && KeyboardQueueEmpty() && SerialRxEmpty() && !TimerBlinkDue()) {
+    if (!InputPending()) {
       g_input_wait.Wait();
     }
   }
+}
+
+void ShellRequestMode(bool machine) {
+  g_mode_request = machine ? 1 : 0;
 }
 
 void ShellWake() {

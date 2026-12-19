@@ -2,8 +2,11 @@
 
 #include "interrupt/timer.hpp"
 #include "shell/command.hpp"
+#include "shell/shell.hpp"
 
 namespace {
+
+constexpr const char* kOsVersion = "0.1.0";
 
 Status CmdHelp(const char* /*args*/, Output& out) {
   out.BeginArray("commands");
@@ -18,6 +21,42 @@ Status CmdHelp(const char* /*args*/, Output& out) {
     out.EndObject();
   }
   out.EndArray();
+  return Ok();
+}
+
+constexpr unsigned kProtocolVersion = 1;
+
+Status CmdHello(const char* args, Output& out) {
+  if (args[0] != '\0') {
+    return UsageError();
+  }
+  out.Text("KEMOS %s protocol %u\n", kOsVersion, kProtocolVersion);
+  out.Str("name", "KEMOS");
+  out.Str("version", kOsVersion);
+  out.Uint("protocol", kProtocolVersion);
+  out.BeginArray("commands");
+  for (size_t i = 0; i < CommandCount(); ++i) {
+    const Command& command = CommandAt(i);
+    out.BeginObject();
+    out.Str("name", command.name);
+    out.Str("description", command.description);
+    out.Str("usage", command.usage);
+    out.EndObject();
+  }
+  out.EndArray();
+  return Ok();
+}
+
+Status CmdMode(const char* args, Output& out) {
+  if (StrEq(args, "machine")) {
+    ShellRequestMode(true);
+  } else if (StrEq(args, "human")) {
+    ShellRequestMode(false);
+  } else {
+    return UsageError();
+  }
+  out.Text("%s mode\n", args);
+  out.Str("mode", args);
   return Ok();
 }
 
@@ -78,6 +117,10 @@ Status CmdSleep(const char* args, Output& out) {
 
 const Command kCommands[] = {
     {"help", "list commands", "help", CmdHelp},
+    {"hello", "show OS version, protocol version and commands", "hello",
+     CmdHello},
+    {"mode", "switch the serial protocol mode", "mode machine|human",
+     CmdMode},
     {"clear", "clear the screen", "clear", CmdClear},
     {"echo", "print arguments", "echo [text]", CmdEcho},
     {"uptime", "show time since boot", "uptime", CmdUptime},
