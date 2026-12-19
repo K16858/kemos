@@ -83,11 +83,11 @@ $(FONT_BIN) $(FONT_DATA_CPP): $(FONT_BDF) $(GRAPHICS_DIR)/font/bdf2bin.py
 	@echo "[BUILD] Converting Terminus BDF..."
 	@python3 $(GRAPHICS_DIR)/font/bdf2bin.py $(FONT_BDF) $(FONT_BIN) --cpp $(FONT_DATA_CPP)
 
-$(KERNEL_DIR)/%.o: $(KERNEL_DIR)/%.cpp devenv/buildenv.sh
+$(KERNEL_DIR)/%.o: $(KERNEL_DIR)/%.cpp Makefile devenv/buildenv.sh
 	@bash -c "source devenv/buildenv.sh && \
 		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) -c $< -o $@"
 
-$(INTERRUPT_DIR)/asmfunc.o: $(INTERRUPT_DIR)/asmfunc.asm
+$(INTERRUPT_DIR)/asmfunc.o: $(INTERRUPT_DIR)/asmfunc.asm Makefile
 	@nasm -f elf64 -o $(INTERRUPT_DIR)/asmfunc.o $(INTERRUPT_DIR)/asmfunc.asm
 
 $(KERNEL_ELF): $(KERNEL_OBJS) $(KERNEL_DIR)/kernel.ld devenv/buildenv.sh
