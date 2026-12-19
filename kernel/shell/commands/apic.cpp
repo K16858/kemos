@@ -49,6 +49,20 @@ Status CmdApic(const char* /*args*/, Output& out) {
     out.EndObject();
   }
   out.EndArray();
+
+  out.BeginArray("vectors");
+  for (int v = kDynamicVectorFirst; v <= kDynamicVectorLast; ++v) {
+    const DynamicVector& d = DynamicVectorAt(v);
+    if (d.handler == nullptr) {
+      continue;
+    }
+    out.Text("vector 0x%x hits %lu\n", v, d.count);
+    out.BeginObject();
+    out.Hex("vector", v);
+    out.Uint("hits", d.count);
+    out.EndObject();
+  }
+  out.EndArray();
   return Ok();
 }
 
