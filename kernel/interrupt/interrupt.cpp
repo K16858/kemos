@@ -69,6 +69,9 @@ void SetupInterrupt(Console* console) {
     idt[i].reserved = 0;
   }
 
+  for (int i = 0; i < 32; ++i) {
+    SetIDTEntry(idt[i], MakeAttr(14, 0), ExceptionStubs[i], kKernelCS);
+  }
   SetIDTEntry(idt[kInterruptVectorNumber], MakeAttr(14, 0),
               reinterpret_cast<uint64_t>(IntHandlerInt40), kKernelCS);
   SetIDTEntry(idt[kInterruptVectorIRQ0], MakeAttr(14, 0),
