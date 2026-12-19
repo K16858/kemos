@@ -33,7 +33,7 @@ extern "C" void KernelMain(const FrameBufferConfig& frame_buffer_config,
     }
     if (top != nullptr) {
       const unsigned long long stack_top =
-          reinterpret_cast<unsigned long long>(top) + kPageSize;
+          reinterpret_cast<unsigned long long>(top) + kStackPages * kPageSize;
       __asm__ volatile("mov %0, %%rsp" : : "r"(stack_top) : "memory");
     }
   }
