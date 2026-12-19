@@ -21,6 +21,10 @@ void KeyboardQueuePush(uint8_t scancode) {
   head = next;
 }
 
+bool KeyboardQueueEmpty() {
+  return tail == head;
+}
+
 bool KeyboardQueuePop(uint8_t* scancode) {
   if (tail == head || scancode == nullptr) {
     return false;

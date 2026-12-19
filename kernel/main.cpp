@@ -34,6 +34,14 @@ namespace {
 
 BootInfo g_boot_info;
 
+void DevicePollMain(void* /*arg*/) {
+  for (;;) {
+    XhciPoll();
+    NetIfPoll();
+    SleepTicks(1);
+  }
+}
+
 [[noreturn]] void KernelMainOnStack() {
   FrameBufferConfig frame_buffer_config = g_boot_info.frame_buffer_config;
   InitializePaging(frame_buffer_config, g_boot_info.acpi_rsdp);
@@ -91,16 +99,8 @@ BootInfo g_boot_info;
   InitializeNvme();
   InitializeShell(&console);
 
-  while (1) {
-    __asm__("hlt");
-    Yield();
-    TimerPoll();
-    KeyboardPoll();
-    NetIfPoll();
-    XhciPoll();
-    SerialPoll();
-    ShellPoll();
-  }
+  TaskCreate("devpoll", DevicePollMain, nullptr);
+  IdleLoop();
 }
 
 }  // namespace

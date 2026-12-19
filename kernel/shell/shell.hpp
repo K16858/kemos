@@ -3,4 +3,5 @@
 #include "graphics/console.hpp"
 
 void InitializeShell(Console* console);
-void ShellPoll();
+// IRQハンドラから呼べる。シェルタスクを入力待ちから起こす
+void ShellWake();

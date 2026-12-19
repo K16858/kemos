@@ -10,4 +10,5 @@ uint64_t TimerGetTicks();
 uint32_t TimerFrequency();
 uint32_t TimerLapicFrequency();
 void SleepMs(uint32_t ms);
+bool TimerBlinkDue();
 void TimerPoll();

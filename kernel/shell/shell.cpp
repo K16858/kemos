@@ -2,9 +2,15 @@
 
 #include <cstddef>
 
+#include "cpu/interrupt_guard.hpp"
+#include "drivers/serial.hpp"
+#include "input/keyboard.hpp"
+#include "input/keyboard_queue.hpp"
 #include "input/readline.hpp"
+#include "interrupt/timer.hpp"
 #include "shell/command.hpp"
 #include "shell/printk.hpp"
+#include "task/task.hpp"
 
 namespace {
 
@@ -98,6 +104,8 @@ const Command* FindCommand(const char* name) {
   return nullptr;
 }
 
+WaitQueue g_input_wait;
+
 void PrintPrompt() {
   printk("> ");
 }
@@ -145,6 +153,24 @@ void Execute(const char* line) {
   }
 }
 
+void ShellMain(void* /*arg*/) {
+  for (;;) {
+    KeyboardPoll();
+    SerialPoll();
+    TimerPoll();
+    char line[128];
+    if (ReadLineTryGetLine(line, sizeof(line))) {
+      Execute(line);
+      PrintPrompt();
+      continue;
+    }
+    InterruptGuard guard;
+    if (!ReadLineReady() && KeyboardQueueEmpty() && !SerialDataReady() && !TimerBlinkDue()) {
+      g_input_wait.Wait();
+    }
+  }
+}
+
 }  // namespace
 
 size_t CommandCount() {
@@ -175,13 +201,9 @@ void InitializeShell(Console* console) {
   g_console = console;
   InitializeReadLine(console);
   PrintPrompt();
+  TaskCreate("shell", ShellMain, nullptr);
 }
 
-void ShellPoll() {
-  char line[128];
-  if (!ReadLineTryGetLine(line, sizeof(line))) {
-    return;
-  }
-  Execute(line);
-  PrintPrompt();
+void ShellWake() {
+  g_input_wait.WakeAll();
 }

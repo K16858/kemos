@@ -1,10 +1,12 @@
 #include "interrupt/timer.hpp"
 
 #include "acpi/acpi.hpp"
+#include "drivers/serial.hpp"
 #include "interrupt/asmfunc.h"
 #include "interrupt/apic.hpp"
 #include "interrupt/interrupt.hpp"
 #include "shell/printk.hpp"
+#include "shell/shell.hpp"
 #include "task/task.hpp"
 
 namespace {
@@ -41,6 +43,9 @@ uint32_t CalibrateLapicTimer() {
 extern "C" void IntHandlerTimer_C() {
   ++g_tick;
   LocalApicEoi();
+  if (TimerBlinkDue() || SerialDataReady()) {
+    ShellWake();
+  }
   SchedulerTick(g_tick);
 }
 
@@ -75,11 +80,13 @@ void SleepMs(uint32_t ms) {
   SleepTicks((static_cast<uint64_t>(ms) * kTimerFrequency + 999) / 1000);
 }
 
+bool TimerBlinkDue() {
+  return g_console != nullptr &&
+         g_tick - g_last_blink_tick >= kCursorBlinkInterval;
+}
+
 void TimerPoll() {
-  if (g_console == nullptr) {
-    return;
-  }
-  if (g_tick - g_last_blink_tick < kCursorBlinkInterval) {
+  if (!TimerBlinkDue()) {
     return;
   }
   g_last_blink_tick = g_tick;

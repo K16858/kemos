@@ -36,6 +36,10 @@ void SerialPutChar(char c) {
   IoOut8(kData, static_cast<uint8_t>(c));
 }
 
+bool SerialDataReady() {
+  return (IoIn8(kLineStatus) & kLsrDataReady) != 0;
+}
+
 void SerialPoll() {
   while (IoIn8(kLineStatus) & kLsrDataReady) {
     char c = static_cast<char>(IoIn8(kData));

@@ -6,6 +6,7 @@
 #include "interrupt/interrupt.hpp"
 #include "interrupt/ioapic.hpp"
 #include "shell/printk.hpp"
+#include "shell/shell.hpp"
 
 namespace {
 
@@ -61,6 +62,7 @@ void ProcessScancode(uint8_t keycode) {
   if (c != 0 && g_key_listener != nullptr) {
     g_key_listener(c);
   }
+  ShellWake();
 }
 
 }  // namespace
@@ -68,6 +70,7 @@ void ProcessScancode(uint8_t keycode) {
 extern "C" void IntHandlerKeyboard_C() {
   KeyboardQueuePush(IoIn8(kKeyboardDataPort));
   LocalApicEoi();
+  ShellWake();
 }
 
 void InitializeKeyboard() {

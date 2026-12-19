@@ -252,6 +252,14 @@ void SleepTicks(uint64_t ticks) {
     Yield();
     return;
   }
+  if (g_current == &g_idle) {
+    // idle は止まれないので、起動時の初期化用にここで待つ
+    const uint64_t end = TimerGetTicks() + ticks;
+    while (TimerGetTicks() < end) {
+      __asm__ volatile("sti; hlt");
+    }
+    return;
+  }
   InterruptGuard guard;
   g_current->wake_tick = TimerGetTicks() + ticks;
   g_current->state = TaskState::kSleeping;

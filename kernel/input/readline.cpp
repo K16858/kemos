@@ -1,5 +1,7 @@
 #include "input/readline.hpp"
 
+#include "cpu/interrupt_guard.hpp"
+
 namespace {
 
 constexpr size_t kReadLineMax = 128;
@@ -29,6 +31,7 @@ void InitializeReadLine(Console* console) {
 }
 
 void ReadLinePushChar(char c) {
+  InterruptGuard guard;
   if (g_line_ready) {
     return;
   }
@@ -57,7 +60,12 @@ void ReadLinePushChar(char c) {
   Echo(c);
 }
 
+bool ReadLineReady() {
+  return g_line_ready;
+}
+
 bool ReadLineTryGetLine(char* out, size_t max_len) {
+  InterruptGuard guard;
   if (!g_line_ready || out == nullptr || max_len == 0) {
     return false;
   }
