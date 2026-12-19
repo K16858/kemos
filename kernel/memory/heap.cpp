@@ -81,8 +81,8 @@ Block* AllocContiguous(size_t total) {
     void* page = AllocPage();
     if (page != first + i * kPageSize) {
       FreePage(page);
-      for (size_t j = 0; j < i; ++j) {
-        FreePage(first + j * kPageSize);
+      for (size_t j = i; j > 0; --j) {
+        FreePage(first + (j - 1) * kPageSize);
       }
       return nullptr;
     }
@@ -90,6 +90,42 @@ Block* AllocContiguous(size_t total) {
   Block* b = reinterpret_cast<Block*>(first);
   b->size = pages * kPageSize - sizeof(Block);
   return b;
+}
+
+void ReleasePages(Block* b) {
+  const uintptr_t start = reinterpret_cast<uintptr_t>(b);
+  const uintptr_t end = reinterpret_cast<uintptr_t>(End(b));
+  constexpr uintptr_t kMinRest = sizeof(Block) + kMinPayload;
+  uintptr_t lo = (start + kPageSize - 1) & ~(kPageSize - 1);
+  uintptr_t hi = end & ~(kPageSize - 1);
+  if (lo != start && lo - start < kMinRest) {
+    lo += kPageSize;
+  }
+  if (hi != end && end - hi < kMinRest) {
+    hi -= kPageSize;
+  }
+  if (hi <= lo) {
+    return;
+  }
+
+  for (Block** link = &g_free_list; *link != nullptr; link = &(*link)->next) {
+    if (*link == b) {
+      *link = b->next;
+      break;
+    }
+  }
+  if (lo != start) {
+    b->size = lo - start - sizeof(Block);
+    InsertFree(b);
+  }
+  if (hi != end) {
+    Block* tail = reinterpret_cast<Block*>(hi);
+    tail->size = end - hi - sizeof(Block);
+    InsertFree(tail);
+  }
+  for (uintptr_t page = hi; page > lo; page -= kPageSize) {
+    FreePage(reinterpret_cast<void*>(page - kPageSize));
+  }
 }
 
 }  // namespace
@@ -115,7 +151,7 @@ void KFree(void* p) {
   }
   Block* b = static_cast<Block*>(p) - 1;
   g_used_bytes -= b->size;
-  InsertFree(b);
+  ReleasePages(InsertFree(b));
 }
 
 HeapStats GetHeapStats() {
