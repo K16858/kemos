@@ -5,6 +5,7 @@
 #include "acpi/acpi.hpp"
 #include "boot_info.hpp"
 #include "cpu/segment.hpp"
+#include "drivers/e1000.hpp"
 #include "drivers/rtc.hpp"
 #include "drivers/serial.hpp"
 #include "graphics/console.hpp"
@@ -21,7 +22,7 @@
 #include "memory/memory.hpp"
 #include "memory/paging.hpp"
 #include "pci/pci.hpp"
-#include "drivers/e1000.hpp"
+#include "net/arp.hpp"
 #include "net/netif.hpp"
 #include "shell/printk.hpp"
 #include "shell/shell.hpp"
@@ -76,6 +77,8 @@ BootInfo g_boot_info;
   }
   InitializeKeyboard();
   InitializeTimer();
+  InitializeNet();
+  InitializeE1000();
   InitializeWallClock();
   SetTimerConsole(&console);
   SetKeyListener(ReadLinePushChar);
