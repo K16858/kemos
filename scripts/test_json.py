@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -241,6 +242,59 @@ def meta_check(k, report):
         report.run("meta " + cmd, case_runner(k, cmd, None))
 
 
+def task_ids(k):
+    return {t["id"] for t in k.call("ps")["tasks"]}
+
+
+def kill_and_wait(k, pid):
+    check_doc(k.call("kill %d" % pid), True)
+    deadline = time.time() + 3
+    while pid in task_ids(k):
+        assert time.time() < deadline, "task %d did not exit after kill" % pid
+        time.sleep(0.05)
+
+
+def kill_checks(k, report, machine):
+    def background(cmd):
+        doc = k.call("run -b " + cmd)
+        check_doc(doc, True)
+        return doc["pid"]
+
+    def kill_user_spin():
+        kill_and_wait(k, background("spin"))
+        return "spinning user task killed"
+    report.run("kill user spin", kill_user_spin)
+
+    def kill_user_stdin():
+        pid = background("ask")
+        time.sleep(0.3)
+        kill_and_wait(k, pid)
+        return "user task blocked on stdin killed"
+    report.run("kill user stdin", kill_user_stdin)
+
+    def kill_kernel_spin():
+        doc = k.call("spawn spin")
+        check_doc(doc, True)
+        kill_and_wait(k, doc["task"])
+        return "kernel task killed at its kill point"
+    report.run("kill kernel spin", kill_kernel_spin)
+
+    if machine != "q35-fs":
+        return
+
+    def kill_fsloop():
+        for delay in (0.05, 0.13, 0.31, 0.2, 0.07, 0.4, 0.11, 0.23):
+            pid = background("fsloop /fl.txt")
+            time.sleep(delay)
+            kill_and_wait(k, pid)
+            check_doc(k.call("ls /"), True)
+        check_doc(k.call("write /after.txt alive"), True)
+        doc = k.call("cat /after.txt")
+        check_doc(doc, True)
+        return "8 kills during file syscalls; fs still usable"
+    report.run("kill during fs syscalls", kill_fsloop)
+
+
 def protocol_checks(k, report, machine):
     def bad_request():
         for line, request_id in [("garbage", None), ("7x ls", None),
@@ -313,6 +367,7 @@ def main():
                                             expected_ok(want, args.machine),
                                             expect))
             meta_check(k, report)
+            kill_checks(k, report, args.machine)
             protocol_checks(k, report, args.machine)
     except (StartError, KemosError) as e:
         sys.exit("error: %s" % e)

@@ -26,3 +26,4 @@ PROGRAM launch
 PROGRAM mkdir
 PROGRAM rm
 PROGRAM tail
+PROGRAM fsloop
