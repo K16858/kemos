@@ -1,6 +1,7 @@
 #include "interrupt/interrupt.hpp"
 
 #include "cpu/segment.hpp"
+#include "interrupt/apic.hpp"
 #include "interrupt/asmfunc.h"
 
 namespace {
@@ -80,5 +81,7 @@ void SetupInterrupt(Console* console) {
               reinterpret_cast<uint64_t>(IntHandlerTimer), kKernelCS);
   SetIDTEntry(idt[kInterruptVectorIRQ1], MakeAttr(14, 0),
               reinterpret_cast<uint64_t>(IntHandlerKeyboard), kKernelCS);
+  SetIDTEntry(idt[kInterruptVectorSpurious], MakeAttr(14, 0),
+              reinterpret_cast<uint64_t>(IntHandlerSpurious), kKernelCS);
   LoadIDT(sizeof(idt) - 1, reinterpret_cast<void*>(idt));
 }

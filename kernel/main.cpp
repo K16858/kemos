@@ -11,6 +11,7 @@
 #include "graphics/graphics.hpp"
 #include "input/keyboard.hpp"
 #include "input/readline.hpp"
+#include "interrupt/apic.hpp"
 #include "interrupt/interrupt.hpp"
 #include "interrupt/pic.hpp"
 #include "interrupt/timer.hpp"
@@ -76,6 +77,9 @@ extern "C" void KernelMain(const BootInfo* boot_info) {
   SetupInterrupt(&console);
 
   InitializePIC();
+  if (!InitializeLocalApic()) {
+    printk("local APIC init failed\n");
+  }
   InitializeKeyboard();
   InitializeTimer();
   SetTimerConsole(&console);

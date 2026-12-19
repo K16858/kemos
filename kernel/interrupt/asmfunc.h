@@ -11,6 +11,7 @@ void LoadTR(uint16_t selector);
 void IntHandlerInt40(void);
 void IntHandlerTimer(void);
 void IntHandlerKeyboard(void);
+void IntHandlerSpurious(void);
 void IoOut8(uint16_t addr, uint8_t data);
 uint8_t IoIn8(uint16_t addr);
 void LoadCR3(uint64_t value);

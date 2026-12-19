@@ -7,6 +7,7 @@ global LoadIDT
 global IntHandlerInt40
 global IntHandlerTimer
 global IntHandlerKeyboard
+global IntHandlerSpurious
 extern IntHandlerInt40_C
 extern IntHandlerTimer_C
 extern IntHandlerKeyboard_C
@@ -154,6 +155,10 @@ IntHandlerKeyboard:
     pop rdx
     pop rcx
     pop rax
+    iretq
+
+align 16
+IntHandlerSpurious:
     iretq
 
 ; void IoOut8(uint16_t addr, uint8_t data);
