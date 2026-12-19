@@ -6,7 +6,8 @@ namespace {
 
 constexpr unsigned long long kMinAddr = 0x100000;
 constexpr int kMaxRanges = 128;
-constexpr int kMaxFreeStack = 1024;
+constexpr unsigned long long kMaxPages = 1ull << 20;
+constexpr unsigned long long kBitsPerWord = 64;
 
 struct FrameRange {
   unsigned long long start;
@@ -15,9 +16,39 @@ struct FrameRange {
 
 FrameRange g_ranges[kMaxRanges];
 int g_range_count = 0;
-void* g_free_stack[kMaxFreeStack];
-int g_free_count = 0;
-unsigned long long g_used_pages = 0;
+unsigned long long g_managed[kMaxPages / kBitsPerWord];
+unsigned long long g_free[kMaxPages / kBitsPerWord];
+unsigned long long g_managed_pages = 0;
+unsigned long long g_free_pages = 0;
+unsigned long long g_first_free = 0;
+
+bool TestBit(const unsigned long long* bitmap, unsigned long long index) {
+  return (bitmap[index / kBitsPerWord] >> (index % kBitsPerWord)) & 1;
+}
+
+void SetBit(unsigned long long* bitmap, unsigned long long index) {
+  bitmap[index / kBitsPerWord] |= 1ull << (index % kBitsPerWord);
+}
+
+void ClearBit(unsigned long long* bitmap, unsigned long long index) {
+  bitmap[index / kBitsPerWord] &= ~(1ull << (index % kBitsPerWord));
+}
+
+void BuildBitmaps() {
+  for (int i = 0; i < g_range_count; ++i) {
+    const unsigned long long first = g_ranges[i].start / kPageSize;
+    for (unsigned long long j = 0; j < g_ranges[i].pages; ++j) {
+      const unsigned long long index = first + j;
+      if (index >= kMaxPages) {
+        break;
+      }
+      SetBit(g_managed, index);
+      SetBit(g_free, index);
+      ++g_managed_pages;
+    }
+  }
+  g_free_pages = g_managed_pages;
+}
 
 unsigned long long AlignUp(unsigned long long value) {
   return (value + kPageSize - 1) & ~(kPageSize - 1);
@@ -121,8 +152,13 @@ void InitializeFrameAllocator(const FrameBufferConfig& frame_buffer_config,
                               unsigned long long kernel_first,
                               unsigned long long kernel_last) {
   g_range_count = 0;
-  g_free_count = 0;
-  g_used_pages = 0;
+  for (unsigned long long i = 0; i < kMaxPages / kBitsPerWord; ++i) {
+    g_managed[i] = 0;
+    g_free[i] = 0;
+  }
+  g_managed_pages = 0;
+  g_free_pages = 0;
+  g_first_free = 0;
 
   const unsigned long long kernel_start = AlignDown(kernel_first);
   const unsigned long long kernel_end = AlignUp(kernel_last);
@@ -160,46 +196,46 @@ void InitializeFrameAllocator(const FrameBufferConfig& frame_buffer_config,
   const unsigned long long stack_start =
       (rsp > kStackGuard) ? (rsp - kStackGuard) : 0;
   CarveHole(stack_start, rsp + kPageSize);
+  BuildBitmaps();
 }
 
 unsigned long long FrameFreePages() {
-  unsigned long long pages = static_cast<unsigned long long>(g_free_count);
-  for (int i = 0; i < g_range_count; ++i) {
-    pages += g_ranges[i].pages;
-  }
-  return pages;
+  return g_free_pages;
 }
 
 unsigned long long FrameUsedPages() {
-  return g_used_pages;
+  return g_managed_pages - g_free_pages;
 }
 
 void* AllocPage() {
-  if (g_free_count > 0) {
-    ++g_used_pages;
-    return g_free_stack[--g_free_count];
-  }
-  for (int i = 0; i < g_range_count; ++i) {
-    if (g_ranges[i].pages == 0) {
-      continue;
+  for (unsigned long long i = g_first_free; i < kMaxPages; ++i) {
+    if (TestBit(g_free, i)) {
+      ClearBit(g_free, i);
+      --g_free_pages;
+      g_first_free = i + 1;
+      return reinterpret_cast<void*>(i * kPageSize);
     }
-    const unsigned long long addr = g_ranges[i].start;
-    g_ranges[i].start += kPageSize;
-    --g_ranges[i].pages;
-    ++g_used_pages;
-    return reinterpret_cast<void*>(addr);
   }
+  g_first_free = kMaxPages;
   return nullptr;
 }
 
-void FreePage(void* page) {
-  if (page == nullptr) {
-    return;
-  }
+FreeResult FreePage(void* page) {
   const unsigned long long addr = reinterpret_cast<unsigned long long>(page);
-  if ((addr & (kPageSize - 1)) != 0 || g_free_count >= kMaxFreeStack) {
-    return;
+  if ((addr & (kPageSize - 1)) != 0) {
+    return FreeResult::kMisaligned;
   }
-  g_free_stack[g_free_count++] = page;
-  --g_used_pages;
+  const unsigned long long index = addr / kPageSize;
+  if (index >= kMaxPages || !TestBit(g_managed, index)) {
+    return FreeResult::kNotManaged;
+  }
+  if (TestBit(g_free, index)) {
+    return FreeResult::kDoubleFree;
+  }
+  SetBit(g_free, index);
+  ++g_free_pages;
+  if (index < g_first_free) {
+    g_first_free = index;
+  }
+  return FreeResult::kOk;
 }

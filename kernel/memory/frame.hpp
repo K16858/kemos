@@ -5,7 +5,9 @@
 void InitializeFrameAllocator(const FrameBufferConfig& frame_buffer_config,
                               unsigned long long kernel_first,
                               unsigned long long kernel_last);
+enum class FreeResult { kOk, kMisaligned, kNotManaged, kDoubleFree };
+
 void* AllocPage();
-void FreePage(void* page);
+FreeResult FreePage(void* page);
 unsigned long long FrameFreePages();
 unsigned long long FrameUsedPages();
