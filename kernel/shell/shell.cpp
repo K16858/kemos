@@ -48,7 +48,7 @@ void PrintPrompt() {
 
 void CmdHelp(const char* /*args*/) {
   printk(
-      "commands: help clear echo heap uptime sleep memmap pages alloc free paging fault acpi\n");
+      "commands: help clear echo heap uptime sleep memmap pages alloc free paging map fault acpi\n");
 }
 
 void CmdClear(const char* /*args*/) {
@@ -273,6 +273,50 @@ void CmdPaging(const char* /*args*/) {
   printk("map: 0x0 - 0x%lx (identity, 4KiB)\n", PagingMapEnd());
 }
 
+void MapTest() {
+  constexpr unsigned long long kTestVirt = 0xffff900000000000ull;
+  void* frame = AllocPage();
+  if (frame == nullptr) {
+    printk("map test: alloc failed\n");
+    return;
+  }
+  const unsigned long long phys = reinterpret_cast<unsigned long long>(frame);
+  if (!MapPage(kTestVirt, phys, kPageWritable)) {
+    printk("map test: map failed\n");
+    FreePage(frame);
+    return;
+  }
+  volatile unsigned* virt = reinterpret_cast<volatile unsigned*>(kTestVirt);
+  volatile unsigned* direct = reinterpret_cast<volatile unsigned*>(phys);
+  *virt = 0xdeadbeef;
+  uint64_t translated = 0;
+  const bool mapped = Translate(kTestVirt, &translated);
+  const bool match = *direct == 0xdeadbeef && mapped && translated == phys;
+  UnmapPage(kTestVirt);
+  const bool gone = !Translate(kTestVirt, &translated);
+  FreePage(frame);
+  printk("map test: virt=0x%lx phys=0x%lx %s\n", kTestVirt, phys,
+         (match && gone) ? "ok" : "FAILED");
+}
+
+void CmdMap(const char* args) {
+  if (StrEq(args, "test")) {
+    MapTest();
+    return;
+  }
+  unsigned long long virt = 0;
+  if (!ParseHex(args, &virt)) {
+    printk("usage: map test|<virt-hex>\n");
+    return;
+  }
+  uint64_t phys = 0;
+  if (Translate(virt, &phys)) {
+    printk("0x%lx -> 0x%lx\n", virt, phys);
+  } else {
+    printk("0x%lx not mapped\n", virt);
+  }
+}
+
 void PrintHeapStats() {
   const HeapStats stats = GetHeapStats();
   printk("heap used=%lu free=%lu blocks=%lu frames=%lu\n",
@@ -374,6 +418,7 @@ const Command commands[] = {
     {"alloc", CmdAlloc},
     {"free", CmdFree},
     {"paging", CmdPaging},
+    {"map", CmdMap},
     {"fault", CmdFault},
     {"acpi", CmdAcpi},
 };
