@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Runs every shell command with --json under QEMU and validates the output.
+
+usage: test_json.py
+"""
+import json
+import os
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# (command, expected "ok")
+CASES = [
+    ("help", True),
+    ("echo hi \"q\" --json", True),
+    ("heap", True),
+    ("uptime", True),
+    ("sleep 1", True),
+    ("memmap", True),
+    ("memmap -a", True),
+    ("pages", True),
+    ("alloc", True),
+    ("free 1234", False),
+    ("free zz", False),
+    ("paging", True),
+    ("map test", True),
+    ("map 1000", True),
+    ("map ffff900000000000", True),
+    ("memmap x", False),
+    ("fault xx", False),
+    ("acpi", True),
+    ("bogus", False),
+]
+
+
+def main():
+    cmds = [c if "--json" in c else c + " --json" for c, _ in CASES]
+    out = subprocess.run(
+        [sys.executable, os.path.join(ROOT, "scripts", "test_qemu.py")] + cmds,
+        capture_output=True, text=True, check=True).stdout
+    failed = 0
+    for cmd, (_, want_ok) in zip(cmds, CASES):
+        lines = out.split("> " + cmd + "\n", 1)[1].split("\n> ", 1)[0]
+        lines = lines.strip().split("\n")
+        try:
+            if len(lines) != 1:
+                raise ValueError("expected one line, got %d" % len(lines))
+            doc = json.loads(lines[0])
+            if doc.get("ok") is not want_ok:
+                raise ValueError("ok != %s" % want_ok)
+            if not want_ok and "error" not in doc:
+                raise ValueError("missing error")
+            print("PASS %-28s %s" % (cmd, lines[0][:100]))
+        except ValueError as e:
+            failed += 1
+            print("FAIL %-28s %s: %r" % (cmd, e, lines))
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()
