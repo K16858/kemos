@@ -6,7 +6,6 @@ namespace {
 
 constexpr unsigned long long kMinAddr = 0x100000;
 constexpr int kMaxRanges = 128;
-constexpr unsigned long long kMaxPages = 1ull << 20;
 constexpr unsigned long long kBitsPerWord = 64;
 
 struct FrameRange {
@@ -16,8 +15,9 @@ struct FrameRange {
 
 FrameRange g_ranges[kMaxRanges];
 int g_range_count = 0;
-unsigned long long g_managed[kMaxPages / kBitsPerWord];
-unsigned long long g_free[kMaxPages / kBitsPerWord];
+unsigned long long* g_managed = nullptr;
+unsigned long long* g_free = nullptr;
+unsigned long long g_total_pages = 0;
 unsigned long long g_managed_pages = 0;
 unsigned long long g_free_pages = 0;
 unsigned long long g_first_free = 0;
@@ -39,9 +39,6 @@ void BuildBitmaps() {
     const unsigned long long first = g_ranges[i].start / kPageSize;
     for (unsigned long long j = 0; j < g_ranges[i].pages; ++j) {
       const unsigned long long index = first + j;
-      if (index >= kMaxPages) {
-        break;
-      }
       SetBit(g_managed, index);
       SetBit(g_free, index);
       ++g_managed_pages;
@@ -146,16 +143,46 @@ void CarveHole(unsigned long long hole_start, unsigned long long hole_end) {
   }
 }
 
+bool PlaceBitmaps() {
+  unsigned long long max_end = 0;
+  for (int i = 0; i < g_range_count; ++i) {
+    const unsigned long long end =
+        g_ranges[i].start + g_ranges[i].pages * kPageSize;
+    if (end > max_end) {
+      max_end = end;
+    }
+  }
+  g_total_pages = max_end / kPageSize;
+  const unsigned long long words =
+      (g_total_pages + kBitsPerWord - 1) / kBitsPerWord;
+  const unsigned long long bytes = 2 * words * sizeof(unsigned long long);
+  const unsigned long long pages = AlignUp(bytes) / kPageSize;
+
+  for (int i = 0; i < g_range_count; ++i) {
+    if (g_ranges[i].pages < pages) {
+      continue;
+    }
+    const unsigned long long base = g_ranges[i].start;
+    g_managed = reinterpret_cast<unsigned long long*>(base);
+    g_free = g_managed + words;
+    for (unsigned long long j = 0; j < 2 * words; ++j) {
+      g_managed[j] = 0;
+    }
+    CarveHole(base, base + pages * kPageSize);
+    return true;
+  }
+  return false;
+}
+
 }  // namespace
 
 void InitializeFrameAllocator(const FrameBufferConfig& frame_buffer_config,
                               unsigned long long kernel_first,
                               unsigned long long kernel_last) {
   g_range_count = 0;
-  for (unsigned long long i = 0; i < kMaxPages / kBitsPerWord; ++i) {
-    g_managed[i] = 0;
-    g_free[i] = 0;
-  }
+  g_managed = nullptr;
+  g_free = nullptr;
+  g_total_pages = 0;
   g_managed_pages = 0;
   g_free_pages = 0;
   g_first_free = 0;
@@ -196,6 +223,10 @@ void InitializeFrameAllocator(const FrameBufferConfig& frame_buffer_config,
   const unsigned long long stack_start =
       (rsp > kStackGuard) ? (rsp - kStackGuard) : 0;
   CarveHole(stack_start, rsp + kPageSize);
+  if (!PlaceBitmaps()) {
+    g_range_count = 0;
+    return;
+  }
   BuildBitmaps();
 }
 
@@ -208,7 +239,7 @@ unsigned long long FrameUsedPages() {
 }
 
 void* AllocPage() {
-  for (unsigned long long i = g_first_free; i < kMaxPages; ++i) {
+  for (unsigned long long i = g_first_free; i < g_total_pages; ++i) {
     if (TestBit(g_free, i)) {
       ClearBit(g_free, i);
       --g_free_pages;
@@ -216,7 +247,7 @@ void* AllocPage() {
       return reinterpret_cast<void*>(i * kPageSize);
     }
   }
-  g_first_free = kMaxPages;
+  g_first_free = g_total_pages;
   return nullptr;
 }
 
@@ -226,7 +257,7 @@ FreeResult FreePage(void* page) {
     return FreeResult::kMisaligned;
   }
   const unsigned long long index = addr / kPageSize;
-  if (index >= kMaxPages || !TestBit(g_managed, index)) {
+  if (index >= g_total_pages || !TestBit(g_managed, index)) {
     return FreeResult::kNotManaged;
   }
   if (TestBit(g_free, index)) {
