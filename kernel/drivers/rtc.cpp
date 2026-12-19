@@ -139,6 +139,7 @@ namespace {
 
 uint64_t g_boot_unix = 0;
 uint64_t g_boot_ticks = 0;
+bool g_synced = false;
 
 }  // namespace
 
@@ -150,3 +151,10 @@ void InitializeWallClock() {
 uint64_t WallClockUnixSeconds() {
   return g_boot_unix + (TimerGetTicks() - g_boot_ticks) / TimerFrequency();
 }
+
+void SetWallClock(uint64_t unix_seconds) {
+  g_boot_unix = unix_seconds - (TimerGetTicks() - g_boot_ticks) / TimerFrequency();
+  g_synced = true;
+}
+
+bool WallClockSynced() { return g_synced; }

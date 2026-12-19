@@ -18,3 +18,8 @@ DateTime UnixToDateTime(uint64_t unix_seconds);
 
 void InitializeWallClock();
 uint64_t WallClockUnixSeconds();
+
+// Replaces the RTC-derived time with `unix_seconds` (e.g. from SNTP).
+void SetWallClock(uint64_t unix_seconds);
+// True once SetWallClock() ran; before that the time is the unverified RTC.
+bool WallClockSynced();
