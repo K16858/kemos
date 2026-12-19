@@ -1,7 +1,7 @@
 # KEMOS Makefile
 # ビルドからQEMU起動テストまでを一貫して実行
 
-.PHONY: all build loader kernel disk run clean help test
+.PHONY: all build loader kernel disk run clean help test test-qemu
 
 # === 設定 ===
 PROJECT_ROOT := $(shell pwd)
@@ -71,6 +71,7 @@ help:
 	@echo "  make kernel     - Build kernel only"
 	@echo "  make disk       - Create disk image"
 	@echo "  make run        - Run on QEMU"
+	@echo "  make test-qemu  - Headless QEMU test over serial (CMDS=\"echo hi\")"
 	@echo "  make test       - Full test (clean -> build -> disk -> QEMU)"
 	@echo "  make clean      - Remove build artifacts"
 	@echo "  make help       - Show this help"
@@ -256,6 +257,10 @@ test: clean build disk
 	@echo "  3. Starting QEMU..."
 	@echo ""
 	@bash $(SCRIPTS_DIR)/run_image.sh $(DISK_IMG)
+
+# === ヘッドレステスト（シリアル経由） ===
+test-qemu: kernel
+	@python3 $(SCRIPTS_DIR)/test_qemu.py $(CMDS)
 
 # === クリーンアップ ===
 clean:
