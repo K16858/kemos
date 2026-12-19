@@ -109,6 +109,18 @@ const Command* FindCommand(const char* name) {
 
 WaitQueue g_input_wait;
 
+void PollSerial() {
+  char c;
+  while (!ReadLineReady() && SerialRxPop(&c)) {
+    if (c == '\r') {
+      c = '\n';
+    } else if (c == 0x7f) {
+      c = '\b';
+    }
+    ReadLinePushChar(c);
+  }
+}
+
 void PrintPrompt() {
   printk("> ");
 }
@@ -201,13 +213,13 @@ void InitializeShell(Console* console) {
 void ShellReadLine(char* line, size_t max) {
   for (;;) {
     KeyboardPoll();
-    SerialPoll();
+    PollSerial();
     TimerPoll();
     if (ReadLineTryGetLine(line, max)) {
       return;
     }
     InterruptGuard guard;
-    if (!ReadLineReady() && KeyboardQueueEmpty() && !SerialDataReady() && !TimerBlinkDue()) {
+    if (!ReadLineReady() && KeyboardQueueEmpty() && SerialRxEmpty() && !TimerBlinkDue()) {
       g_input_wait.Wait();
     }
   }

@@ -95,6 +95,7 @@ void DevicePollMain(void* /*arg*/) {
   InitializeScheduler();
   SyscallInit();
   InitializeKeyboard();
+  SerialEnableRx();
   InitializeTimer();
   InitializeNet();
   InitializeE1000();

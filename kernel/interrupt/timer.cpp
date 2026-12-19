@@ -1,7 +1,6 @@
 #include "interrupt/timer.hpp"
 
 #include "acpi/acpi.hpp"
-#include "drivers/serial.hpp"
 #include "interrupt/asmfunc.h"
 #include "interrupt/apic.hpp"
 #include "interrupt/interrupt.hpp"
@@ -43,7 +42,7 @@ uint32_t CalibrateLapicTimer() {
 extern "C" void IntHandlerTimer_C() {
   ++g_tick;
   LocalApicEoi();
-  if (TimerBlinkDue() || SerialDataReady()) {
+  if (TimerBlinkDue()) {
     ShellWake();
   }
   SchedulerTick(g_tick);
