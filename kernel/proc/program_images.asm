@@ -18,3 +18,4 @@ PROGRAM fault
 PROGRAM sleeper
 PROGRAM spin
 PROGRAM ask
+PROGRAM fpu

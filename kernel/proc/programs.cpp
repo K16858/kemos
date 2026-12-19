@@ -9,6 +9,7 @@ DECLARE_PROGRAM(fault);
 DECLARE_PROGRAM(sleeper);
 DECLARE_PROGRAM(spin);
 DECLARE_PROGRAM(ask);
+DECLARE_PROGRAM(fpu);
 
 #define PROGRAM_ENTRY(name) {#name, prog_##name##_start, prog_##name##_end}
 
@@ -17,6 +18,7 @@ namespace {
 const Program kPrograms[] = {
     PROGRAM_ENTRY(hello),   PROGRAM_ENTRY(fault), PROGRAM_ENTRY(sleeper),
     PROGRAM_ENTRY(spin),    PROGRAM_ENTRY(ask),
+    PROGRAM_ENTRY(fpu),
 };
 
 bool Equal(const char* a, const char* b) {

@@ -32,11 +32,11 @@ FONT_DATA_CPP := $(GRAPHICS_DIR)/font/terminus_data.cpp
 
 USER_DIR := $(PROJECT_ROOT)/user
 USER_BUILD := $(USER_DIR)/build
-USER_PROGS := hello fault sleeper spin ask
+USER_PROGS := hello fault sleeper spin ask fpu
 USER_ELFS := $(USER_PROGS:%=$(USER_BUILD)/%.elf)
 USER_LIB_OBJS := $(USER_BUILD)/crt0.o $(USER_BUILD)/ulib.o
 USER_CFLAGS := --target=x86_64-elf -O2 -Wall -ffreestanding -nostdlib -static \
-	-fno-pic -fno-stack-protector -mgeneral-regs-only \
+	-fno-pic -fno-stack-protector \
 	-I$(KERNEL_DIR)/proc -I$(USER_DIR)/lib -MMD -MP
 
 KERNEL_SRCS := $(filter-out $(FONT_DATA_CPP),$(shell find $(KERNEL_DIR) -name '*.cpp')) $(FONT_DATA_CPP)
