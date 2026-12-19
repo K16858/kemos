@@ -10,10 +10,8 @@ void PutDigits(char* dst, unsigned value, int width) {
   }
 }
 
-Status CmdDate(const char* /*args*/, Output& out) {
-  const uint64_t unix_seconds = WallClockUnixSeconds();
+void FormatIso(uint64_t unix_seconds, char iso[21]) {
   const DateTime dt = UnixToDateTime(unix_seconds);
-  char iso[21];
   PutDigits(iso, dt.year, 4);
   iso[4] = '-';
   PutDigits(iso + 5, dt.month, 2);
@@ -27,6 +25,12 @@ Status CmdDate(const char* /*args*/, Output& out) {
   PutDigits(iso + 17, dt.second, 2);
   iso[19] = 'Z';
   iso[20] = '\0';
+}
+
+Status CmdDate(const char* /*args*/, Output& out) {
+  const uint64_t unix_seconds = WallClockUnixSeconds();
+  char iso[21];
+  FormatIso(unix_seconds, iso);
   out.Text("%s\n", iso);
   out.Str("iso8601", iso);
   out.Uint("unix", unix_seconds);
