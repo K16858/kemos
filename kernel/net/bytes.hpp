@@ -36,3 +36,21 @@ inline bool NetEqual(const uint8_t* a, const uint8_t* b, size_t n) {
   }
   return true;
 }
+
+// Dotted-decimal text, out needs 16 bytes.
+inline void FormatIp(const uint8_t ip[4], char out[16]) {
+  int n = 0;
+  for (int i = 0; i < 4; ++i) {
+    if (i > 0) {
+      out[n++] = '.';
+    }
+    if (ip[i] >= 100) {
+      out[n++] = static_cast<char>('0' + ip[i] / 100);
+    }
+    if (ip[i] >= 10) {
+      out[n++] = static_cast<char>('0' + ip[i] / 10 % 10);
+    }
+    out[n++] = static_cast<char>('0' + ip[i] % 10);
+  }
+  out[n] = '\0';
+}

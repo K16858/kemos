@@ -32,23 +32,6 @@ void FormatMac(const uint8_t mac[6], char out[18]) {
   out[17] = '\0';
 }
 
-void FormatIp(const uint8_t ip[4], char out[16]) {
-  int n = 0;
-  for (int i = 0; i < 4; ++i) {
-    if (i > 0) {
-      out[n++] = '.';
-    }
-    if (ip[i] >= 100) {
-      out[n++] = static_cast<char>('0' + ip[i] / 100);
-    }
-    if (ip[i] >= 10) {
-      out[n++] = static_cast<char>('0' + ip[i] / 10 % 10);
-    }
-    out[n++] = static_cast<char>('0' + ip[i] % 10);
-  }
-  out[n] = '\0';
-}
-
 bool ParseIp(const char* s, uint8_t ip[4]) {
   for (int i = 0; i < 4; ++i) {
     if (*s < '0' || *s > '9') {
