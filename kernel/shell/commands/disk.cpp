@@ -1,14 +1,17 @@
 #include <cstdint>
 
 #include "block/block.hpp"
-#include "memory/heap.hpp"
 #include "shell/command.hpp"
 
 namespace {
 
 constexpr uint32_t kMaxReadSectors = 8;
-constexpr uint32_t kTestBytes = 3 * 4096;
+constexpr uint32_t kTestBytes = 2 * 4096 + 1024;
 constexpr uint32_t kDumpBytes = 256;
+
+// Static so the commands do not depend on heap growth (which needs physically
+// contiguous pages). Enough for 8 sectors of 4 KiB or three test buffers.
+uint8_t g_scratch[32768];
 
 const char* SkipSpaces(const char* s) {
   while (*s == ' ') {
@@ -105,12 +108,8 @@ Status CmdDread(const char* args, Output& out) {
     return Failure("count too large (max 8)");
   }
   const uint32_t bytes = static_cast<uint32_t>(a.count) * a.dev->sector_size;
-  uint8_t* buf = static_cast<uint8_t*>(KMalloc(bytes));
-  if (buf == nullptr) {
-    return Failure("out of memory");
-  }
+  uint8_t* buf = g_scratch;
   if (!a.dev->read(a.dev, a.lba, static_cast<uint32_t>(a.count), buf)) {
-    KFree(buf);
     return Failure("read failed");
   }
   const uint32_t dump = bytes < kDumpBytes ? bytes : kDumpBytes;
@@ -137,7 +136,6 @@ Status CmdDread(const char* args, Output& out) {
   out.Uint("count", a.count);
   out.Uint("dumped", dump);
   out.Str("data", hex);
-  KFree(buf);
   return Ok();
 }
 
@@ -151,10 +149,7 @@ Status CmdDwriteTest(const char* args, Output& out) {
   if (a.lba >= dev->sector_count || sectors > dev->sector_count - a.lba) {
     return Failure("range out of device");
   }
-  uint8_t* orig = static_cast<uint8_t*>(KMalloc(3 * kTestBytes));
-  if (orig == nullptr) {
-    return Failure("out of memory");
-  }
+  uint8_t* orig = g_scratch;
   uint8_t* pat = orig + kTestBytes;
   uint8_t* back = pat + kTestBytes;
 
@@ -188,7 +183,6 @@ Status CmdDwriteTest(const char* args, Output& out) {
       restored = back[i] == orig[i];
     }
   }
-  KFree(orig);
   if (error != nullptr) {
     return Failure(error);
   }
@@ -207,9 +201,9 @@ Status CmdDwriteTest(const char* args, Output& out) {
 
 const Command kCommands[] = {
     {"lsblk", "list block devices", "lsblk", CmdLsblk},
-    {"dread", "hexdump the first 256 bytes of sectors", "dread <dev> <lba> [count]",
+    {"dread", "hexdump the first 256 bytes of sectors", "dread DEV LBA [COUNT]",
      CmdDread},
-    {"dwrite-test", "write a pattern, verify, restore", "dwrite-test <dev> <lba>",
+    {"dwrite-test", "write a pattern, verify, restore", "dwrite-test DEV LBA",
      CmdDwriteTest},
 };
 
