@@ -78,6 +78,9 @@ void Console::Backspace() {
 }
 
 void Console::Clear() {
+  for (const char* s = "\x1b[2J\x1b[H"; *s; ++s) {
+    SerialPutChar(*s);
+  }
   cursor_visible_ = false;
   for (int y = 0; y < 16 * kRows; ++y) {
     for (int x = 0; x < 8 * kColumns; ++x) {
