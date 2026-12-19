@@ -5,6 +5,7 @@
 #include "acpi/acpi.hpp"
 #include "boot_info.hpp"
 #include "cpu/segment.hpp"
+#include "crypto/random.hpp"
 #include "drivers/e1000.hpp"
 #include "fs/vfs.hpp"
 #include "block/partition.hpp"
@@ -105,6 +106,7 @@ void DevicePollMain(void* /*arg*/) {
   InitializeNet();
   InitializeE1000();
   InitializeWallClock();
+  InitializeRandom();
   SetTimerConsole(&console);
   SetKeyListener(ReadLinePushChar);
   __asm__("sti");

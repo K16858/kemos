@@ -1,6 +1,7 @@
 #include "interrupt/interrupt.hpp"
 
 #include "cpu/segment.hpp"
+#include "crypto/random.hpp"
 #include "interrupt/apic.hpp"
 #include "interrupt/asmfunc.h"
 
@@ -64,6 +65,7 @@ extern "C" void IntHandlerInt40_C() {
 extern "C" void DynamicInterruptDispatch(uint64_t vector) {
   DynamicVector& v = g_dynamic[vector - kDynamicVectorFirst];
   ++v.count;
+  RandomAddInterruptTiming();
   if (v.handler != nullptr) {
     v.handler(v.ctx);
   }
