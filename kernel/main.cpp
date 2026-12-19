@@ -23,7 +23,7 @@
 #include "memory/memory.hpp"
 #include "memory/paging.hpp"
 #include "pci/pci.hpp"
-#include "net/arp.hpp"
+#include "net/net.hpp"
 #include "net/netif.hpp"
 #include "shell/printk.hpp"
 #include "shell/shell.hpp"

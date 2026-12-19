@@ -6,8 +6,8 @@
 
 constexpr uint8_t kLocalIp[4] = {10, 0, 2, 15};
 
-// Installs the Ethernet receive handler (ARP only for now).
-void InitializeNet();
+// Handles an ARP payload (the frame minus its Ethernet header).
+void ArpReceive(NetIf& netif, const uint8_t* payload, size_t len);
 
 // Broadcasts an ARP request for `ip` on `netif`.
 bool ArpRequest(NetIf& netif, const uint8_t ip[4]);

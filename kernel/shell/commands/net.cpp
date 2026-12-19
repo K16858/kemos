@@ -118,7 +118,6 @@ Status CmdArping(const char* args, Output& out) {
   for (uint32_t waited = 0; waited < kArpTimeoutMs && !found;
        waited += kArpPollMs) {
     SleepMs(kArpPollMs);
-    NetIfPoll();
     found = ArpLookup(ip, mac);
   }
   if (!found) {

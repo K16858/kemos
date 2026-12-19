@@ -1,0 +1,38 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+// Big-endian (network order) accessors and small byte helpers.
+inline void NetPut16(uint8_t* p, uint16_t v) {
+  p[0] = static_cast<uint8_t>(v >> 8);
+  p[1] = static_cast<uint8_t>(v);
+}
+
+inline uint16_t NetGet16(const uint8_t* p) {
+  return static_cast<uint16_t>(p[0] << 8 | p[1]);
+}
+
+inline void NetPut32(uint8_t* p, uint32_t v) {
+  NetPut16(p, static_cast<uint16_t>(v >> 16));
+  NetPut16(p + 2, static_cast<uint16_t>(v));
+}
+
+inline uint32_t NetGet32(const uint8_t* p) {
+  return static_cast<uint32_t>(NetGet16(p)) << 16 | NetGet16(p + 2);
+}
+
+inline void NetCopy(uint8_t* dst, const uint8_t* src, size_t n) {
+  for (size_t i = 0; i < n; ++i) {
+    dst[i] = src[i];
+  }
+}
+
+inline bool NetEqual(const uint8_t* a, const uint8_t* b, size_t n) {
+  for (size_t i = 0; i < n; ++i) {
+    if (a[i] != b[i]) {
+      return false;
+    }
+  }
+  return true;
+}
