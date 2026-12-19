@@ -3,6 +3,7 @@
 #include <new>
 
 #include "cpu/interrupt_guard.hpp"
+#include "cpu/segment.hpp"
 #include "interrupt/timer.hpp"
 #include "memory/frame.hpp"
 #include "memory/heap.hpp"
@@ -54,6 +55,10 @@ void Schedule() {
     return;
   }
   g_current = next;
+  SetKernelStack(next->stack == nullptr
+                     ? 0
+                     : reinterpret_cast<uint64_t>(next->stack) +
+                           kStackPages * kPageSize);
   SwitchContext(prev, next);
 }
 

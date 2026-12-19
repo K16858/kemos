@@ -9,6 +9,7 @@ constexpr uint64_t kDescSystem = 1ull << 44;
 constexpr uint64_t kDescExecutable = 1ull << 43;
 constexpr uint64_t kDescReadWrite = 1ull << 41;
 constexpr uint64_t kDescLongMode = 1ull << 53;
+constexpr uint64_t kDescDpl3 = 3ull << 45;
 
 constexpr uint64_t kDescTSS64Available = 0x9ull << 40;
 
@@ -22,7 +23,7 @@ struct TSS {
   uint16_t iopb_offset;
 } __attribute__((packed));
 
-alignas(16) uint64_t gdt[5];
+alignas(16) uint64_t gdt[7];
 alignas(16) TSS tss;
 alignas(16) uint8_t ist1_stack[8192];
 
@@ -33,17 +34,24 @@ void SetupSegments() {
   gdt[1] = kDescPresent | kDescSystem | kDescExecutable | kDescReadWrite |
            kDescLongMode;
   gdt[2] = kDescPresent | kDescSystem | kDescReadWrite;
+  gdt[3] = kDescPresent | kDescSystem | kDescReadWrite | kDescDpl3;
+  gdt[4] = kDescPresent | kDescSystem | kDescExecutable | kDescReadWrite |
+           kDescLongMode | kDescDpl3;
 
   tss.ist[0] = reinterpret_cast<uint64_t>(ist1_stack + sizeof(ist1_stack));
   tss.iopb_offset = sizeof(tss);
   const uint64_t base = reinterpret_cast<uint64_t>(&tss);
   const uint64_t limit = sizeof(tss) - 1;
-  gdt[3] = (limit & 0xffff) | ((base & 0xffffff) << 16) |
+  gdt[5] = (limit & 0xffff) | ((base & 0xffffff) << 16) |
            kDescTSS64Available | kDescPresent | (((limit >> 16) & 0xf) << 48) |
            (((base >> 24) & 0xff) << 56);
-  gdt[4] = base >> 32;
+  gdt[6] = base >> 32;
   LoadGDT(sizeof(gdt) - 1, gdt);
   SetDSAll(0);
   SetCSSS(kKernelCS, kKernelSS);
   LoadTR(kKernelTSS);
+}
+
+void SetKernelStack(uint64_t top) {
+  tss.rsp[0] = top;
 }
