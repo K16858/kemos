@@ -67,35 +67,38 @@ struct Controller {
   uint32_t max_transfer;
   unsigned long long data_phys[2];
   uint8_t* data_virt[2];
+  char name[8];
+  BlockDevice device;
+  // Execute とバウンスバッファは再入不可なので、転送全体を直列化する
+  Mutex io_mutex;
 };
 
-Controller g_nvme;
-BlockDevice g_device;
-// Execute とバウンスバッファは再入不可なので、転送全体を直列化する
-Mutex g_io_mutex;
+constexpr int kMaxControllers = 4;
+Controller g_controllers[kMaxControllers];
+int g_controller_count = 0;
 
-uint32_t Read32(uint32_t off) {
-  return *reinterpret_cast<volatile uint32_t*>(g_nvme.regs + off);
+uint32_t Read32(Controller* c, uint32_t off) {
+  return *reinterpret_cast<volatile uint32_t*>(c->regs + off);
 }
 
-void Write32(uint32_t off, uint32_t value) {
-  *reinterpret_cast<volatile uint32_t*>(g_nvme.regs + off) = value;
+void Write32(Controller* c, uint32_t off, uint32_t value) {
+  *reinterpret_cast<volatile uint32_t*>(c->regs + off) = value;
 }
 
-uint64_t Read64(uint32_t off) {
-  return Read32(off) | static_cast<uint64_t>(Read32(off + 4)) << 32;
+uint64_t Read64(Controller* c, uint32_t off) {
+  return Read32(c, off) | static_cast<uint64_t>(Read32(c, off + 4)) << 32;
 }
 
-void Write64(uint32_t off, uint64_t value) {
-  Write32(off, static_cast<uint32_t>(value));
-  Write32(off + 4, static_cast<uint32_t>(value >> 32));
+void Write64(Controller* c, uint32_t off, uint64_t value) {
+  Write32(c, off, static_cast<uint32_t>(value));
+  Write32(c, off + 4, static_cast<uint32_t>(value >> 32));
 }
 
-bool WaitReady(bool ready) {
+bool WaitReady(Controller* c, bool ready) {
   const uint64_t start = TimerGetTicks();
-  while (((Read32(kRegCsts) & kCstsRdy) != 0) != ready) {
-    if ((Read32(kRegCsts) & kCstsCfs) != 0 ||
-        TimerGetTicks() - start > g_nvme.timeout_ticks) {
+  while (((Read32(c, kRegCsts) & kCstsRdy) != 0) != ready) {
+    if ((Read32(c, kRegCsts) & kCstsCfs) != 0 ||
+        TimerGetTicks() - start > c->timeout_ticks) {
       return false;
     }
     __asm__ volatile("pause");
@@ -118,22 +121,22 @@ unsigned long long AllocZeroedPage(volatile uint32_t** virt) {
   return phys;
 }
 
-void InitQueue(Queue* q, uint16_t id, uint32_t size) {
-  const uint32_t stride = g_nvme.doorbell_stride;
+void InitQueue(Controller* c, Queue* q, uint16_t id, uint32_t size) {
+  const uint32_t stride = c->doorbell_stride;
   q->size = size;
   q->sq_tail = 0;
   q->cq_head = 0;
   q->phase = 1;
   q->next_cid = 1;
   q->sq_doorbell = reinterpret_cast<volatile uint32_t*>(
-      g_nvme.regs + kRegDoorbell + (2u * id) * stride);
+      c->regs + kRegDoorbell + (2u * id) * stride);
   q->cq_doorbell = reinterpret_cast<volatile uint32_t*>(
-      g_nvme.regs + kRegDoorbell + (2u * id + 1) * stride);
+      c->regs + kRegDoorbell + (2u * id + 1) * stride);
 }
 
 // Submits one command and polls for its completion (one command in flight per
 // queue). Returns the completion status field (0 = success), or -1 on timeout.
-int Execute(Queue* q, Command* cmd) {
+int Execute(Controller* c, Queue* q, Command* cmd) {
   const uint16_t cid = q->next_cid++;
   cmd->dw[0] = (cmd->dw[0] & 0xffffu) | static_cast<uint32_t>(cid) << 16;
   volatile uint32_t* slot = q->sq + q->sq_tail * (kSqeSize / 4);
@@ -147,8 +150,8 @@ int Execute(Queue* q, Command* cmd) {
   const uint64_t start = TimerGetTicks();
   volatile uint32_t* cqe = q->cq + q->cq_head * (kCqeSize / 4);
   while (((cqe[3] >> 16) & 1u) != q->phase) {
-    if ((Read32(kRegCsts) & kCstsCfs) != 0 ||
-        TimerGetTicks() - start > g_nvme.timeout_ticks) {
+    if ((Read32(c, kRegCsts) & kCstsCfs) != 0 ||
+        TimerGetTicks() - start > c->timeout_ticks) {
       return -1;
     }
     __asm__ volatile("pause");
@@ -177,45 +180,46 @@ Command MakeCommand(uint8_t opcode, uint32_t nsid, unsigned long long prp1,
   return c;
 }
 
-bool Identify(uint32_t cns, uint32_t nsid, unsigned long long phys) {
-  Command c = MakeCommand(kAdminIdentify, nsid, phys, 0);
-  c.dw[10] = cns;
-  return Execute(&g_nvme.admin, &c) == 0;
+bool Identify(Controller* c, uint32_t cns, uint32_t nsid,
+              unsigned long long phys) {
+  Command cmd = MakeCommand(kAdminIdentify, nsid, phys, 0);
+  cmd.dw[10] = cns;
+  return Execute(c, &c->admin, &cmd) == 0;
 }
 
-bool DoTransfer(uint64_t lba, uint32_t sectors, bool write) {
-  const uint32_t bytes = sectors * g_device.sector_size;
-  const unsigned long long prp2 = bytes > kPageSize ? g_nvme.data_phys[1] : 0;
-  Command c = MakeCommand(write ? kIoWrite : kIoRead, g_nvme.nsid,
-                          g_nvme.data_phys[0], prp2);
-  c.dw[10] = static_cast<uint32_t>(lba);
-  c.dw[11] = static_cast<uint32_t>(lba >> 32);
-  c.dw[12] = sectors - 1;
-  return Execute(&g_nvme.io, &c) == 0;
+bool DoTransfer(Controller* c, uint64_t lba, uint32_t sectors, bool write) {
+  const uint32_t bytes = sectors * c->device.sector_size;
+  const unsigned long long prp2 = bytes > kPageSize ? c->data_phys[1] : 0;
+  Command cmd = MakeCommand(write ? kIoWrite : kIoRead, c->nsid,
+                            c->data_phys[0], prp2);
+  cmd.dw[10] = static_cast<uint32_t>(lba);
+  cmd.dw[11] = static_cast<uint32_t>(lba >> 32);
+  cmd.dw[12] = sectors - 1;
+  return Execute(c, &c->io, &cmd) == 0;
 }
 
 // Data moves through two driver-owned bounce pages, so callers may pass any
 // buffer; larger requests are split into chunks of at most two pages.
-bool Transfer(uint64_t lba, uint32_t count, uint8_t* buf, bool write) {
-  const uint32_t ss = g_device.sector_size;
-  if (lba >= g_device.sector_count || count > g_device.sector_count - lba) {
+bool Transfer(Controller* c, uint64_t lba, uint32_t count, uint8_t* buf, bool write) {
+  const uint32_t ss = c->device.sector_size;
+  if (lba >= c->device.sector_count || count > c->device.sector_count - lba) {
     return false;
   }
-  const uint32_t max_sectors = g_nvme.max_transfer / ss;
+  const uint32_t max_sectors = c->max_transfer / ss;
   while (count > 0) {
     const uint32_t n = count < max_sectors ? count : max_sectors;
     const uint32_t bytes = n * ss;
     if (write) {
       for (uint32_t i = 0; i < bytes; ++i) {
-        g_nvme.data_virt[i / kPageSize][i % kPageSize] = buf[i];
+        c->data_virt[i / kPageSize][i % kPageSize] = buf[i];
       }
     }
-    if (!DoTransfer(lba, n, write)) {
+    if (!DoTransfer(c, lba, n, write)) {
       return false;
     }
     if (!write) {
       for (uint32_t i = 0; i < bytes; ++i) {
-        buf[i] = g_nvme.data_virt[i / kPageSize][i % kPageSize];
+        buf[i] = c->data_virt[i / kPageSize][i % kPageSize];
       }
     }
     lba += n;
@@ -225,26 +229,29 @@ bool Transfer(uint64_t lba, uint32_t count, uint8_t* buf, bool write) {
   return true;
 }
 
-bool BlockRead(BlockDevice*, uint64_t lba, uint32_t count, void* buf) {
-  MutexLock lock(g_io_mutex);
-  return Transfer(lba, count, static_cast<uint8_t*>(buf), false);
+bool BlockRead(BlockDevice* dev, uint64_t lba, uint32_t count, void* buf) {
+  Controller* c = static_cast<Controller*>(dev->ctx);
+  MutexLock lock(c->io_mutex);
+  return Transfer(c, lba, count, static_cast<uint8_t*>(buf), false);
 }
 
-bool BlockWrite(BlockDevice*, uint64_t lba, uint32_t count, const void* buf) {
-  MutexLock lock(g_io_mutex);
-  return Transfer(lba, count,
+bool BlockWrite(BlockDevice* dev, uint64_t lba, uint32_t count,
+                const void* buf) {
+  Controller* c = static_cast<Controller*>(dev->ctx);
+  MutexLock lock(c->io_mutex);
+  return Transfer(c, lba, count,
                   const_cast<uint8_t*>(static_cast<const uint8_t*>(buf)),
                   true);
 }
 
-bool ResetAndEnable() {
-  if ((Read32(kRegCc) & kCcEn) != 0) {
-    Write32(kRegCc, 0);
+bool ResetAndEnable(Controller* c) {
+  if ((Read32(c, kRegCc) & kCcEn) != 0) {
+    Write32(c, kRegCc, 0);
   }
-  if (!WaitReady(false)) {
+  if (!WaitReady(c, false)) {
     return false;
   }
-  Write32(kRegIntms, 0xffffffffu);
+  Write32(c, kRegIntms, 0xffffffffu);
 
   volatile uint32_t* asq;
   volatile uint32_t* acq;
@@ -253,17 +260,17 @@ bool ResetAndEnable() {
   if (asq_phys == 0 || acq_phys == 0) {
     return false;
   }
-  InitQueue(&g_nvme.admin, kAdminQueueId, kAdminQueueSize);
-  g_nvme.admin.sq = asq;
-  g_nvme.admin.cq = acq;
-  Write32(kRegAqa, (kAdminQueueSize - 1) << 16 | (kAdminQueueSize - 1));
-  Write64(kRegAsq, asq_phys);
-  Write64(kRegAcq, acq_phys);
-  Write32(kRegCc, kCcEn | kCcIosqes | kCcIocqes);
-  return WaitReady(true);
+  InitQueue(c, &c->admin, kAdminQueueId, kAdminQueueSize);
+  c->admin.sq = asq;
+  c->admin.cq = acq;
+  Write32(c, kRegAqa, (kAdminQueueSize - 1) << 16 | (kAdminQueueSize - 1));
+  Write64(c, kRegAsq, asq_phys);
+  Write64(c, kRegAcq, acq_phys);
+  Write32(c, kRegCc, kCcEn | kCcIosqes | kCcIocqes);
+  return WaitReady(c, true);
 }
 
-bool CreateIoQueues(uint32_t entries) {
+bool CreateIoQueues(Controller* c, uint32_t entries) {
   volatile uint32_t* sq;
   volatile uint32_t* cq;
   const unsigned long long sq_phys = AllocZeroedPage(&sq);
@@ -271,87 +278,81 @@ bool CreateIoQueues(uint32_t entries) {
   if (sq_phys == 0 || cq_phys == 0) {
     return false;
   }
-  InitQueue(&g_nvme.io, kIoQueueId, entries);
-  g_nvme.io.sq = sq;
-  g_nvme.io.cq = cq;
+  InitQueue(c, &c->io, kIoQueueId, entries);
+  c->io.sq = sq;
+  c->io.cq = cq;
 
   const uint32_t qdw10 = (entries - 1) << 16 | kIoQueueId;
-  Command c = MakeCommand(kAdminCreateCq, 0, cq_phys, 0);
-  c.dw[10] = qdw10;
-  c.dw[11] = 1;  // physically contiguous, interrupts disabled
-  if (Execute(&g_nvme.admin, &c) != 0) {
+  Command cmd = MakeCommand(kAdminCreateCq, 0, cq_phys, 0);
+  cmd.dw[10] = qdw10;
+  cmd.dw[11] = 1;  // physically contiguous, interrupts disabled
+  if (Execute(c, &c->admin, &cmd) != 0) {
     return false;
   }
-  c = MakeCommand(kAdminCreateSq, 0, sq_phys, 0);
-  c.dw[10] = qdw10;
-  c.dw[11] = static_cast<uint32_t>(kIoQueueId) << 16 | 1;
-  return Execute(&g_nvme.admin, &c) == 0;
+  cmd = MakeCommand(kAdminCreateSq, 0, sq_phys, 0);
+  cmd.dw[10] = qdw10;
+  cmd.dw[11] = static_cast<uint32_t>(kIoQueueId) << 16 | 1;
+  return Execute(c, &c->admin, &cmd) == 0;
 }
 
-}  // namespace
-
-bool InitializeNvme() {
-  const PciDevice* dev = PciFindByClass(0x01, 0x08, 0x02);
-  if (dev == nullptr) {
-    return false;
-  }
+bool InitController(const PciDevice* dev, Controller* c) {
   const PciBar& bar = dev->bars[0];
   if (bar.type != PciBarType::kMemory || bar.size == 0) {
     printk("nvme: BAR0 is not memory\n");
     return false;
   }
   PciEnableMemoryAndBusMaster(*dev);
-  g_nvme.regs = static_cast<volatile uint8_t*>(MapMmio(bar.base, bar.size));
+  c->regs = static_cast<volatile uint8_t*>(MapMmio(bar.base, bar.size));
 
-  const uint64_t cap = Read64(0x00);
+  const uint64_t cap = Read64(c, 0x00);
   const uint32_t mqes = (cap & 0xffff) + 1;
   const uint32_t cap_to = (cap >> 24) & 0xff;
-  g_nvme.doorbell_stride = 4u << ((cap >> 32) & 0xf);
+  c->doorbell_stride = 4u << ((cap >> 32) & 0xf);
   if (((cap >> 48) & 0xf) != 0) {
     printk("nvme: 4 KiB pages unsupported\n");
     return false;
   }
   // CAP.TO is in 500 ms units
-  g_nvme.timeout_ticks =
+  c->timeout_ticks =
       static_cast<uint64_t>(cap_to ? cap_to : 1) * TimerFrequency() / 2 + 1;
 
-  if (!ResetAndEnable()) {
-    printk("nvme: controller enable failed (csts=0x%x)\n", Read32(kRegCsts));
+  if (!ResetAndEnable(c)) {
+    printk("nvme: controller enable failed (csts=0x%x)\n", Read32(c, kRegCsts));
     return false;
   }
 
   volatile uint32_t* idv;
   const unsigned long long id_phys = AllocZeroedPage(&idv);
-  g_nvme.data_phys[0] = AllocZeroedPage(nullptr);
-  g_nvme.data_phys[1] = AllocZeroedPage(nullptr);
-  if (id_phys == 0 || g_nvme.data_phys[0] == 0 || g_nvme.data_phys[1] == 0) {
+  c->data_phys[0] = AllocZeroedPage(nullptr);
+  c->data_phys[1] = AllocZeroedPage(nullptr);
+  if (id_phys == 0 || c->data_phys[0] == 0 || c->data_phys[1] == 0) {
     printk("nvme: out of memory\n");
     return false;
   }
-  g_nvme.data_virt[0] = static_cast<uint8_t*>(PhysToVirt(g_nvme.data_phys[0]));
-  g_nvme.data_virt[1] = static_cast<uint8_t*>(PhysToVirt(g_nvme.data_phys[1]));
+  c->data_virt[0] = static_cast<uint8_t*>(PhysToVirt(c->data_phys[0]));
+  c->data_virt[1] = static_cast<uint8_t*>(PhysToVirt(c->data_phys[1]));
   const uint8_t* id = static_cast<const uint8_t*>(PhysToVirt(id_phys));
 
-  if (!Identify(1, 0, id_phys)) {
+  if (!Identify(c, 1, 0, id_phys)) {
     printk("nvme: identify controller failed\n");
     return false;
   }
   const uint8_t mdts = id[77];
-  g_nvme.max_transfer = kMaxTransfer;
+  c->max_transfer = kMaxTransfer;
   if (mdts != 0 && (kPageSize << mdts) < kMaxTransfer) {
-    g_nvme.max_transfer = kPageSize << mdts;
+    c->max_transfer = kPageSize << mdts;
   }
 
-  if (!Identify(2, 0, id_phys)) {
+  if (!Identify(c, 2, 0, id_phys)) {
     printk("nvme: identify namespace list failed\n");
     return false;
   }
-  g_nvme.nsid = idv[0];
-  if (g_nvme.nsid == 0) {
+  c->nsid = idv[0];
+  if (c->nsid == 0) {
     printk("nvme: no active namespace\n");
     return false;
   }
-  if (!Identify(0, g_nvme.nsid, id_phys)) {
+  if (!Identify(c, 0, c->nsid, id_phys)) {
     printk("nvme: identify namespace failed\n");
     return false;
   }
@@ -365,14 +366,40 @@ bool InitializeNvme() {
     return false;
   }
 
-  if (!CreateIoQueues(mqes < kIoQueueSize ? mqes : kIoQueueSize)) {
+  if (!CreateIoQueues(c, mqes < kIoQueueSize ? mqes : kIoQueueSize)) {
     printk("nvme: I/O queue creation failed\n");
     return false;
   }
 
-  g_device = {"nvme0n1", 1u << lbads, nsze, BlockRead, BlockWrite, nullptr};
-  RegisterBlockDevice(&g_device);
-  printk("nvme: nsid=%u %lu sectors x %u B, mqes=%u\n", g_nvme.nsid, nsze,
-         g_device.sector_size, mqes);
+  c->name[0] = 'n';
+  c->name[1] = 'v';
+  c->name[2] = 'm';
+  c->name[3] = 'e';
+  c->name[4] = static_cast<char>('0' + (c - g_controllers));
+  c->name[5] = 'n';
+  c->name[6] = '1';
+  c->name[7] = '\0';
+  c->device = {c->name, 1u << lbads, nsze, BlockRead, BlockWrite, c};
+  RegisterBlockDevice(&c->device);
+  printk("%s: nsid=%u %lu sectors x %u B, mqes=%u\n", c->name, c->nsid,
+         nsze, c->device.sector_size, mqes);
   return true;
+}
+
+}  // namespace
+
+bool InitializeNvme() {
+  bool found = false;
+  for (int i = 0; i < PciDeviceCount() && g_controller_count < kMaxControllers;
+       ++i) {
+    const PciDevice& dev = PciDeviceAt(i);
+    if (dev.class_code != 0x01 || dev.subclass != 0x08 || dev.prog_if != 0x02) {
+      continue;
+    }
+    if (InitController(&dev, &g_controllers[g_controller_count])) {
+      ++g_controller_count;
+      found = true;
+    }
+  }
+  return found;
 }

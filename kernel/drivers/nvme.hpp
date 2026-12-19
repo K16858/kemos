@@ -1,7 +1,7 @@
 #pragma once
 
 // Polls for completions. Needs the timer running with interrupts enabled
-// (waits are bounded by timer ticks). Registers "nvme0n1" as a block device
-// when a controller with an active namespace is found. Returns false if no
+// (waits are bounded by timer ticks). Registers "nvme<N>n1" as a block device
+// for each controller (up to 4) with an active namespace. Returns false if no
 // usable controller was found.
 bool InitializeNvme();
