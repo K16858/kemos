@@ -20,6 +20,7 @@
 #include "memory/frame.hpp"
 #include "memory/memory.hpp"
 #include "memory/paging.hpp"
+#include "pci/pci.hpp"
 #include "shell/printk.hpp"
 #include "shell/shell.hpp"
 
@@ -75,6 +76,7 @@ extern "C" void KernelMain(const BootInfo* boot_info) {
   printk("Hello, KEMOS!\n");
 
   InitializeAcpi(boot_info->acpi_rsdp);
+  InitializePci();
 
   SetupInterrupt(&console);
 

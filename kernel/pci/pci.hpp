@@ -60,3 +60,20 @@ void PciWrite32(uint16_t seg, uint8_t bus, uint8_t dev, uint8_t func,
                 uint16_t offset, uint32_t value);
 
 bool PciUsesEcam();
+
+// Fills the device table by scanning from the root bus of every host bridge
+// (bus 0 without MCFG, the start bus of each MCFG entry otherwise), following
+// PCI-PCI bridges through their firmware-assigned secondary bus numbers.
+void InitializePci();
+int PciDeviceCount();
+const PciDevice& PciDeviceAt(int index);
+
+// Returns the config space offset of capability `cap_id`, or 0 if absent.
+uint8_t PciFindCapability(const PciDevice& dev, uint8_t cap_id);
+
+// prog_if < 0 matches any programming interface.
+const PciDevice* PciFindByClass(uint8_t class_code, uint8_t subclass,
+                                int prog_if = -1);
+
+// Enables memory space decoding and bus mastering.
+void PciEnableMemoryAndBusMaster(const PciDevice& dev);
