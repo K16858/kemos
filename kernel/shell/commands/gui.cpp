@@ -2,6 +2,7 @@
 #include "input/mouse.hpp"
 #include "interrupt/timer.hpp"
 #include "shell/command.hpp"
+#include "shell/printk.hpp"
 
 namespace {
 
@@ -47,14 +48,14 @@ Status CmdFbBench(const char* args, Output& out) {
   out.Uint("elapsed_us", elapsed_us);
   out.Uint("us_per_fill", us_per_fill);
   out.Uint("mib_per_s", mib_per_s);
-  ShellClearScreen();
+  GetLogConsole()->Repaint();
   return Ok();
 }
 
 const Command kCommands[] = {
     {"mouse", "show mouse position, buttons and packet counts", "mouse",
      CmdMouse},
-    {"fbbench", "time full-screen frame buffer fills (clears the screen)",
+    {"fbbench", "time full-screen frame buffer fills (redraws the console)",
      "fbbench", CmdFbBench},
 };
 

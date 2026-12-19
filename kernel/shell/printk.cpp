@@ -174,6 +174,10 @@ void SetLogConsole(Console* console) {
   g_log_console = console;
 }
 
+Console* GetLogConsole() {
+  return g_log_console;
+}
+
 int vprintk(const char* format, va_list args) {
   InterruptGuard guard;
   Sink sink{ConsolePut, nullptr, 0, 0, true};
