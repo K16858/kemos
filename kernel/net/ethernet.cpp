@@ -3,6 +3,7 @@
 #include "net/icmp.hpp"
 #include "net/ip.hpp"
 #include "net/net.hpp"
+#include "net/udp.hpp"
 
 namespace {
 
@@ -33,4 +34,5 @@ void OnFrame(NetIf& netif, const uint8_t* frame, size_t len) {
 void InitializeNet() {
   NetIfSetRxHandler(OnFrame);
   InitializeIcmp();
+  InitializeUdp();
 }
