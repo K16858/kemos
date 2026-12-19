@@ -29,7 +29,7 @@ struct Window {
   }
 };
 
-class WindowWriter : public PixelWriter {
+class WindowWriter final : public PixelWriter {
  public:
   explicit WindowWriter(Window& window)
       : PixelWriter(window.config), window_(window) {}
