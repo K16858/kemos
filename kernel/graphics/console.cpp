@@ -100,6 +100,19 @@ void Console::Clear() {
   }
 }
 
+void Console::Repaint() {
+  InterruptGuard guard;
+  cursor_visible_ = false;
+  for (int y = 0; y < 16 * kRows; ++y) {
+    for (int x = 0; x < 8 * kColumns; ++x) {
+      writer_.Write(x, y, bg_color_);
+    }
+  }
+  for (int row = 0; row < kRows; ++row) {
+    WriteString(writer_, 0, 16 * row, buffer_[row], fg_color_);
+  }
+}
+
 void Console::NewLine() {
   HideCursor();
   cursor_column_ = 0;
@@ -108,18 +121,13 @@ void Console::NewLine() {
     return;
   }
 
-  for (int y = 0; y < 16 * kRows; ++y) {
-    for (int x = 0; x < 8 * kColumns; ++x) {
-      writer_.Write(x, y, bg_color_);
-    }
-  }
   for (int row = 0; row < kRows - 1; ++row) {
     for (int col = 0; col < kColumns + 1; ++col) {
       buffer_[row][col] = buffer_[row + 1][col];
     }
-    WriteString(writer_, 0, 16 * row, buffer_[row], fg_color_);
   }
   for (int col = 0; col < kColumns + 1; ++col) {
     buffer_[kRows - 1][col] = 0;
   }
+  Repaint();
 }
