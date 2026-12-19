@@ -4,6 +4,8 @@
 
 constexpr unsigned long long kPageSize = 4096;
 
+// total_ram = usable + acpi + runtime. reserved is address space that is not
+// RAM (reserved/unusable/pal descriptors) and is excluded from total_ram.
 struct MemoryMapSummary {
   unsigned long long total_ram;
   unsigned long long usable;

@@ -98,9 +98,6 @@ bool SummarizeMemoryMap(MemoryMapSummary* out) {
         reinterpret_cast<const MemoryDescriptor*>(p + off);
     const unsigned long long bytes = desc->number_of_pages * kPageSize;
     switch (desc->type) {
-      case kEfiMemoryMappedIO:
-      case kEfiMemoryMappedIOPortSpace:
-        break;
       case kEfiACPIReclaimMemory:
       case kEfiACPIMemoryNVS:
         out->acpi += bytes;
@@ -111,14 +108,18 @@ bool SummarizeMemoryMap(MemoryMapSummary* out) {
         out->runtime += bytes;
         out->total_ram += bytes;
         break;
+      case kEfiReserved:
+      case kEfiUnusableMemory:
+      case kEfiPalCode:
+        out->reserved += bytes;
+        break;
+      case kEfiMemoryMappedIO:
+      case kEfiMemoryMappedIOPortSpace:
+      case kEfiPersistentMemory:
+        break;
       default:
-        if (IsUsableMemoryType(desc->type)) {
-          out->usable += bytes;
-          out->total_ram += bytes;
-        } else {
-          out->reserved += bytes;
-          out->total_ram += bytes;
-        }
+        out->usable += bytes;
+        out->total_ram += bytes;
         break;
     }
   }
