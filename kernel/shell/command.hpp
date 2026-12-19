@@ -44,6 +44,7 @@ extern const CommandTable kNetCommands;
 extern const CommandTable kUsbCommands;
 extern const CommandTable kDiskCommands;
 extern const CommandTable kTaskCommands;
+extern const CommandTable kProcCommands;
 
 size_t CommandCount();
 const Command& CommandAt(size_t index);

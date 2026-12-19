@@ -78,6 +78,14 @@ CASES = [
     ("kill 0", False),
     ("kill zz", False),
     ("kill 99", False),
+    ("progs", True),
+    ("run hello a b", True),
+    ("run fault", True),
+    ("run fault ptr", True),
+    ("run sleeper", True),
+    ("run", False),
+    ("run -b", False),
+    ("run nosuch", False),
     ("bogus", False),
 ]
 
