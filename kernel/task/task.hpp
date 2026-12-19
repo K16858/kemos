@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "task/fpu.hpp"
+
 enum class TaskState { kReady, kRunning, kSleeping, kBlocked, kDead };
 
 class WaitQueue;
@@ -29,7 +31,13 @@ struct Task {
   WaitQueue* waiting_on;
   uint64_t cr3;  // 0ならカーネルのアドレス空間
   void* owner;   // ユーザプロセスのタスクならそのProcess
+  uint8_t fpu_raw[kFpuAreaSize + 16];  // fxsave用。16バイト境界はFpuArea()で揃える
 };
+
+inline uint8_t* FpuArea(Task* task) {
+  return reinterpret_cast<uint8_t*>(
+      (reinterpret_cast<uintptr_t>(task->fpu_raw) + 15) & ~uintptr_t{15});
+}
 
 // 割り込み禁止下でのみ操作する単方向FIFO
 class TaskQueue {

@@ -68,6 +68,8 @@ void Schedule() {
                      ? 0
                      : reinterpret_cast<uint64_t>(next->stack) +
                            kStackPages * kPageSize);
+  FpuSave(FpuArea(prev));
+  FpuRestore(FpuArea(next));
   SwitchContext(prev, next);
 }
 
@@ -191,6 +193,7 @@ void Mutex::Unlock() {
 }
 
 void InitializeScheduler() {
+  FpuInit();
   CopyName(g_idle.name, "idle");
   g_idle.id = 0;
   g_idle.state = TaskState::kRunning;
@@ -226,6 +229,7 @@ Task* TaskCreateInSpace(const char* name, TaskEntry entry, void* arg,
   task->arg = arg;
   task->cr3 = cr3;
   task->owner = owner;
+  FpuInitArea(FpuArea(task));
 
   // 下位から rflags, r15, r14, r13, r12, rbx, rbp, 戻り先, ダミー戻り先
   uint64_t* sp = reinterpret_cast<uint64_t*>(task->stack + kStackPages * kPageSize);
