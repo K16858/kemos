@@ -9,6 +9,7 @@ constexpr uint64_t kPageWritable = 1ull << 1;
 constexpr uint64_t kPageUser = 1ull << 2;
 constexpr uint64_t kPageWriteThrough = 1ull << 3;
 constexpr uint64_t kPageCacheDisable = 1ull << 4;
+constexpr uint64_t kPageHuge = 1ull << 7;
 
 struct PageMapEntry {
   uint64_t data;
@@ -27,7 +28,8 @@ inline int PDPTIndex(uint64_t addr) { return static_cast<int>((addr >> 30) & 0x1
 inline int PDIndex(uint64_t addr) { return static_cast<int>((addr >> 21) & 0x1ff); }
 inline int PTIndex(uint64_t addr) { return static_cast<int>((addr >> 12) & 0x1ff); }
 
-void InitializePaging(const FrameBufferConfig& frame_buffer_config);
+void InitializePaging(const FrameBufferConfig& frame_buffer_config,
+                      uint64_t rsdp_phys);
 uint64_t PagingCR3();
 uint64_t PagingMapEnd();
 bool MapPage(uint64_t virt, uint64_t phys, uint64_t flags);

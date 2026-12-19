@@ -21,6 +21,8 @@ unsigned long long g_total_pages = 0;
 unsigned long long g_managed_pages = 0;
 unsigned long long g_free_pages = 0;
 unsigned long long g_first_free = 0;
+unsigned long long g_boot_first = 0;
+unsigned long long g_boot_last = 0;
 
 bool TestBit(const unsigned long long* bitmap, unsigned long long index) {
   return (bitmap[index / kBitsPerWord] >> (index % kBitsPerWord)) & 1;
@@ -163,6 +165,9 @@ bool PlaceBitmaps() {
       continue;
     }
     const unsigned long long base = g_ranges[i].start;
+    if (base < g_boot_last && g_boot_first < base + pages * kPageSize) {
+      continue;
+    }
     g_managed = static_cast<unsigned long long*>(PhysToVirt(base));
     g_free = g_managed + words;
     for (unsigned long long j = 0; j < 2 * words; ++j) {
@@ -178,7 +183,9 @@ bool PlaceBitmaps() {
 
 void InitializeFrameAllocator(const FrameBufferConfig& frame_buffer_config,
                               unsigned long long kernel_first,
-                              unsigned long long kernel_last) {
+                              unsigned long long kernel_last,
+                              unsigned long long boot_first,
+                              unsigned long long boot_last) {
   g_range_count = 0;
   g_managed = nullptr;
   g_free = nullptr;
@@ -186,6 +193,8 @@ void InitializeFrameAllocator(const FrameBufferConfig& frame_buffer_config,
   g_managed_pages = 0;
   g_free_pages = 0;
   g_first_free = 0;
+  g_boot_first = AlignDown(boot_first);
+  g_boot_last = AlignUp(boot_last);
 
   const unsigned long long kernel_start = AlignDown(kernel_first);
   const unsigned long long kernel_end = AlignUp(kernel_last);
@@ -217,17 +226,27 @@ void InitializeFrameAllocator(const FrameBufferConfig& frame_buffer_config,
               AlignUp(fb_end));
   }
 
-  unsigned long long rsp = 0;
-  __asm__ volatile("mov %%rsp, %0" : "=r"(rsp));
-  constexpr unsigned long long kStackGuard = 1024ull * 1024;
-  const unsigned long long stack_start =
-      (rsp > kStackGuard) ? (rsp - kStackGuard) : 0;
-  CarveHole(stack_start, rsp + kPageSize);
   if (!PlaceBitmaps()) {
     g_range_count = 0;
     return;
   }
   BuildBitmaps();
+  for (unsigned long long addr = g_boot_first; addr < g_boot_last;
+       addr += kPageSize) {
+    const unsigned long long index = addr / kPageSize;
+    if (index < g_total_pages && TestBit(g_managed, index) &&
+        TestBit(g_free, index)) {
+      ClearBit(g_free, index);
+      --g_free_pages;
+    }
+  }
+}
+
+void ReleaseBootMemory() {
+  for (unsigned long long addr = g_boot_first; addr < g_boot_last;
+       addr += kPageSize) {
+    FreePage(addr);
+  }
 }
 
 unsigned long long FrameFreePages() {

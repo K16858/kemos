@@ -78,7 +78,7 @@ bool IsUsableMemoryType(uint32_t type) {
   }
 }
 
-static bool IsRamMemoryType(uint32_t type) {
+bool IsRamMemoryType(uint32_t type) {
   switch (type) {
     case kEfiReserved:
     case kEfiUnusableMemory:

@@ -23,7 +23,7 @@ GRAPHICS_DIR := $(KERNEL_DIR)/graphics
 INTERRUPT_DIR := $(KERNEL_DIR)/interrupt
 
 KERNEL_CXXFLAGS := --target=x86_64-elf -O2 -Wall -g --std=c++17 \
-	-ffreestanding -mno-red-zone -fno-exceptions -fno-rtti -I$(KERNEL_DIR) \
+	-ffreestanding -mcmodel=kernel -mno-red-zone -fno-exceptions -fno-rtti -I$(KERNEL_DIR) \
 	-MMD -MP
 
 FONT_BDF := $(GRAPHICS_DIR)/font/ter-u16n.bdf
@@ -90,10 +90,10 @@ $(KERNEL_DIR)/%.o: $(KERNEL_DIR)/%.cpp devenv/buildenv.sh
 $(INTERRUPT_DIR)/asmfunc.o: $(INTERRUPT_DIR)/asmfunc.asm
 	@nasm -f elf64 -o $(INTERRUPT_DIR)/asmfunc.o $(INTERRUPT_DIR)/asmfunc.asm
 
-$(KERNEL_ELF): $(KERNEL_OBJS) devenv/buildenv.sh
+$(KERNEL_ELF): $(KERNEL_OBJS) $(KERNEL_DIR)/kernel.ld devenv/buildenv.sh
 	@echo "[BUILD] Linking kernel..."
 	@bash -c "source devenv/buildenv.sh && \
-		ld.lld \$$LDFLAGS --entry KernelMain -z norelro --image-base 0x100000 \
+		ld.lld \$$LDFLAGS -T $(KERNEL_DIR)/kernel.ld -z norelro \
 		--static -o $(PROJECT_ROOT)/$(KERNEL_ELF) $(KERNEL_OBJS)" || \
 		(echo "[ERROR] Kernel build failed"; exit 1)
 	@ls -lh $(KERNEL_ELF)

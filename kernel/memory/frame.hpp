@@ -4,7 +4,10 @@
 
 void InitializeFrameAllocator(const FrameBufferConfig& frame_buffer_config,
                               unsigned long long kernel_first,
-                              unsigned long long kernel_last);
+                              unsigned long long kernel_last,
+                              unsigned long long boot_first,
+                              unsigned long long boot_last);
+void ReleaseBootMemory();
 enum class FreeResult { kOk, kMisaligned, kNotManaged, kDoubleFree };
 
 // 物理アドレスを返す。失敗時は0

@@ -6,8 +6,15 @@
 
 namespace {
 
+constexpr uint64_t kHugePageSize = 2ull * 1024 * 1024;
+
 uint64_t g_cr3 = 0;
 uint64_t g_map_end = 0;
+
+uint64_t AlignDown(uint64_t v, uint64_t unit) { return v & ~(unit - 1); }
+uint64_t AlignUp(uint64_t v, uint64_t unit) {
+  return (v + unit - 1) & ~(unit - 1);
+}
 
 void ClearPage(void* page) {
   uint64_t* p = static_cast<uint64_t*>(page);
@@ -44,16 +51,27 @@ PageMapEntry* PML4Entry() {
   return PhysToTable(GetCR3() & 0x000ffffffffff000ull);
 }
 
-PageMapEntry* FindEntry(uint64_t virt) {
-  PageMapEntry* table = PML4Entry();
-  const int indexes[3] = {PML4Index(virt), PDPTIndex(virt), PDIndex(virt)};
+// 葉エントリを返す。2MiBページなら*page_sizeがkHugePageSizeになる
+PageMapEntry* FindLeaf(PageMapEntry* pml4, uint64_t virt,
+                       uint64_t* page_size) {
+  PageMapEntry* table = pml4;
+  const int indexes[2] = {PML4Index(virt), PDPTIndex(virt)};
   for (int index : indexes) {
     if (!table[index].Present()) {
       return nullptr;
     }
     table = PhysToTable(table[index].Pointer());
   }
-  PageMapEntry* entry = &table[PTIndex(virt)];
+  PageMapEntry* pd = &table[PDIndex(virt)];
+  if (!pd->Present()) {
+    return nullptr;
+  }
+  if ((pd->data & kPageHuge) != 0) {
+    *page_size = kHugePageSize;
+    return pd;
+  }
+  PageMapEntry* entry = &PhysToTable(pd->Pointer())[PTIndex(virt)];
+  *page_size = kPageSize;
   return entry->Present() ? entry : nullptr;
 }
 
@@ -62,31 +80,85 @@ void Invalidate(uint64_t virt) {
 }
 
 bool MapPageIn(PageMapEntry* pml4, uint64_t virt, uint64_t phys,
-               uint64_t flags) {
+               uint64_t flags, bool huge) {
   PageMapEntry* table = pml4;
   const int indexes[3] = {PML4Index(virt), PDPTIndex(virt), PDIndex(virt)};
-  for (int index : indexes) {
-    table = GetOrCreate(table, index, flags);
+  for (int i = 0; i < (huge ? 2 : 3); ++i) {
+    table = GetOrCreate(table, indexes[i], flags);
     if (table == nullptr) {
       return false;
     }
   }
-  table[PTIndex(virt)].Set(phys, flags | kPagePresent);
+  if (huge) {
+    table[PDIndex(virt)].Set(phys, flags | kPagePresent | kPageHuge);
+  } else {
+    table[PTIndex(virt)].Set(phys, flags | kPagePresent);
+  }
   return true;
 }
 
-bool MapRange4K(PageMapEntry* pml4, uint64_t start, uint64_t end) {
-  start &= ~(kPageSize - 1);
-  end = (end + kPageSize - 1) & ~(kPageSize - 1);
-  for (uint64_t addr = start; addr < end; addr += kPageSize) {
-    if (!MapPageIn(pml4, addr, addr, kPageWritable)) {
+// 物理範囲をHHDMへ2MiBページでマップする
+bool MapPhysicalHuge(PageMapEntry* pml4, uint64_t start, uint64_t end) {
+  for (uint64_t phys = AlignDown(start, kHugePageSize);
+       phys < AlignUp(end, kHugePageSize); phys += kHugePageSize) {
+    if (!MapPageIn(pml4, kPhysMapBase + phys, phys, kPageWritable, true)) {
       return false;
     }
   }
   return true;
 }
 
-bool SetupIdentityPaging(const FrameBufferConfig& frame_buffer_config) {
+// 物理範囲をHHDMへ4KiBページでマップする。マップ済みのページは飛ばす
+bool MapPhysical4K(PageMapEntry* pml4, uint64_t start, uint64_t end) {
+  for (uint64_t phys = AlignDown(start, kPageSize);
+       phys < AlignUp(end, kPageSize); phys += kPageSize) {
+    uint64_t size = 0;
+    if (FindLeaf(pml4, kPhysMapBase + phys, &size) != nullptr) {
+      continue;
+    }
+    if (!MapPageIn(pml4, kPhysMapBase + phys, phys, kPageWritable, false)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool MapRamDescriptors(PageMapEntry* pml4) {
+  const MemoryMap* map = GetMemoryMap();
+  if (map == nullptr || map->descriptor_size == 0) {
+    return false;
+  }
+  const uint8_t* p = static_cast<const uint8_t*>(map->buffer);
+  for (unsigned long long off = 0;
+       off + sizeof(MemoryDescriptor) <= map->map_size;
+       off += map->descriptor_size) {
+    const MemoryDescriptor* desc =
+        reinterpret_cast<const MemoryDescriptor*>(p + off);
+    if (!IsRamMemoryType(desc->type)) {
+      continue;
+    }
+    if (!MapPhysicalHuge(pml4, desc->physical_start,
+                         desc->physical_start +
+                             desc->number_of_pages * kPageSize)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool MapKernelImage(PageMapEntry* pml4) {
+  const uint64_t first = AlignDown(KernelFirstAddr(), kHugePageSize);
+  const uint64_t last = AlignUp(KernelLastAddr(), kHugePageSize);
+  for (uint64_t phys = first; phys < last; phys += kHugePageSize) {
+    if (!MapPageIn(pml4, kKernelBase + phys, phys, kPageWritable, true)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool SetupKernelPaging(const FrameBufferConfig& frame_buffer_config,
+                       uint64_t rsdp_phys) {
   const uint64_t pml4_phys = NewTable();
   if (pml4_phys == 0) {
     return false;
@@ -94,10 +166,8 @@ bool SetupIdentityPaging(const FrameBufferConfig& frame_buffer_config) {
   PageMapEntry* pml4 = PhysToTable(pml4_phys);
 
   g_map_end = PhysicalRamEnd();
-  if (g_map_end == 0) {
-    return false;
-  }
-  if (!MapRange4K(pml4, 0, g_map_end)) {
+  if (!MapRamDescriptors(pml4) || !MapKernelImage(pml4) ||
+      !MapPhysical4K(pml4, rsdp_phys, rsdp_phys + kPageSize)) {
     return false;
   }
 
@@ -107,10 +177,8 @@ bool SetupIdentityPaging(const FrameBufferConfig& frame_buffer_config) {
       fb_start +
       static_cast<uint64_t>(frame_buffer_config.pixels_per_scan_line) *
           frame_buffer_config.vertical_resolution * 4;
-  if (fb_end > fb_start) {
-    if (!MapRange4K(pml4, fb_start, fb_end)) {
-      return false;
-    }
+  if (!MapPhysical4K(pml4, fb_start, fb_end)) {
+    return false;
   }
 
   g_cr3 = pml4_phys;
@@ -128,7 +196,7 @@ uint64_t PagingMapEnd() {
 }
 
 bool MapPage(uint64_t virt, uint64_t phys, uint64_t flags) {
-  if (!MapPageIn(PML4Entry(), virt, phys, flags)) {
+  if (!MapPageIn(PML4Entry(), virt, phys, flags, false)) {
     return false;
   }
   Invalidate(virt);
@@ -136,8 +204,9 @@ bool MapPage(uint64_t virt, uint64_t phys, uint64_t flags) {
 }
 
 bool UnmapPage(uint64_t virt) {
-  PageMapEntry* entry = FindEntry(virt);
-  if (entry == nullptr) {
+  uint64_t size = 0;
+  PageMapEntry* entry = FindLeaf(PML4Entry(), virt, &size);
+  if (entry == nullptr || size != kPageSize) {
     return false;
   }
   entry->data = 0;
@@ -146,17 +215,21 @@ bool UnmapPage(uint64_t virt) {
 }
 
 bool Translate(uint64_t virt, uint64_t* phys) {
-  const PageMapEntry* entry = FindEntry(virt);
+  uint64_t size = 0;
+  const PageMapEntry* entry = FindLeaf(PML4Entry(), virt, &size);
   if (entry == nullptr) {
     return false;
   }
-  *phys = entry->Pointer() | (virt & (kPageSize - 1));
+  *phys = entry->Pointer() | (virt & (size - 1));
   return true;
 }
 
-void InitializePaging(const FrameBufferConfig& frame_buffer_config) {
-  if (!SetupIdentityPaging(frame_buffer_config)) {
-    return;
+void InitializePaging(const FrameBufferConfig& frame_buffer_config,
+                      uint64_t rsdp_phys) {
+  if (!SetupKernelPaging(frame_buffer_config, rsdp_phys)) {
+    for (;;) {
+      __asm__ volatile("cli; hlt");
+    }
   }
   LoadCR3(g_cr3);
 }

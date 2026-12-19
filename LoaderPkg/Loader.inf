@@ -15,6 +15,7 @@
   Elf.c
   MemoryMap.c
   Graphics.c
+  Paging.c
 
 [Packages]
   MdePkg/MdePkg.dec

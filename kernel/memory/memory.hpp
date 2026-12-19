@@ -1,11 +1,13 @@
 #pragma once
 
+#include "boot_info.hpp"
 #include "memory/memory_map.hpp"
 
 constexpr unsigned long long kPageSize = 4096;
 
 // 物理アドレスと仮想アドレスの対応を知っているのはここだけ
-constexpr unsigned long long kPhysMapBase = 0;
+constexpr unsigned long long kPhysMapBase = KEMOS_HHDM_BASE;
+constexpr unsigned long long kKernelBase = KEMOS_KERNEL_BASE;
 
 inline void* PhysToVirt(unsigned long long phys) {
   return reinterpret_cast<void*>(phys + kPhysMapBase);
@@ -30,6 +32,7 @@ void InitializeMemoryMap(const MemoryMap& map);
 void SetKernelRange(unsigned long long first, unsigned long long last);
 unsigned long long KernelFirstAddr();
 unsigned long long KernelLastAddr();
+bool IsRamMemoryType(uint32_t type);
 unsigned long long PhysicalRamEnd();
 const MemoryMap* GetMemoryMap();
 bool SummarizeMemoryMap(MemoryMapSummary* out);

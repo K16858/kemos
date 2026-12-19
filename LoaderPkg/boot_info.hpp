@@ -5,10 +5,15 @@
 #include "frame_buffer_config.hpp"
 #include "memory_map.hpp"
 
+#define KEMOS_HHDM_BASE 0xffff800000000000ull
+#define KEMOS_KERNEL_BASE 0xffffffff80000000ull
+
 struct BootInfo {
   struct FrameBufferConfig frame_buffer_config;
   struct MemoryMap memory_map;
   uint64_t kernel_first;
   uint64_t kernel_last;
   uint64_t acpi_rsdp;
+  uint64_t boot_mem_first;
+  uint64_t boot_mem_last;
 };

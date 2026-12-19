@@ -1,6 +1,7 @@
 #include "Elf.h"
 #include "Graphics.h"
 #include "MemoryMap.h"
+#include "Paging.h"
 #include "boot_info.hpp"
 #include "frame_buffer_config.hpp"
 
@@ -50,6 +51,9 @@ UINT64 FindAcpiRsdp(EFI_SYSTEM_TABLE *system_table) {
   }
   return 0;
 }
+
+static const UINTN kStackPages = 8;
+static const UINTN kMemmapPages = 4;
 
 EFI_STATUS EFIAPI UefiMain(EFI_HANDLE image_handle,
                            EFI_SYSTEM_TABLE *system_table) {
@@ -189,23 +193,33 @@ EFI_STATUS EFIAPI UefiMain(EFI_HANDLE image_handle,
     Halt();
   }
 
-  // #@@range_begin(exit_bs)
-  status = gBS->ExitBootServices(image_handle, memmap.map_key);
+  UINTN table_pages = CountPageTablePages(CalcRamEnd(&memmap));
+  UINTN block_pages = kStackPages + kMemmapPages + 1 + table_pages;
+  EFI_PHYSICAL_ADDRESS block;
+  status = gBS->AllocatePages(AllocateAnyPages, EfiLoaderData, block_pages,
+                              &block);
   if (EFI_ERROR(status)) {
-    status = GetMemoryMap(&memmap);
-    if (EFI_ERROR(status)) {
-      Print(L"failed to get memory map: %r\n", status);
-      Halt();
-    }
-    status = gBS->ExitBootServices(image_handle, memmap.map_key);
-    if (EFI_ERROR(status)) {
-      Print(L"Could not exit boot service: %r\n", status);
-      Halt();
-    }
+    Print(L"failed to allocate boot memory: %r\n", status);
+    Halt();
   }
-  // #@@range_end(exit_bs)
+  UINT64 stack_top = block + kStackPages * PAGE_SIZE;
+  UINT64 memmap_base = stack_top;
+  UINT64 info_base = memmap_base + kMemmapPages * PAGE_SIZE;
+  UINT64 table_base = info_base + PAGE_SIZE;
 
-  // #@@range_begin(pass_frame_buffer_config)
+  struct PageTableBuilder tables;
+  InitPageTableBuilder(&tables, (VOID *)table_base, table_pages);
+  BOOLEAN mapped = MapRamRanges(&tables, &memmap, 0) &&
+                   MapRamRanges(&tables, &memmap, KEMOS_HHDM_BASE);
+  for (UINT64 phys = kernel_first_addr & ~(HUGE_PAGE_SIZE - 1);
+       mapped && phys < kernel_last_addr; phys += HUGE_PAGE_SIZE) {
+    mapped = MapHuge(&tables, KEMOS_KERNEL_BASE + phys, phys);
+  }
+  if (!mapped) {
+    Print(L"failed to build page tables\n");
+    Halt();
+  }
+
   struct FrameBufferConfig config = {(UINT8 *)gop->Mode->FrameBufferBase,
                                      gop->Mode->Info->PixelsPerScanLine,
                                      gop->Mode->Info->HorizontalResolution,
@@ -222,16 +236,48 @@ EFI_STATUS EFIAPI UefiMain(EFI_HANDLE image_handle,
     Halt();
   }
 
-  struct BootInfo boot_info = {config, memmap, kernel_first_addr,
-                               kernel_last_addr, acpi_rsdp};
-  typedef void EntryPointType(const struct BootInfo *);
-  EntryPointType *entry_point = (EntryPointType *)entry_addr;
-  entry_point(&boot_info);
-  // #@@range_end(pass_frame_buffer_config)
+  struct MemoryMap final_map = {kMemmapPages * PAGE_SIZE, (VOID *)memmap_base,
+                                0, 0, 0, 0};
+  status = GetMemoryMap(&final_map);
+  if (EFI_ERROR(status)) {
+    Print(L"failed to get memory map: %r\n", status);
+    Halt();
+  }
+  status = gBS->ExitBootServices(image_handle, final_map.map_key);
+  if (EFI_ERROR(status)) {
+    status = GetMemoryMap(&final_map);
+    if (EFI_ERROR(status)) {
+      Print(L"failed to get memory map: %r\n", status);
+      Halt();
+    }
+    status = gBS->ExitBootServices(image_handle, final_map.map_key);
+    if (EFI_ERROR(status)) {
+      Print(L"Could not exit boot service: %r\n", status);
+      Halt();
+    }
+  }
 
-  Print(L"All done\n");
+  final_map.buffer = (VOID *)(memmap_base + KEMOS_HHDM_BASE);
+  struct BootInfo *boot_info = (struct BootInfo *)info_base;
+  *boot_info = (struct BootInfo){config,
+                                 final_map,
+                                 kernel_first_addr,
+                                 kernel_last_addr,
+                                 acpi_rsdp,
+                                 block,
+                                 block + block_pages * PAGE_SIZE};
 
-  while (1)
-    ;
+  __asm__ volatile("cli\n"
+                   "mov %[cr3], %%cr3\n"
+                   "mov %[stack], %%rsp\n"
+                   "xor %%ebp, %%ebp\n"
+                   "call *%[entry]\n"
+                   :
+                   : [cr3] "r"((UINT64)tables.pml4),
+                     [stack] "r"(stack_top + KEMOS_HHDM_BASE),
+                     [entry] "r"(entry_addr),
+                     "D"(info_base + KEMOS_HHDM_BASE)
+                   : "memory");
+  Halt();
   return EFI_SUCCESS;
 }

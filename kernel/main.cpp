@@ -24,32 +24,16 @@
 #include "shell/printk.hpp"
 #include "shell/shell.hpp"
 
-extern "C" void KernelMain(const BootInfo* boot_info) {
-  const FrameBufferConfig& frame_buffer_config = boot_info->frame_buffer_config;
-  const MemoryMap& memory_map = boot_info->memory_map;
-  const unsigned long long kernel_first = boot_info->kernel_first;
-  const unsigned long long kernel_last = boot_info->kernel_last;
-  __asm__("cli");
-  SetupSegments();
-  InitializeMemoryMap(memory_map);
-  SetKernelRange(kernel_first, kernel_last);
-  InitializeFrameAllocator(frame_buffer_config, kernel_first, kernel_last);
+namespace {
 
-  {
-    constexpr int kStackPages = 16;
-    const unsigned long long top = AllocPage();
-    for (int i = 1; i < kStackPages; ++i) {
-      AllocPage();
-    }
-    if (top != 0) {
-      const unsigned long long stack_top =
-          reinterpret_cast<unsigned long long>(PhysToVirt(top)) +
-          kStackPages * kPageSize;
-      __asm__ volatile("mov %0, %%rsp" : : "r"(stack_top) : "memory");
-    }
-  }
+BootInfo g_boot_info;
 
-  InitializePaging(frame_buffer_config);
+[[noreturn]] void KernelMainOnStack() {
+  FrameBufferConfig frame_buffer_config = g_boot_info.frame_buffer_config;
+  InitializePaging(frame_buffer_config, g_boot_info.acpi_rsdp);
+  ReleaseBootMemory();
+  frame_buffer_config.frame_buffer = static_cast<uint8_t*>(PhysToVirt(
+      reinterpret_cast<unsigned long long>(frame_buffer_config.frame_buffer)));
 
   char pixel_writer_buf[sizeof(RGBResv8BitPerColorPixelWriter)];
   PixelWriter* writer;
@@ -76,7 +60,7 @@ extern "C" void KernelMain(const BootInfo* boot_info) {
   SetLogConsole(&console);
   printk("Hello, KEMOS!\n");
 
-  InitializeAcpi(boot_info->acpi_rsdp);
+  InitializeAcpi(g_boot_info.acpi_rsdp);
   InitializePci();
 
   SetupInterrupt(&console);
@@ -103,4 +87,37 @@ extern "C" void KernelMain(const BootInfo* boot_info) {
     SerialPoll();
     ShellPoll();
   }
+}
+
+}  // namespace
+
+extern "C" void KernelMain(const BootInfo* boot_info) {
+  __asm__("cli");
+  g_boot_info = *boot_info;
+  SetupSegments();
+  InitializeMemoryMap(g_boot_info.memory_map);
+  SetKernelRange(g_boot_info.kernel_first, g_boot_info.kernel_last);
+  InitializeFrameAllocator(g_boot_info.frame_buffer_config,
+                           g_boot_info.kernel_first, g_boot_info.kernel_last,
+                           g_boot_info.boot_mem_first,
+                           g_boot_info.boot_mem_last);
+
+  constexpr int kStackPages = 16;
+  const unsigned long long stack_phys = AllocPage();
+  for (int i = 1; i < kStackPages; ++i) {
+    AllocPage();
+  }
+  if (stack_phys == 0) {
+    for (;;) {
+      __asm__ volatile("cli; hlt");
+    }
+  }
+  const unsigned long long stack_top =
+      reinterpret_cast<unsigned long long>(PhysToVirt(stack_phys)) +
+      kStackPages * kPageSize;
+  __asm__ volatile("mov %0, %%rsp; call *%1"
+                   :
+                   : "r"(stack_top), "r"(KernelMainOnStack)
+                   : "memory");
+  __builtin_unreachable();
 }
