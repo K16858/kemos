@@ -32,6 +32,9 @@ CASES = [
     ("acpi", True),
     ("apic", True),
     ("date", True),
+    ("lspci", True),
+    ("lspci -v", True),
+    ("lspci -x", False),
     ("bogus", False),
 ]
 
