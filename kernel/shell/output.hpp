@@ -2,6 +2,19 @@
 
 #include <cstdint>
 
+enum class ErrorKind {
+  kFailed,
+  kUsage,
+  kNotFound,
+  kIo,
+  kBusy,
+  kNoDevice,
+  kTimeout,
+  kNoMemory,
+};
+
+const char* ErrorKindName(ErrorKind kind);
+
 // Command output writer. JSON mode renders the structure calls as one compact
 // single-line document; text mode renders only Text(). Structure calls are
 // no-ops in text mode and Text() is a no-op in JSON mode.
@@ -26,7 +39,7 @@ class Output {
   void Finish();
   // Reports a failure. In JSON mode this must be called before any structure
   // output of the command; in text mode it prints the message.
-  void Error(const char* message);
+  void Error(const char* message, ErrorKind kind = ErrorKind::kFailed);
 
  private:
   void Open();

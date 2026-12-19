@@ -9,12 +9,16 @@ enum class StatusCode { kOk, kUsage, kError };
 struct Status {
   StatusCode code;
   const char* message;
+  ErrorKind kind;
 };
 
-constexpr Status Ok() { return {StatusCode::kOk, nullptr}; }
-constexpr Status UsageError() { return {StatusCode::kUsage, nullptr}; }
-constexpr Status Failure(const char* message) {
-  return {StatusCode::kError, message};
+constexpr Status Ok() { return {StatusCode::kOk, nullptr, ErrorKind::kFailed}; }
+constexpr Status UsageError() {
+  return {StatusCode::kUsage, nullptr, ErrorKind::kUsage};
+}
+constexpr Status Failure(const char* message,
+                         ErrorKind kind = ErrorKind::kFailed) {
+  return {StatusCode::kError, message, kind};
 }
 
 // args has the --json flag already removed. A handler returning a non-ok

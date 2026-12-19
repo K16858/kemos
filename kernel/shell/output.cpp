@@ -141,12 +141,34 @@ void Output::Finish() {
   printk("}\n");
 }
 
-void Output::Error(const char* message) {
+const char* ErrorKindName(ErrorKind kind) {
+  switch (kind) {
+    case ErrorKind::kUsage:
+      return "usage";
+    case ErrorKind::kNotFound:
+      return "not_found";
+    case ErrorKind::kIo:
+      return "io";
+    case ErrorKind::kBusy:
+      return "busy";
+    case ErrorKind::kNoDevice:
+      return "no_device";
+    case ErrorKind::kTimeout:
+      return "timeout";
+    case ErrorKind::kNoMemory:
+      return "no_memory";
+    case ErrorKind::kFailed:
+      break;
+  }
+  return "failed";
+}
+
+void Output::Error(const char* message, ErrorKind kind) {
   if (!json_) {
     printk("%s\n", message);
     return;
   }
   printk("{\"ok\":false,\"error\":");
   Quote(message);
-  printk("}\n");
+  printk(",\"code\":\"%s\"}\n", ErrorKindName(kind));
 }

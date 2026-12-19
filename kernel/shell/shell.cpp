@@ -147,7 +147,7 @@ void Execute(const char* line) {
   if (command == nullptr) {
     size_t len = Append(message, sizeof(message), 0, "unknown: ");
     Append(message, sizeof(message), len, cmd);
-    out.Error(message);
+    out.Error(message, ErrorKind::kNotFound);
     return;
   }
 
@@ -159,11 +159,11 @@ void Execute(const char* line) {
     case StatusCode::kUsage: {
       size_t len = Append(message, sizeof(message), 0, "usage: ");
       Append(message, sizeof(message), len, command->usage);
-      out.Error(message);
+      out.Error(message, ErrorKind::kUsage);
       break;
     }
     case StatusCode::kError:
-      out.Error(status.message);
+      out.Error(status.message, status.kind);
       break;
   }
 }
