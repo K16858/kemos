@@ -54,3 +54,24 @@ inline void FormatIp(const uint8_t ip[4], char out[16]) {
   }
   out[n] = '\0';
 }
+
+// Strict a.b.c.d (decimal octets, nothing after).
+inline bool ParseIp(const char* s, uint8_t ip[4]) {
+  for (int i = 0; i < 4; ++i) {
+    if (*s < '0' || *s > '9') {
+      return false;
+    }
+    unsigned v = 0;
+    while (*s >= '0' && *s <= '9') {
+      v = v * 10 + static_cast<unsigned>(*s++ - '0');
+      if (v > 255) {
+        return false;
+      }
+    }
+    ip[i] = static_cast<uint8_t>(v);
+    if (i < 3 && *s++ != '.') {
+      return false;
+    }
+  }
+  return *s == '\0';
+}
