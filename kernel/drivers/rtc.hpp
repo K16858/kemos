@@ -15,3 +15,6 @@ DateTime ReadRtc();
 
 uint64_t DateTimeToUnix(const DateTime& dt);
 DateTime UnixToDateTime(uint64_t unix_seconds);
+
+void InitializeWallClock();
+uint64_t WallClockUnixSeconds();

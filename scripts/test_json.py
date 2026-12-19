@@ -31,6 +31,7 @@ CASES = [
     ("fault xx", False),
     ("acpi", True),
     ("apic", True),
+    ("date", True),
     ("bogus", False),
 ]
 

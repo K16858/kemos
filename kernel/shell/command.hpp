@@ -38,6 +38,7 @@ extern const CommandTable kMemCommands;
 extern const CommandTable kDebugCommands;
 extern const CommandTable kAcpiCommands;
 extern const CommandTable kApicCommands;
+extern const CommandTable kTimeCommands;
 
 size_t CommandCount();
 const Command& CommandAt(size_t index);

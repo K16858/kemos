@@ -2,6 +2,7 @@
 
 #include "acpi/acpi.hpp"
 #include "interrupt/asmfunc.h"
+#include "interrupt/timer.hpp"
 
 namespace {
 
@@ -132,4 +133,20 @@ DateTime UnixToDateTime(uint64_t unix_seconds) {
           static_cast<uint8_t>(day), static_cast<uint8_t>(secs / 3600),
           static_cast<uint8_t>(secs % 3600 / 60),
           static_cast<uint8_t>(secs % 60)};
+}
+
+namespace {
+
+uint64_t g_boot_unix = 0;
+uint64_t g_boot_ticks = 0;
+
+}  // namespace
+
+void InitializeWallClock() {
+  g_boot_unix = DateTimeToUnix(ReadRtc());
+  g_boot_ticks = TimerGetTicks();
+}
+
+uint64_t WallClockUnixSeconds() {
+  return g_boot_unix + (TimerGetTicks() - g_boot_ticks) / TimerFrequency();
 }
