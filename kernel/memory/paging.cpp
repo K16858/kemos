@@ -63,28 +63,26 @@ void Invalidate(uint64_t virt) {
   __asm__ volatile("invlpg (%0)" : : "r"(virt) : "memory");
 }
 
+bool MapPageIn(PageMapEntry* pml4, uint64_t virt, uint64_t phys,
+               uint64_t flags) {
+  PageMapEntry* table = pml4;
+  const int indexes[3] = {PML4Index(virt), PDPTIndex(virt), PDIndex(virt)};
+  for (int index : indexes) {
+    table = GetOrCreate(table, index, flags);
+    if (table == nullptr) {
+      return false;
+    }
+  }
+  table[PTIndex(virt)].Set(phys, flags | kPagePresent);
+  return true;
+}
+
 bool MapRange4K(PageMapEntry* pml4, uint64_t start, uint64_t end) {
   start &= ~(kPageSize - 1);
   end = (end + kPageSize - 1) & ~(kPageSize - 1);
-  for (uint64_t addr = start; addr < end; ) {
-    PageMapEntry* pdpt = GetOrCreate(pml4, PML4Index(addr), 0);
-    if (pdpt == nullptr) {
+  for (uint64_t addr = start; addr < end; addr += kPageSize) {
+    if (!MapPageIn(pml4, addr, addr, kPageWritable)) {
       return false;
-    }
-    PageMapEntry* pd = GetOrCreate(pdpt, PDPTIndex(addr), 0);
-    if (pd == nullptr) {
-      return false;
-    }
-    PageMapEntry* pt = GetOrCreate(pd, PDIndex(addr), 0);
-    if (pt == nullptr) {
-      return false;
-    }
-
-    int idx = PTIndex(addr);
-    while (idx < 512 && addr < end) {
-      pt[idx].Set(addr, kPagePresent | kPageWritable);
-      ++idx;
-      addr += kPageSize;
     }
   }
   return true;
@@ -156,15 +154,9 @@ uint64_t PagingMapEnd() {
 }
 
 bool MapPage(uint64_t virt, uint64_t phys, uint64_t flags) {
-  PageMapEntry* table = PML4Entry();
-  const int indexes[3] = {PML4Index(virt), PDPTIndex(virt), PDIndex(virt)};
-  for (int index : indexes) {
-    table = GetOrCreate(table, index, flags);
-    if (table == nullptr) {
-      return false;
-    }
+  if (!MapPageIn(PML4Entry(), virt, phys, flags)) {
+    return false;
   }
-  table[PTIndex(virt)].Set(phys, flags | kPagePresent);
   Invalidate(virt);
   return true;
 }
