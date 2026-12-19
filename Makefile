@@ -21,44 +21,17 @@ SCRIPTS_DIR := $(PROJECT_ROOT)/scripts
 LOADER_SRC := $(LOADER_DIR)/Main.c
 GRAPHICS_DIR := $(KERNEL_DIR)/graphics
 INTERRUPT_DIR := $(KERNEL_DIR)/interrupt
-INPUT_DIR := $(KERNEL_DIR)/input
-SHELL_DIR := $(KERNEL_DIR)/shell
-MEMORY_DIR := $(KERNEL_DIR)/memory
-CPU_DIR := $(KERNEL_DIR)/cpu
-DRIVERS_DIR := $(KERNEL_DIR)/drivers
-ACPI_DIR := $(KERNEL_DIR)/acpi
 
 KERNEL_CXXFLAGS := --target=x86_64-elf -O2 -Wall -g --std=c++17 \
 	-ffreestanding -mno-red-zone -fno-exceptions -fno-rtti -I$(KERNEL_DIR) \
 	-MMD -MP
 
-KERNEL_OBJS := \
-	$(KERNEL_DIR)/main.o \
-	$(GRAPHICS_DIR)/font.o \
-	$(GRAPHICS_DIR)/font/terminus_data.o \
-	$(GRAPHICS_DIR)/console.o \
-	$(INTERRUPT_DIR)/interrupt.o \
-	$(INTERRUPT_DIR)/exception.o \
-	$(INTERRUPT_DIR)/asmfunc.o \
-	$(INTERRUPT_DIR)/pic.o \
-	$(INTERRUPT_DIR)/timer.o \
-	$(INPUT_DIR)/keyboard.o \
-	$(INPUT_DIR)/keyboard_queue.o \
-	$(INPUT_DIR)/readline.o \
-	$(SHELL_DIR)/printk.o \
-	$(SHELL_DIR)/shell.o \
-	$(MEMORY_DIR)/memory.o \
-	$(MEMORY_DIR)/frame.o \
-	$(MEMORY_DIR)/paging.o \
-	$(MEMORY_DIR)/heap.o \
-	$(MEMORY_DIR)/new.o \
-	$(CPU_DIR)/segment.o \
-	$(DRIVERS_DIR)/serial.o \
-	$(ACPI_DIR)/acpi.o
-
 FONT_BDF := $(GRAPHICS_DIR)/font/ter-u16n.bdf
 FONT_BIN := $(GRAPHICS_DIR)/font/terminus.bin
 FONT_DATA_CPP := $(GRAPHICS_DIR)/font/terminus_data.cpp
+
+KERNEL_SRCS := $(filter-out $(FONT_DATA_CPP),$(shell find $(KERNEL_DIR) -name '*.cpp')) $(FONT_DATA_CPP)
+KERNEL_OBJS := $(KERNEL_SRCS:.cpp=.o) $(INTERRUPT_DIR)/asmfunc.o
 
 # === デフォルトターゲット ===
 all: build
@@ -110,113 +83,12 @@ $(FONT_BIN) $(FONT_DATA_CPP): $(FONT_BDF) $(GRAPHICS_DIR)/font/bdf2bin.py
 	@echo "[BUILD] Converting Terminus BDF..."
 	@python3 $(GRAPHICS_DIR)/font/bdf2bin.py $(FONT_BDF) $(FONT_BIN) --cpp $(FONT_DATA_CPP)
 
-$(GRAPHICS_DIR)/font/terminus_data.o: $(FONT_DATA_CPP) devenv/buildenv.sh
+$(KERNEL_DIR)/%.o: $(KERNEL_DIR)/%.cpp devenv/buildenv.sh
 	@bash -c "source devenv/buildenv.sh && \
-		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
-		-c $(FONT_DATA_CPP) -o $(GRAPHICS_DIR)/font/terminus_data.o"
-
-$(KERNEL_DIR)/main.o: $(KERNEL_DIR)/main.cpp devenv/buildenv.sh
-	@bash -c "source devenv/buildenv.sh && \
-		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
-		-c $(KERNEL_DIR)/main.cpp -o $(KERNEL_DIR)/main.o"
-
-$(GRAPHICS_DIR)/font.o: $(GRAPHICS_DIR)/font.cpp devenv/buildenv.sh
-	@bash -c "source devenv/buildenv.sh && \
-		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
-		-c $(GRAPHICS_DIR)/font.cpp -o $(GRAPHICS_DIR)/font.o"
-
-$(GRAPHICS_DIR)/console.o: $(GRAPHICS_DIR)/console.cpp devenv/buildenv.sh
-	@bash -c "source devenv/buildenv.sh && \
-		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
-		-c $(GRAPHICS_DIR)/console.cpp -o $(GRAPHICS_DIR)/console.o"
-
-$(INTERRUPT_DIR)/interrupt.o: $(INTERRUPT_DIR)/interrupt.cpp devenv/buildenv.sh
-	@bash -c "source devenv/buildenv.sh && \
-		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
-		-c $(INTERRUPT_DIR)/interrupt.cpp -o $(INTERRUPT_DIR)/interrupt.o"
-
-$(INTERRUPT_DIR)/exception.o: $(INTERRUPT_DIR)/exception.cpp devenv/buildenv.sh
-	@bash -c "source devenv/buildenv.sh && \
-		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
-		-c $(INTERRUPT_DIR)/exception.cpp -o $(INTERRUPT_DIR)/exception.o"
-
-$(INTERRUPT_DIR)/pic.o: $(INTERRUPT_DIR)/pic.cpp devenv/buildenv.sh
-	@bash -c "source devenv/buildenv.sh && \
-		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
-		-c $(INTERRUPT_DIR)/pic.cpp -o $(INTERRUPT_DIR)/pic.o"
-
-$(INTERRUPT_DIR)/timer.o: $(INTERRUPT_DIR)/timer.cpp devenv/buildenv.sh
-	@bash -c "source devenv/buildenv.sh && \
-		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
-		-c $(INTERRUPT_DIR)/timer.cpp -o $(INTERRUPT_DIR)/timer.o"
+		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) -c $< -o $@"
 
 $(INTERRUPT_DIR)/asmfunc.o: $(INTERRUPT_DIR)/asmfunc.asm
 	@nasm -f elf64 -o $(INTERRUPT_DIR)/asmfunc.o $(INTERRUPT_DIR)/asmfunc.asm
-
-$(INPUT_DIR)/keyboard.o: $(INPUT_DIR)/keyboard.cpp devenv/buildenv.sh
-	@bash -c "source devenv/buildenv.sh && \
-		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
-		-c $(INPUT_DIR)/keyboard.cpp -o $(INPUT_DIR)/keyboard.o"
-
-$(INPUT_DIR)/keyboard_queue.o: $(INPUT_DIR)/keyboard_queue.cpp devenv/buildenv.sh
-	@bash -c "source devenv/buildenv.sh && \
-		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
-		-c $(INPUT_DIR)/keyboard_queue.cpp -o $(INPUT_DIR)/keyboard_queue.o"
-
-$(INPUT_DIR)/readline.o: $(INPUT_DIR)/readline.cpp devenv/buildenv.sh
-	@bash -c "source devenv/buildenv.sh && \
-		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
-		-c $(INPUT_DIR)/readline.cpp -o $(INPUT_DIR)/readline.o"
-
-$(SHELL_DIR)/printk.o: $(SHELL_DIR)/printk.cpp devenv/buildenv.sh
-	@bash -c "source devenv/buildenv.sh && \
-		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
-		-c $(SHELL_DIR)/printk.cpp -o $(SHELL_DIR)/printk.o"
-
-$(SHELL_DIR)/shell.o: $(SHELL_DIR)/shell.cpp devenv/buildenv.sh
-	@bash -c "source devenv/buildenv.sh && \
-		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
-		-c $(SHELL_DIR)/shell.cpp -o $(SHELL_DIR)/shell.o"
-
-$(MEMORY_DIR)/memory.o: $(MEMORY_DIR)/memory.cpp devenv/buildenv.sh
-	@bash -c "source devenv/buildenv.sh && \
-		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
-		-c $(MEMORY_DIR)/memory.cpp -o $(MEMORY_DIR)/memory.o"
-
-$(MEMORY_DIR)/frame.o: $(MEMORY_DIR)/frame.cpp devenv/buildenv.sh
-	@bash -c "source devenv/buildenv.sh && \
-		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
-		-c $(MEMORY_DIR)/frame.cpp -o $(MEMORY_DIR)/frame.o"
-
-$(MEMORY_DIR)/paging.o: $(MEMORY_DIR)/paging.cpp devenv/buildenv.sh
-	@bash -c "source devenv/buildenv.sh && \
-		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
-		-c $(MEMORY_DIR)/paging.cpp -o $(MEMORY_DIR)/paging.o"
-
-$(MEMORY_DIR)/heap.o: $(MEMORY_DIR)/heap.cpp devenv/buildenv.sh
-	@bash -c "source devenv/buildenv.sh && \
-		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
-		-c $(MEMORY_DIR)/heap.cpp -o $(MEMORY_DIR)/heap.o"
-
-$(MEMORY_DIR)/new.o: $(MEMORY_DIR)/new.cpp devenv/buildenv.sh
-	@bash -c "source devenv/buildenv.sh && \
-		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
-		-c $(MEMORY_DIR)/new.cpp -o $(MEMORY_DIR)/new.o"
-
-$(CPU_DIR)/segment.o: $(CPU_DIR)/segment.cpp devenv/buildenv.sh
-	@bash -c "source devenv/buildenv.sh && \
-		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
-		-c $(CPU_DIR)/segment.cpp -o $(CPU_DIR)/segment.o"
-
-$(DRIVERS_DIR)/serial.o: $(DRIVERS_DIR)/serial.cpp devenv/buildenv.sh
-	@bash -c "source devenv/buildenv.sh && \
-		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
-		-c $(DRIVERS_DIR)/serial.cpp -o $(DRIVERS_DIR)/serial.o"
-
-$(ACPI_DIR)/acpi.o: $(ACPI_DIR)/acpi.cpp devenv/buildenv.sh
-	@bash -c "source devenv/buildenv.sh && \
-		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
-		-c $(ACPI_DIR)/acpi.cpp -o $(ACPI_DIR)/acpi.o"
 
 $(KERNEL_ELF): $(KERNEL_OBJS) devenv/buildenv.sh
 	@echo "[BUILD] Linking kernel..."
