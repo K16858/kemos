@@ -62,6 +62,12 @@ SetDSAll:
     mov gs, di
     ret
 
+; void LoadTR(uint16_t selector);
+global LoadTR
+LoadTR:
+    ltr di
+    ret
+
 ; Software interrupt stub for vector 0x40 (no error code)
 align 16
 IntHandlerInt40:

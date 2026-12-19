@@ -7,6 +7,7 @@ void LoadIDT(uint16_t limit, void* offset);
 void LoadGDT(uint16_t limit, void* offset);
 void SetCSSS(uint16_t cs, uint16_t ss);
 void SetDSAll(uint16_t value);
+void LoadTR(uint16_t selector);
 void IntHandlerInt40(void);
 void IntHandlerTimer(void);
 void IntHandlerKeyboard(void);
