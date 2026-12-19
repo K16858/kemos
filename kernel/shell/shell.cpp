@@ -47,7 +47,7 @@ void PrintPrompt() {
 
 void CmdHelp(const char* /*args*/) {
   printk(
-      "commands: help clear echo heap uptime sleep memmap pages alloc free paging pf\n");
+      "commands: help clear echo heap uptime sleep memmap pages alloc free paging fault\n");
 }
 
 void CmdClear(const char* /*args*/) {
@@ -284,8 +284,18 @@ void CmdHeap(const char* /*args*/) {
   PrintHeapStats();
 }
 
-void CmdPf(const char* /*args*/) {
-  printk("%u\n", *reinterpret_cast<volatile unsigned*>(0xffff800000000000ull));
+void CmdFault(const char* args) {
+  if (StrEq(args, "pf")) {
+    printk("%u\n", *reinterpret_cast<volatile unsigned*>(0xffff800000000000ull));
+  } else if (StrEq(args, "ud")) {
+    __asm__ volatile("ud2");
+  } else if (StrEq(args, "gp")) {
+    printk("%u\n", *reinterpret_cast<volatile unsigned*>(0x0000800000000000ull));
+  } else if (StrEq(args, "df")) {
+    __asm__ volatile("mov %0, %%rsp; int3" : : "r"(0xffff800000000000ull));
+  } else {
+    printk("usage: fault pf|ud|gp|df\n");
+  }
 }
 
 using CommandHandler = void (*)(const char* args);
@@ -308,7 +318,7 @@ const Command commands[] = {
     {"alloc", CmdAlloc},
     {"free", CmdFree},
     {"paging", CmdPaging},
-    {"pf", CmdPf},
+    {"fault", CmdFault},
 };
 
 void Execute(const char* line) {
