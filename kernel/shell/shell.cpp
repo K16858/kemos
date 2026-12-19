@@ -262,8 +262,9 @@ void CmdPaging(const char* /*args*/) {
 
 void PrintHeapStats() {
   const HeapStats stats = GetHeapStats();
-  printk("heap used=%lu free=%lu blocks=%lu\n", (unsigned long)stats.used_bytes,
-         (unsigned long)stats.free_bytes, (unsigned long)stats.free_blocks);
+  printk("heap used=%lu free=%lu blocks=%lu frames=%lu\n",
+         (unsigned long)stats.used_bytes, (unsigned long)stats.free_bytes,
+         (unsigned long)stats.free_blocks, (unsigned long)FrameFreePages());
 }
 
 void CmdHeap(const char* /*args*/) {
