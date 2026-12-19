@@ -14,4 +14,6 @@ void IoOut8(uint16_t addr, uint8_t data);
 uint8_t IoIn8(uint16_t addr);
 void LoadCR3(uint64_t value);
 uint64_t GetCR3(void);
+uint64_t GetCR2(void);
+extern const uint64_t ExceptionStubs[32];
 }

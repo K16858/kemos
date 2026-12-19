@@ -10,6 +10,7 @@ global IntHandlerKeyboard
 extern IntHandlerInt40_C
 extern IntHandlerTimer_C
 extern IntHandlerKeyboard_C
+extern ExceptionHandler_C
 
 ; void LoadIDT(uint16_t limit, void* offset);
 ; rdi = limit, rsi = offset
@@ -178,3 +179,47 @@ global GetCR3
 GetCR3:
     mov rax, cr3
     ret
+
+; uint64_t GetCR2(void);
+global GetCR2
+GetCR2:
+    mov rax, cr2
+    ret
+
+%macro EXCEPTION_STUB 2
+ExceptionStub%1:
+%if %2 == 0
+    push qword 0
+%endif
+    push qword %1
+    jmp ExceptionCommon
+%endmacro
+
+ExceptionCommon:
+    pop rdi
+    pop rsi
+    mov rdx, [rsp]
+    mov rcx, [rsp + 8]
+    mov r8, [rsp + 16]
+    and rsp, -16
+    call ExceptionHandler_C
+
+%assign i 0
+%rep 32
+%if i == 8 || i == 10 || i == 11 || i == 12 || i == 13 || i == 14 || i == 17 || i == 21 || i == 29 || i == 30
+EXCEPTION_STUB i, 1
+%else
+EXCEPTION_STUB i, 0
+%endif
+%assign i i+1
+%endrep
+
+section .rodata
+align 8
+global ExceptionStubs
+ExceptionStubs:
+%assign i 0
+%rep 32
+    dq ExceptionStub %+ i
+%assign i i+1
+%endrep

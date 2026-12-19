@@ -36,6 +36,7 @@ KERNEL_OBJS := \
 	$(GRAPHICS_DIR)/font/terminus_data.o \
 	$(GRAPHICS_DIR)/console.o \
 	$(INTERRUPT_DIR)/interrupt.o \
+	$(INTERRUPT_DIR)/exception.o \
 	$(INTERRUPT_DIR)/asmfunc.o \
 	$(INTERRUPT_DIR)/pic.o \
 	$(INTERRUPT_DIR)/timer.o \
@@ -128,6 +129,11 @@ $(INTERRUPT_DIR)/interrupt.o: $(INTERRUPT_DIR)/interrupt.cpp devenv/buildenv.sh
 	@bash -c "source devenv/buildenv.sh && \
 		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
 		-c $(INTERRUPT_DIR)/interrupt.cpp -o $(INTERRUPT_DIR)/interrupt.o"
+
+$(INTERRUPT_DIR)/exception.o: $(INTERRUPT_DIR)/exception.cpp devenv/buildenv.sh
+	@bash -c "source devenv/buildenv.sh && \
+		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
+		-c $(INTERRUPT_DIR)/exception.cpp -o $(INTERRUPT_DIR)/exception.o"
 
 $(INTERRUPT_DIR)/pic.o: $(INTERRUPT_DIR)/pic.cpp devenv/buildenv.sh
 	@bash -c "source devenv/buildenv.sh && \
