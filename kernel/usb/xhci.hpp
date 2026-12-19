@@ -37,6 +37,7 @@ struct XhciDeviceInfo {
   uint8_t if_subclass;
   uint8_t if_protocol;
   bool keyboard;
+  bool mouse;
 };
 
 // Initializes the first xHCI controller and enumerates the devices attached to

@@ -3,6 +3,7 @@
 #include <cstddef>
 
 #include "input/keyboard.hpp"
+#include "input/mouse.hpp"
 #include "interrupt/timer.hpp"
 #include "memory/frame.hpp"
 #include "memory/memory.hpp"
@@ -98,6 +99,7 @@ struct Ring {
 struct Device {
   bool used;
   bool keyboard;
+  bool mouse;
   uint8_t slot;
   uint8_t port;
   uint8_t speed;
@@ -109,10 +111,10 @@ struct Device {
   uint8_t if_subclass;
   uint8_t if_protocol;
   uint8_t config_value;
-  uint8_t kbd_iface;
-  uint8_t kbd_dci;
-  uint8_t kbd_interval;
-  uint16_t kbd_max_packet;
+  uint8_t hid_iface;
+  uint8_t hid_dci;
+  uint8_t hid_interval;
+  uint16_t hid_max_packet;
   uint8_t* out_ctx;
   uint8_t* in_ctx;
   uint64_t in_ctx_phys;
@@ -292,10 +294,15 @@ void HandleReport(Device* d, const volatile uint8_t* report) {
   }
 }
 
+void HandleMouseReport(const volatile uint8_t* report) {
+  MouseReport(MouseSource::kUsb, static_cast<int8_t>(report[1]),
+              static_cast<int8_t>(report[2]), report[0] & 7);
+}
+
 void QueueHidTransfer(Device* d) {
   RingPush(&d->hid, d->buf_phys + kHidBufOffset, 8,
            (kTrbNormal << 10) | kTrbIoc);
-  RingDoorbell(d->slot, d->kbd_dci);
+  RingDoorbell(d->slot, d->hid_dci);
 }
 
 void HandleTransferEvent(const Trb& e) {
@@ -315,12 +322,16 @@ void HandleTransferEvent(const Trb& e) {
     }
     return;
   }
-  if (d->keyboard && dci == d->kbd_dci) {
+  if ((d->keyboard || d->mouse) && dci == d->hid_dci) {
     if (code != kCcSuccess && code != kCcShortPacket) {
-      printk("xhci: slot %u keyboard transfer error %u\n", d->slot, code);
+      printk("xhci: slot %u HID transfer error %u\n", d->slot, code);
       return;
     }
-    HandleReport(d, d->buf + kHidBufOffset);
+    if (d->keyboard) {
+      HandleReport(d, d->buf + kHidBufOffset);
+    } else {
+      HandleMouseReport(d->buf + kHidBufOffset);
+    }
     QueueHidTransfer(d);
   }
 }
@@ -508,25 +519,25 @@ bool UpdateEp0MaxPacket(Device* d, uint16_t mps) {
   return RunCommand(kTrbEvaluateContext, d->in_ctx_phys, d->slot, nullptr);
 }
 
-bool ConfigureKeyboardEndpoint(Device* d) {
+bool ConfigureHidEndpoint(Device* d) {
   if (!RingInit(&d->hid)) {
     return false;
   }
   for (uint32_t i = 0; i < 33 * ContextSize() / 4; ++i) {
     WriteCtx(d->in_ctx, i, 0);
   }
-  WriteCtx(d->in_ctx, 1, 1u | (1u << d->kbd_dci));
+  WriteCtx(d->in_ctx, 1, 1u | (1u << d->hid_dci));
   uint8_t* slot_ctx = CtxAt(d->in_ctx, 1);
   CopyCtx(slot_ctx, d->out_ctx);
   WriteCtx(slot_ctx, 0,
            (ReadCtx(slot_ctx, 0) & 0x07ffffffu) |
-               (static_cast<uint32_t>(d->kbd_dci) << 27));
-  uint8_t* ep = CtxAt(d->in_ctx, d->kbd_dci + 1);
-  WriteCtx(ep, 0, static_cast<uint32_t>(d->kbd_interval) << 16);
+               (static_cast<uint32_t>(d->hid_dci) << 27));
+  uint8_t* ep = CtxAt(d->in_ctx, d->hid_dci + 1);
+  WriteCtx(ep, 0, static_cast<uint32_t>(d->hid_interval) << 16);
   WriteCtx(ep, 1,
-           (3u << 1) | (7u << 3) | (static_cast<uint32_t>(d->kbd_max_packet) << 16));
+           (3u << 1) | (7u << 3) | (static_cast<uint32_t>(d->hid_max_packet) << 16));
   WriteCtx64(ep, 2, d->hid.phys | 1);
-  WriteCtx(ep, 4, 8u | (static_cast<uint32_t>(d->kbd_max_packet) << 16));
+  WriteCtx(ep, 4, 8u | (static_cast<uint32_t>(d->hid_max_packet) << 16));
   return RunCommand(kTrbConfigureEndpoint, d->in_ctx_phys, d->slot, nullptr);
 }
 
@@ -545,49 +556,50 @@ uint8_t EndpointInterval(uint8_t speed, uint8_t b_interval) {
 void ParseConfiguration(Device* d, uint16_t total) {
   const uint8_t* p = d->buf;
   uint16_t pos = 0;
-  bool in_keyboard_iface = false;
+  bool in_hid_iface = false;
   bool first_iface = true;
   while (pos + 2 <= total && p[pos] >= 2) {
     const uint8_t len = p[pos];
     const uint8_t type = p[pos + 1];
     if (type == kDescInterface && len >= 9) {
-      in_keyboard_iface = false;
+      in_hid_iface = false;
       if (first_iface) {
         d->if_class = p[pos + 5];
         d->if_subclass = p[pos + 6];
         d->if_protocol = p[pos + 7];
         first_iface = false;
       }
-      if (!d->keyboard && p[pos + 5] == 3 && p[pos + 6] == 1 &&
-          p[pos + 7] == 1) {
+      if (!d->keyboard && !d->mouse && p[pos + 5] == 3 && p[pos + 6] == 1 &&
+          (p[pos + 7] == 1 || p[pos + 7] == 2)) {
         d->if_class = 3;
         d->if_subclass = 1;
-        d->if_protocol = 1;
-        d->kbd_iface = p[pos + 2];
-        in_keyboard_iface = true;
+        d->if_protocol = p[pos + 7];
+        d->hid_iface = p[pos + 2];
+        in_hid_iface = true;
       }
-    } else if (type == kDescEndpoint && len >= 7 && in_keyboard_iface) {
+    } else if (type == kDescEndpoint && len >= 7 && in_hid_iface) {
       const uint8_t address = p[pos + 2];
       const uint8_t attributes = p[pos + 3];
       if ((address & 0x80) != 0 && (attributes & 3) == 3) {
-        d->keyboard = true;
-        d->kbd_dci = static_cast<uint8_t>((address & 0xf) * 2 + 1);
-        d->kbd_max_packet = static_cast<uint16_t>((p[pos + 4] | (p[pos + 5] << 8)) & 0x7ff);
-        d->kbd_interval = EndpointInterval(d->speed, p[pos + 6]);
-        in_keyboard_iface = false;
+        d->keyboard = d->if_protocol == 1;
+        d->mouse = d->if_protocol == 2;
+        d->hid_dci = static_cast<uint8_t>((address & 0xf) * 2 + 1);
+        d->hid_max_packet = static_cast<uint16_t>((p[pos + 4] | (p[pos + 5] << 8)) & 0x7ff);
+        d->hid_interval = EndpointInterval(d->speed, p[pos + 6]);
+        in_hid_iface = false;
       }
     }
     pos = static_cast<uint16_t>(pos + len);
   }
 }
 
-bool StartKeyboard(Device* d) {
-  if (!ConfigureKeyboardEndpoint(d)) {
+bool StartHid(Device* d) {
+  if (!ConfigureHidEndpoint(d)) {
     return false;
   }
   if (!ControlTransfer(d, 0x00, 9, d->config_value, 0, 0) ||
-      !ControlTransfer(d, 0x21, 0x0b, 0, d->kbd_iface, 0) ||
-      !ControlTransfer(d, 0x21, 0x0a, 0, d->kbd_iface, 0)) {
+      !ControlTransfer(d, 0x21, 0x0b, 0, d->hid_iface, 0) ||
+      !ControlTransfer(d, 0x21, 0x0a, 0, d->hid_iface, 0)) {
     return false;
   }
   QueueHidTransfer(d);
@@ -648,8 +660,9 @@ bool EnumerateDevice(uint8_t port, uint8_t speed) {
     return false;
   }
   ParseConfiguration(d, total);
-  if (d->keyboard && !StartKeyboard(d)) {
+  if ((d->keyboard || d->mouse) && !StartHid(d)) {
     d->keyboard = false;
+    d->mouse = false;
     return false;
   }
   return true;
@@ -907,6 +920,7 @@ XhciDeviceInfo XhciDeviceAt(int index) {
       info.if_subclass = d.if_subclass;
       info.if_protocol = d.if_protocol;
       info.keyboard = d.keyboard;
+      info.mouse = d.mouse;
       return info;
     }
   }

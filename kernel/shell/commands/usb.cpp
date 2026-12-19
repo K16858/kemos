@@ -52,11 +52,11 @@ Status CmdUsb(const char* args, Output& out) {
   out.BeginArray("devices");
   for (int i = 0; i < XhciDeviceCount(); ++i) {
     const XhciDeviceInfo d = XhciDeviceAt(i);
-    out.Text("dev slot %u port %u %s usb %x.%02x %04x:%04x class %02x if %02x.%02x.%02x%s\n",
+    out.Text("dev slot %u port %u %s usb %x.%02x %04x:%04x class %02x if %02x.%02x.%02x%s%s\n",
              d.slot, d.port, XhciSpeedName(d.speed), d.usb_version >> 8,
              d.usb_version & 0xff, d.vendor_id, d.product_id, d.dev_class,
              d.if_class, d.if_subclass, d.if_protocol,
-             d.keyboard ? " keyboard" : "");
+             d.keyboard ? " keyboard" : "", d.mouse ? " mouse" : "");
     out.BeginObject();
     out.Uint("slot", d.slot);
     out.Uint("port", d.port);
@@ -69,6 +69,7 @@ Status CmdUsb(const char* args, Output& out) {
     out.Uint("if_subclass", d.if_subclass);
     out.Uint("if_protocol", d.if_protocol);
     out.Bool("keyboard", d.keyboard);
+    out.Bool("mouse", d.mouse);
     out.EndObject();
   }
   out.EndArray();
