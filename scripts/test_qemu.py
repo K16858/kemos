@@ -26,16 +26,13 @@ Exit codes:
   4  QEMU failed to start
 """
 import argparse
-import os
 import re
-import shutil
 import socket
-import subprocess
 import sys
-import tempfile
 import time
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+from vm import MACHINES, StartError, Vm
+
 PROMPT = b"\n> "
 EXCEPTION = re.compile(rb"(^|\n)EXCEPTION \d+")
 ANSI = re.compile(r"\x1b\[[0-9;?=]*[A-Za-z]")
@@ -101,66 +98,18 @@ def render(raw, transcript):
     return text[m.start():] if m else text
 
 
-def qemu_args(args, tmp, esp_drive):
-    machine = args.machine
-    if machine == "pc":
-        return ["-M", "pc", "-drive", esp_drive + ",if=ide"]
-    qargs = ["-M", "q35",
-             "-drive", esp_drive + ",if=none,id=esp",
-             "-device", "ide-hd,drive=esp,bootindex=0"]
-    if machine in ("q35-full", "q35-fs"):
-        image = os.path.join(tmp, "nvme.img")
-        if machine == "q35-fs" and args.disk_image:
-            image = args.disk_image
-        elif machine == "q35-fs":
-            subprocess.run([sys.executable,
-                            os.path.join(ROOT, "scripts", "make_test_disk.py"),
-                            image], check=True, stderr=subprocess.DEVNULL,
-                           stdout=subprocess.DEVNULL)
-        else:
-            with open(image, "wb") as f:
-                f.truncate(64 * 1024 * 1024)
-        qargs += ["-drive", "file=%s,if=none,id=nvm,format=raw" % image,
-                  "-device", "nvme,serial=kemos0,drive=nvm",
-                  "-device", "qemu-xhci",
-                  "-device", "e1000e"]
-    return qargs
-
-
-def run(args, commands, transcript, tmp):
-    boot = os.path.join(tmp, "esp", "EFI", "BOOT")
-    os.makedirs(boot)
-    shutil.copy(os.path.join(ROOT, "Loader.efi"), os.path.join(boot, "BOOTX64.EFI"))
-    shutil.copy(os.path.join(ROOT, "kernel.elf"), os.path.join(tmp, "esp", "kernel.elf"))
-    shutil.copy(os.path.join(ROOT, "scripts", "OVMF_VARS.fd"), tmp)
-    sock_path = os.path.join(tmp, "serial.sock")
-    esp_drive = "file=fat:rw:" + os.path.join(tmp, "esp") + ",format=raw"
-    qemu = subprocess.Popen([
-        "qemu-system-x86_64", "-m", "1G",
-        "-drive", "if=pflash,format=raw,readonly=on,file="
-        + os.path.join(ROOT, "scripts", "OVMF_CODE.fd"),
-        "-drive", "if=pflash,format=raw,file=" + os.path.join(tmp, "OVMF_VARS.fd"),
-    ] + qemu_args(args, tmp, esp_drive) + [
-        "-display", "none", "-no-reboot",
-        "-d", "cpu_reset", "-D", os.path.join(tmp, "qemu.log"),
-        "-serial", "unix:%s,server,nowait" % sock_path,
-    ] + args.qemu_arg)
+def run(args, commands, transcript):
     try:
-        deadline = time.monotonic() + 10
-        while not os.path.exists(sock_path):
-            if time.monotonic() > deadline or qemu.poll() is not None:
-                raise Failure(EXIT_START, "QEMU did not start")
-            time.sleep(0.01)
-        sock = socket.socket(socket.AF_UNIX)
-        sock.connect(sock_path)
-        read_until_prompt(sock, transcript, time.monotonic() + args.timeout, "boot")
-        for cmd in commands:
-            sock.sendall(cmd.encode() + b"\r")
-            read_until_prompt(sock, transcript, time.monotonic() + args.timeout,
-                              "'%s'" % cmd)
-    finally:
-        qemu.kill()
-        qemu.wait()
+        with Vm(args.machine, args.disk_image, args.qemu_arg) as vm:
+            read_until_prompt(vm.sock, transcript,
+                              time.monotonic() + args.timeout, "boot")
+            for cmd in commands:
+                vm.sock.sendall(cmd.encode() + b"\r")
+                read_until_prompt(vm.sock, transcript,
+                                  time.monotonic() + args.timeout,
+                                  "'%s'" % cmd)
+    except StartError as e:
+        raise Failure(EXIT_START, str(e))
 
 
 def main():
@@ -168,7 +117,7 @@ def main():
     ap.add_argument("-f", "--file", help="file with one command per line")
     ap.add_argument("-t", "--timeout", type=float, default=30,
                     help="seconds to wait for each prompt")
-    ap.add_argument("-m", "--machine", choices=["pc", "q35", "q35-full", "q35-fs"],
+    ap.add_argument("-m", "--machine", choices=MACHINES,
                     default="pc", help="machine preset (default: pc)")
     ap.add_argument("--disk-image", help="disk image for the q35-fs machine")
     ap.add_argument("--raw", action="store_true",
@@ -183,17 +132,14 @@ def main():
         with open(args.file) as f:
             commands += [l.rstrip("\n") for l in f if l.strip()]
 
-    tmp = tempfile.mkdtemp(prefix="kemos-test-")
     transcript = bytearray()
     code = 0
     reason = None
     try:
-        run(args, commands, transcript, tmp)
+        run(args, commands, transcript)
     except Failure as e:
         code = e.code
         reason = e.reason
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
     sys.stdout.write(render(args.raw, bytes(transcript)))
     print()
     if code:

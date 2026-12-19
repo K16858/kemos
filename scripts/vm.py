@@ -1,0 +1,102 @@
+"""Boots KEMOS in headless QEMU with COM1 on a unix socket.
+
+Shared by test_qemu.py (human transcripts) and kemos.py (machine protocol).
+"""
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MACHINES = ["pc", "q35", "q35-full", "q35-fs"]
+
+
+class StartError(Exception):
+    pass
+
+
+def qemu_args(machine, tmp, esp_drive, disk_image=None):
+    if machine == "pc":
+        return ["-M", "pc", "-drive", esp_drive + ",if=ide"]
+    qargs = ["-M", "q35",
+             "-drive", esp_drive + ",if=none,id=esp",
+             "-device", "ide-hd,drive=esp,bootindex=0"]
+    if machine in ("q35-full", "q35-fs"):
+        image = os.path.join(tmp, "nvme.img")
+        if machine == "q35-fs" and disk_image:
+            image = disk_image
+        elif machine == "q35-fs":
+            subprocess.run([sys.executable,
+                            os.path.join(ROOT, "scripts", "make_test_disk.py"),
+                            image], check=True, stderr=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL)
+        else:
+            with open(image, "wb") as f:
+                f.truncate(64 * 1024 * 1024)
+        qargs += ["-drive", "file=%s,if=none,id=nvm,format=raw" % image,
+                  "-device", "nvme,serial=kemos0,drive=nvm",
+                  "-device", "qemu-xhci",
+                  "-device", "e1000e"]
+    return qargs
+
+
+class Vm:
+    """Context manager; `sock` is the connected COM1 socket."""
+
+    def __init__(self, machine="pc", disk_image=None, qemu_arg=()):
+        self.machine = machine
+        self.disk_image = disk_image
+        self.qemu_arg = list(qemu_arg)
+        self.tmp = None
+        self.qemu = None
+        self.sock = None
+
+    def __enter__(self):
+        self.tmp = tempfile.mkdtemp(prefix="kemos-test-")
+        try:
+            self._start()
+        except BaseException:
+            self.__exit__()
+            raise
+        return self
+
+    def _start(self):
+        tmp = self.tmp
+        boot = os.path.join(tmp, "esp", "EFI", "BOOT")
+        os.makedirs(boot)
+        shutil.copy(os.path.join(ROOT, "Loader.efi"),
+                    os.path.join(boot, "BOOTX64.EFI"))
+        shutil.copy(os.path.join(ROOT, "kernel.elf"),
+                    os.path.join(tmp, "esp", "kernel.elf"))
+        shutil.copy(os.path.join(ROOT, "scripts", "OVMF_VARS.fd"), tmp)
+        sock_path = os.path.join(tmp, "serial.sock")
+        esp_drive = "file=fat:rw:" + os.path.join(tmp, "esp") + ",format=raw"
+        self.qemu = subprocess.Popen([
+            "qemu-system-x86_64", "-m", "1G",
+            "-drive", "if=pflash,format=raw,readonly=on,file="
+            + os.path.join(ROOT, "scripts", "OVMF_CODE.fd"),
+            "-drive", "if=pflash,format=raw,file="
+            + os.path.join(tmp, "OVMF_VARS.fd"),
+        ] + qemu_args(self.machine, tmp, esp_drive, self.disk_image) + [
+            "-display", "none", "-no-reboot",
+            "-d", "cpu_reset", "-D", os.path.join(tmp, "qemu.log"),
+            "-serial", "unix:%s,server,nowait" % sock_path,
+        ] + self.qemu_arg)
+        deadline = time.monotonic() + 10
+        while not os.path.exists(sock_path):
+            if time.monotonic() > deadline or self.qemu.poll() is not None:
+                raise StartError("QEMU did not start")
+            time.sleep(0.01)
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.connect(sock_path)
+
+    def __exit__(self, *exc):
+        if self.sock:
+            self.sock.close()
+        if self.qemu:
+            self.qemu.kill()
+            self.qemu.wait()
+        shutil.rmtree(self.tmp, ignore_errors=True)
