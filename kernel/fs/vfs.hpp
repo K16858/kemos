@@ -59,6 +59,8 @@ FsError VfsOpen(const char* path, uint32_t flags, int* fd);
 FsError VfsClose(int fd);
 FsError VfsRead(int fd, void* buf, uint32_t n, uint32_t* done);
 FsError VfsWrite(int fd, const void* buf, uint32_t n, uint32_t* done);
+// Shrinks or zero-extends an open file to `size` bytes.
+FsError VfsTruncate(int fd, uint32_t size);
 // Sets the absolute offset of the next read or write.
 FsError VfsSeek(int fd, uint64_t offset);
 // Sets *got to false at the end of the directory.

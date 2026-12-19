@@ -394,6 +394,15 @@ FsError VfsWrite(int fd, const void* buf, uint32_t n, uint32_t* done) {
   return e;
 }
 
+FsError VfsTruncate(int fd, uint32_t size) {
+  MutexLock lock(g_lock);
+  File* f = GetFile(fd);
+  if (f == nullptr || (f->flags & kVfsWrite) == 0) {
+    return FsError::kInvalid;
+  }
+  return FatTruncate(f->mount->vol, &f->entry, size);
+}
+
 FsError VfsSeek(int fd, uint64_t offset) {
   MutexLock lock(g_lock);
   File* f = GetFile(fd);
