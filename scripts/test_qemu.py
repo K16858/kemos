@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Headless QEMU test runner: boots the OS, runs shell commands over COM1.
 
-usage: test_qemu.py [-f FILE] [-t SECONDS] [-m pc|q35|q35-full] [--raw]
-                    [-q=QEMU_ARG ...] [command ...]
+usage: test_qemu.py [-f FILE] [-t SECONDS] [-m pc|q35|q35-full|q35-fs] [--raw]
+                    [--disk-image IMAGE] [-q=QEMU_ARG ...] [command ...]
 
 Machines:
   pc        default QEMU machine, ESP on IDE
   q35       q35 machine, ESP as ide-hd (q35 has no legacy IDE controller)
   q35-full  q35 + 64 MiB NVMe disk + qemu-xhci + e1000e
+  q35-fs    q35 + NVMe backed by a FAT32 GPT disk (scripts/make_test_disk.py);
+            --disk-image IMAGE uses that file in place (writes persist, so it
+            can be checked with fsck.fat afterwards), otherwise a throwaway
+            image is built
 
 By default only the transcript from the kernel banner ("Hello, KEMOS!") on is
 printed, with ANSI escape sequences removed. --raw prints the whole serial
@@ -96,21 +100,32 @@ def render(raw, transcript):
     return text[m.start():] if m else text
 
 
-def qemu_args(machine, tmp, esp_drive):
+def qemu_args(args, tmp, esp_drive):
+    machine = args.machine
     if machine == "pc":
         return ["-M", "pc", "-drive", esp_drive + ",if=ide"]
-    args = ["-M", "q35",
-            "-drive", esp_drive + ",if=none,id=esp",
-            "-device", "ide-hd,drive=esp,bootindex=0"]
+    qargs = ["-M", "q35",
+             "-drive", esp_drive + ",if=none,id=esp",
+             "-device", "ide-hd,drive=esp,bootindex=0"]
     if machine == "q35-full":
         nvme = os.path.join(tmp, "nvme.img")
         with open(nvme, "wb") as f:
             f.truncate(64 * 1024 * 1024)
-        args += ["-drive", "file=%s,if=none,id=nvm,format=raw" % nvme,
-                 "-device", "nvme,serial=kemos0,drive=nvm",
-                 "-device", "qemu-xhci",
-                 "-device", "e1000e"]
-    return args
+        qargs += ["-drive", "file=%s,if=none,id=nvm,format=raw" % nvme,
+                  "-device", "nvme,serial=kemos0,drive=nvm",
+                  "-device", "qemu-xhci",
+                  "-device", "e1000e"]
+    if machine == "q35-fs":
+        image = args.disk_image
+        if image is None:
+            image = os.path.join(tmp, "fs.img")
+            subprocess.run([sys.executable,
+                            os.path.join(ROOT, "scripts", "make_test_disk.py"),
+                            image], check=True, stderr=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL)
+        qargs += ["-drive", "file=%s,if=none,id=nvm,format=raw" % image,
+                  "-device", "nvme,serial=kemos0,drive=nvm"]
+    return qargs
 
 
 def run(args, commands, transcript, tmp):
@@ -126,7 +141,7 @@ def run(args, commands, transcript, tmp):
         "-drive", "if=pflash,format=raw,readonly=on,file="
         + os.path.join(ROOT, "scripts", "OVMF_CODE.fd"),
         "-drive", "if=pflash,format=raw,file=" + os.path.join(tmp, "OVMF_VARS.fd"),
-    ] + qemu_args(args.machine, tmp, esp_drive) + [
+    ] + qemu_args(args, tmp, esp_drive) + [
         "-display", "none", "-no-reboot",
         "-d", "cpu_reset", "-D", os.path.join(tmp, "qemu.log"),
         "-serial", "unix:%s,server,nowait" % sock_path,
@@ -154,8 +169,9 @@ def main():
     ap.add_argument("-f", "--file", help="file with one command per line")
     ap.add_argument("-t", "--timeout", type=float, default=30,
                     help="seconds to wait for each prompt")
-    ap.add_argument("-m", "--machine", choices=["pc", "q35", "q35-full"],
+    ap.add_argument("-m", "--machine", choices=["pc", "q35", "q35-full", "q35-fs"],
                     default="pc", help="machine preset (default: pc)")
+    ap.add_argument("--disk-image", help="disk image for the q35-fs machine")
     ap.add_argument("--raw", action="store_true",
                     help="print the whole serial stream unmodified")
     ap.add_argument("-q", "--qemu-arg", action="append", default=[],

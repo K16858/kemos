@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-constexpr int kMaxBlockDevices = 8;
+constexpr int kMaxBlockDevices = 32;
 
 // read/write return false on failure. buf must hold count * sector_size bytes.
 struct BlockDevice {
