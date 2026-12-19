@@ -1,5 +1,6 @@
 #include "graphics/console.hpp"
 
+#include "drivers/serial.hpp"
 #include "graphics/font.hpp"
 
 Console::Console(PixelWriter& writer, const PixelColor& fg_color,
@@ -21,10 +22,16 @@ void Console::PutString(const char* s) {
   HideCursor();
   while (*s) {
     if (*s == '\n') {
+      SerialPutChar('\r');
+      SerialPutChar('\n');
       NewLine();
     } else if (*s == '\b') {
+      SerialPutChar('\b');
+      SerialPutChar(' ');
+      SerialPutChar('\b');
       Backspace();
     } else {
+      SerialPutChar(*s);
       WriteAscii(writer_, 8 * cursor_column_, 16 * cursor_row_, *s, fg_color_);
       buffer_[cursor_row_][cursor_column_] = *s;
       if (++cursor_column_ == kColumns) {
