@@ -270,14 +270,14 @@ void CmdHeap(const char* /*args*/) {
   PrintHeapStats();
   void* a = KMalloc(100);
   void* b = KMalloc(5000);
-  printk("alloc a=%lx b=%lx\n", (unsigned long)a, (unsigned long)b);
+  printk("alloc a=0x%lx b=0x%lx\n", (unsigned long)a, (unsigned long)b);
   PrintHeapStats();
   KFree(a);
   KFree(b);
   PrintHeapStats();
   void* c = KMalloc(100);
   void* d = KMalloc(5000);
-  printk("realloc c=%lx d=%lx\n", (unsigned long)c, (unsigned long)d);
+  printk("realloc c=0x%lx d=0x%lx\n", (unsigned long)c, (unsigned long)d);
   KFree(c);
   KFree(d);
   PrintHeapStats();
