@@ -9,6 +9,7 @@ namespace {
 
 constexpr uint32_t kJsonCatMax = 2048;
 constexpr uint32_t kCatChunk = 256;
+constexpr uint32_t kCopyChunk = 4096;
 
 const char* SkipSpaces(const char* s) {
   while (*s == ' ') {
@@ -122,6 +123,7 @@ Status CmdCat(const char* args, Output& out) {
   // JSON mode keeps the whole document intact, so read before printing.
   char json_buf[kJsonCatMax + 1];
   uint32_t total = 0;
+  char last = '\n';
   bool truncated = false;
   while (e == FsError::kOk) {
     uint32_t done;
@@ -149,11 +151,15 @@ Status CmdCat(const char* args, Output& out) {
       buf[done] = '\0';
       out.Text("%s", buf);
       total += done;
+      last = buf[done - 1];
     }
   }
   VfsClose(fd);
   if (e != FsError::kOk) {
     return Fail(e);
+  }
+  if (last != '\n') {
+    out.Text("\n");
   }
   json_buf[total < kJsonCatMax ? total : kJsonCatMax] = '\0';
   if (out.json()) {
@@ -181,6 +187,52 @@ Status CmdWrite(const char* args, Output& out) {
   out.Text("wrote %u bytes to %s\n", n, path);
   out.Str("path", path);
   out.Uint("bytes", n);
+  return Ok();
+}
+
+Status CmdCp(const char* args, Output& out) {
+  char src[kVfsPathMax];
+  char dst[kVfsPathMax];
+  const char* rest = NextToken(args, src, sizeof(src));
+  rest = NextToken(rest, dst, sizeof(dst));
+  if (src[0] == '\0' || dst[0] == '\0' || *SkipSpaces(rest) != '\0') {
+    return UsageError();
+  }
+  int in;
+  FsError e = VfsOpen(src, kVfsRead, &in);
+  if (e != FsError::kOk) {
+    return Fail(e);
+  }
+  int outfd;
+  e = VfsOpen(dst, kVfsWrite | kVfsCreate | kVfsTruncate, &outfd);
+  if (e != FsError::kOk) {
+    VfsClose(in);
+    return Fail(e);
+  }
+  uint8_t buf[kCopyChunk];
+  uint64_t total = 0;
+  for (;;) {
+    uint32_t got;
+    e = VfsRead(in, buf, sizeof(buf), &got);
+    if (e != FsError::kOk || got == 0) {
+      break;
+    }
+    uint32_t put;
+    e = VfsWrite(outfd, buf, got, &put);
+    if (e != FsError::kOk) {
+      break;
+    }
+    total += put;
+  }
+  VfsClose(in);
+  VfsClose(outfd);
+  if (e != FsError::kOk) {
+    return Fail(e);
+  }
+  out.Text("copied %lu bytes\n", total);
+  out.Str("src", src);
+  out.Str("dst", dst);
+  out.Uint("bytes", total);
   return Ok();
 }
 
@@ -277,9 +329,10 @@ Status CmdDf(const char* args, Output& out) {
   out.BeginArray("volumes");
   VfsMountInfo m;
   for (int i = 0; VfsMountAt(i, &m); ++i) {
-    const uint64_t cluster_kib = m.cluster_bytes / 1024;
-    const uint64_t total = m.total_clusters * cluster_kib;
-    const uint64_t free = m.free_clusters * cluster_kib;
+    const uint64_t total =
+        static_cast<uint64_t>(m.total_clusters) * m.cluster_bytes / 1024;
+    const uint64_t free =
+        static_cast<uint64_t>(m.free_clusters) * m.cluster_bytes / 1024;
     PrintPadded(out, m.device, 12);
     out.Text("%12lu %12lu %12lu  %s\n", total, total - free, free, m.path);
     out.BeginObject();
@@ -299,6 +352,7 @@ const Command kCommands[] = {
     {"cat", "print a file", "cat PATH", CmdCat},
     {"write", "create or replace a file with text", "write PATH TEXT",
      CmdWrite},
+    {"cp", "copy a file", "cp SRC DST", CmdCp},
     {"mkdir", "create a directory", "mkdir PATH", CmdMkdir},
     {"rm", "remove a file or an empty directory", "rm PATH", CmdRm},
     {"stat", "show file information", "stat PATH", CmdStat},

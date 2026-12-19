@@ -8,7 +8,8 @@ Machines:
   pc        default QEMU machine, ESP on IDE
   q35       q35 machine, ESP as ide-hd (q35 has no legacy IDE controller)
   q35-full  q35 + 64 MiB NVMe disk + qemu-xhci + e1000e
-  q35-fs    q35 + NVMe backed by a FAT32 GPT disk (scripts/make_test_disk.py);
+  q35-fs    q35-full with the NVMe disk replaced by a FAT32 GPT image
+            (scripts/make_test_disk.py);
             --disk-image IMAGE uses that file in place (writes persist, so it
             can be checked with fsck.fat afterwards), otherwise a throwaway
             image is built
@@ -107,24 +108,22 @@ def qemu_args(args, tmp, esp_drive):
     qargs = ["-M", "q35",
              "-drive", esp_drive + ",if=none,id=esp",
              "-device", "ide-hd,drive=esp,bootindex=0"]
-    if machine == "q35-full":
-        nvme = os.path.join(tmp, "nvme.img")
-        with open(nvme, "wb") as f:
-            f.truncate(64 * 1024 * 1024)
-        qargs += ["-drive", "file=%s,if=none,id=nvm,format=raw" % nvme,
-                  "-device", "nvme,serial=kemos0,drive=nvm",
-                  "-device", "qemu-xhci",
-                  "-device", "e1000e"]
-    if machine == "q35-fs":
-        image = args.disk_image
-        if image is None:
-            image = os.path.join(tmp, "fs.img")
+    if machine in ("q35-full", "q35-fs"):
+        image = os.path.join(tmp, "nvme.img")
+        if machine == "q35-fs" and args.disk_image:
+            image = args.disk_image
+        elif machine == "q35-fs":
             subprocess.run([sys.executable,
                             os.path.join(ROOT, "scripts", "make_test_disk.py"),
                             image], check=True, stderr=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL)
+        else:
+            with open(image, "wb") as f:
+                f.truncate(64 * 1024 * 1024)
         qargs += ["-drive", "file=%s,if=none,id=nvm,format=raw" % image,
-                  "-device", "nvme,serial=kemos0,drive=nvm"]
+                  "-device", "nvme,serial=kemos0,drive=nvm",
+                  "-device", "qemu-xhci",
+                  "-device", "e1000e"]
     return qargs
 
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs every shell command with --json under QEMU and validates the output.
 
-usage: test_json.py [--machine pc|q35|q35-full] [--internet]
+usage: test_json.py [--machine pc|q35|q35-full|q35-fs] [--internet]
 """
 import argparse
 import json
@@ -17,6 +17,7 @@ NEEDS_XHCI = object()
 NEEDS_NVME = object()
 # needs host internet (SLIRP forwards DNS); only run with --internet
 INTERNET = object()
+NEEDS_FS = object()  # ok only when a FAT volume is mounted (q35-fs)
 CASES = [
     ("help", True),
     ("echo hi \"q\" --json", True),
@@ -71,6 +72,31 @@ CASES = [
     ("dread nosuch 0", False),
     ("dwrite-test nvme0n1 100", NEEDS_NVME),
     ("dwrite-test nvme0n1", False),
+    ("mount", True),
+    ("mount nvme0n1", False),
+    ("mount nosuch /x", False),
+    ("df", True),
+    ("df x", False),
+    ("ls", NEEDS_FS),
+    ("ls /nosuch", False),
+    ("ls /a /b", False),
+    ("stat /", NEEDS_FS),
+    ("stat", False),
+    ("mkdir /jt", NEEDS_FS),
+    ("mkdir /jt/.", False),
+    ("write /jt/f.txt hello json", NEEDS_FS),
+    ("write /jt", False),
+    ("cat /jt/f.txt", NEEDS_FS),
+    ("cat /jt", False),
+    ("cat", False),
+    ("stat /jt/f.txt", NEEDS_FS),
+    ("cp /jt/f.txt /jt/Copy_With_A_Long_Name.txt", NEEDS_FS),
+    ("ls /jt", NEEDS_FS),
+    ("rm /jt", False),
+    ("rm /jt/f.txt", NEEDS_FS),
+    ("rm /jt/Copy_With_A_Long_Name.txt", NEEDS_FS),
+    ("rm /jt/", NEEDS_FS),
+    ("rm /jt/.", False),
     ("ps", True),
     ("spawn counter", True),
     ("spawn x", False),
@@ -112,8 +138,12 @@ def main():
             want_ok = True
         elif want_ok is NEEDS_MSI:
             want_ok = args.machine != "pc"
-        elif want_ok is NEEDS_XHCI or want_ok is NEEDS_NVME:
-            want_ok = args.machine == "q35-full"
+        elif want_ok is NEEDS_XHCI:
+            want_ok = args.machine in ("q35-full", "q35-fs")
+        elif want_ok is NEEDS_NVME:
+            want_ok = args.machine in ("q35-full", "q35-fs")
+        elif want_ok is NEEDS_FS:
+            want_ok = args.machine == "q35-fs"
         lines = out.split("> " + cmd + "\n", 1)[1].split("\n> ", 1)[0]
         lines = lines.strip().split("\n")
         try:
