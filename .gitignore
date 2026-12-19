@@ -3,6 +3,7 @@
 *.efi
 *.out
 *.o
+*.d
 *.img
 *.elf
 *.fd

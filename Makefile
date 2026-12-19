@@ -26,7 +26,8 @@ SHELL_DIR := $(KERNEL_DIR)/shell
 MEMORY_DIR := $(KERNEL_DIR)/memory
 
 KERNEL_CXXFLAGS := --target=x86_64-elf -O2 -Wall -g --std=c++17 \
-	-ffreestanding -mno-red-zone -fno-exceptions -fno-rtti -I$(KERNEL_DIR)
+	-ffreestanding -mno-red-zone -fno-exceptions -fno-rtti -I$(KERNEL_DIR) \
+	-MMD -MP
 
 KERNEL_OBJS := \
 	$(KERNEL_DIR)/main.o \
@@ -228,7 +229,7 @@ test: clean build disk
 clean:
 	@echo "[CLEAN] Cleaning up..."
 	@rm -f Loader.efi $(KERNEL_ELF) $(DISK_IMG)
-	@rm -f $(KERNEL_OBJS)
+	@rm -f $(KERNEL_OBJS) $(KERNEL_OBJS:.o=.d)
 	@rm -f $(FONT_BIN) $(FONT_DATA_CPP)
 	@rm -rf $(MOUNT_POINT)
 	@if [ -d $(BUILD_DIR) ]; then \
@@ -264,3 +265,5 @@ setup-edk2:
 	@echo "  Building BaseTools..."
 	@make -C $(EDK2_DIR)/BaseTools/Source/C
 	@echo "[DONE] EDK2 setup completed"
+
+-include $(KERNEL_OBJS:.o=.d)
