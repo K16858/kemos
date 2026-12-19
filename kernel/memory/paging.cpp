@@ -1,8 +1,13 @@
 #include "memory/paging.hpp"
 
+#include <new>
+
 #include "interrupt/asmfunc.h"
 #include "memory/frame.hpp"
+#include "memory/heap.hpp"
 #include "memory/memory.hpp"
+
+extern "C" void* memcpy(void*, const void*, size_t);
 
 namespace {
 
@@ -183,8 +188,41 @@ bool SetupKernelPaging(const FrameBufferConfig& frame_buffer_config,
     return false;
   }
 
+  // 上位半分のPDPTを全て確保しておく。プロセスのPML4へはこのエントリをコピーするので、
+  // 後から上位側にPML4エントリが増えると既存プロセスに反映されなくなる
+  for (int i = 256; i < 512; ++i) {
+    if (pml4[i].Present()) {
+      continue;
+    }
+    const uint64_t pdpt = NewTable();
+    if (pdpt == 0) {
+      return false;
+    }
+    pml4[i].Set(pdpt, kPagePresent | kPageWritable);
+  }
+
   g_cr3 = pml4_phys;
   return true;
+}
+
+void EnableNoExecute() {
+  uint32_t lo, hi;
+  __asm__ volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(0xC0000080u));
+  lo |= 1u << 11;
+  __asm__ volatile("wrmsr" : : "c"(0xC0000080u), "a"(lo), "d"(hi));
+}
+
+void FreeUserTables(PageMapEntry* table, int level) {
+  for (int i = 0; i < 512; ++i) {
+    if (!table[i].Present()) {
+      continue;
+    }
+    const uint64_t phys = table[i].Pointer();
+    if (level > 1) {
+      FreeUserTables(PhysToTable(phys), level - 1);
+    }
+    FreePage(phys);
+  }
 }
 
 }  // namespace
@@ -233,6 +271,7 @@ void InitializePaging(const FrameBufferConfig& frame_buffer_config,
       __asm__ volatile("cli; hlt");
     }
   }
+  EnableNoExecute();
   LoadCR3(g_cr3);
 }
 
@@ -249,4 +288,100 @@ void* MapMmio(uint64_t phys, uint64_t size) {
   }
   g_mmio_next += length;
   return reinterpret_cast<void*>(base + offset);
+}
+
+AddressSpace* AddressSpaceCreate() {
+  const uint64_t pml4_phys = NewTable();
+  if (pml4_phys == 0) {
+    return nullptr;
+  }
+  void* mem = KMalloc(sizeof(AddressSpace));
+  if (mem == nullptr) {
+    FreePage(pml4_phys);
+    return nullptr;
+  }
+  AddressSpace* as = new (mem) AddressSpace{pml4_phys};
+  PageMapEntry* pml4 = PhysToTable(pml4_phys);
+  const PageMapEntry* kernel = PhysToTable(g_cr3);
+  for (int i = 256; i < 512; ++i) {
+    pml4[i] = kernel[i];
+  }
+  return as;
+}
+
+void AddressSpaceDestroy(AddressSpace* as) {
+  PageMapEntry* pml4 = PhysToTable(as->pml4_phys);
+  for (int i = 0; i < 256; ++i) {
+    if (!pml4[i].Present()) {
+      continue;
+    }
+    FreeUserTables(PhysToTable(pml4[i].Pointer()), 3);
+    FreePage(pml4[i].Pointer());
+  }
+  FreePage(as->pml4_phys);
+  KFree(as);
+}
+
+bool MapUserPage(AddressSpace* as, uint64_t virt, uint64_t phys,
+                 uint64_t flags) {
+  if (virt >= kUserSpaceEnd || (virt & (kPageSize - 1)) != 0) {
+    return false;
+  }
+  PageMapEntry* pml4 = PhysToTable(as->pml4_phys);
+  uint64_t size = 0;
+  if (FindLeaf(pml4, virt, &size) != nullptr) {
+    return false;
+  }
+  return MapPageIn(pml4, virt, phys, flags | kPageUser, false);
+}
+
+bool UserTranslate(const AddressSpace* as, uint64_t virt, bool write,
+                   uint64_t* phys) {
+  if (virt >= kUserSpaceEnd) {
+    return false;
+  }
+  PageMapEntry* table = PhysToTable(as->pml4_phys);
+  const int indexes[3] = {PML4Index(virt), PDPTIndex(virt), PDIndex(virt)};
+  for (int index : indexes) {
+    if (!table[index].Present() || (table[index].data & kPageUser) == 0 ||
+        (table[index].data & kPageHuge) != 0) {
+      return false;
+    }
+    table = PhysToTable(table[index].Pointer());
+  }
+  const PageMapEntry& leaf = table[PTIndex(virt)];
+  if (!leaf.Present() || (leaf.data & kPageUser) == 0 ||
+      (write && (leaf.data & kPageWritable) == 0)) {
+    return false;
+  }
+  *phys = leaf.Pointer() | (virt & (kPageSize - 1));
+  return true;
+}
+
+bool UserCopy(const AddressSpace* as, uint64_t user_addr, void* kernel_buf,
+              size_t len, bool to_user) {
+  if (len > kUserSpaceEnd || user_addr > kUserSpaceEnd - len) {
+    return false;
+  }
+  uint8_t* kernel = static_cast<uint8_t*>(kernel_buf);
+  while (len > 0) {
+    uint64_t phys;
+    if (!UserTranslate(as, user_addr, to_user, &phys)) {
+      return false;
+    }
+    size_t chunk = kPageSize - (user_addr & (kPageSize - 1));
+    if (chunk > len) {
+      chunk = len;
+    }
+    void* frame = PhysToVirt(phys);
+    if (to_user) {
+      memcpy(frame, kernel, chunk);
+    } else {
+      memcpy(kernel, frame, chunk);
+    }
+    user_addr += chunk;
+    kernel += chunk;
+    len -= chunk;
+  }
+  return true;
 }

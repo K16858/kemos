@@ -8,6 +8,8 @@
 #include "memory/frame.hpp"
 #include "memory/heap.hpp"
 #include "memory/memory.hpp"
+#include "memory/paging.hpp"
+#include "interrupt/asmfunc.h"
 
 extern "C" void SwitchContext(Task* from, Task* to);
 
@@ -23,6 +25,7 @@ TaskQueue g_run_queue;
 Task* g_zombies = nullptr;
 uint32_t g_next_id = 1;
 int g_slice = 0;
+uint64_t g_loaded_cr3 = 0;
 
 void CopyName(char* dst, const char* src) {
   size_t i = 0;
@@ -55,6 +58,11 @@ void Schedule() {
     return;
   }
   g_current = next;
+  const uint64_t cr3 = next->cr3 != 0 ? next->cr3 : PagingCR3();
+  if (cr3 != g_loaded_cr3) {
+    LoadCR3(cr3);
+    g_loaded_cr3 = cr3;
+  }
   SetKernelStack(next->stack == nullptr
                      ? 0
                      : reinterpret_cast<uint64_t>(next->stack) +
@@ -185,12 +193,18 @@ void InitializeScheduler() {
   CopyName(g_idle.name, "idle");
   g_idle.id = 0;
   g_idle.state = TaskState::kRunning;
+  g_loaded_cr3 = PagingCR3();
   g_current = &g_idle;
   g_all = &g_idle;
   g_slice = kTimeSliceTicks;
 }
 
 Task* TaskCreate(const char* name, TaskEntry entry, void* arg) {
+  return TaskCreateInSpace(name, entry, arg, 0, nullptr);
+}
+
+Task* TaskCreateInSpace(const char* name, TaskEntry entry, void* arg,
+                        uint64_t cr3, void* owner) {
   ReapZombies();
   const unsigned long long stack_phys = AllocPages(kStackPages);
   if (stack_phys == 0) {
@@ -209,6 +223,8 @@ Task* TaskCreate(const char* name, TaskEntry entry, void* arg) {
   CopyName(task->name, name);
   task->entry = entry;
   task->arg = arg;
+  task->cr3 = cr3;
+  task->owner = owner;
 
   // 下位から rflags, r15, r14, r13, r12, rbx, rbp, 戻り先, ダミー戻り先
   uint64_t* sp = reinterpret_cast<uint64_t*>(task->stack + kStackPages * kPageSize);
@@ -229,6 +245,13 @@ Task* TaskCreate(const char* name, TaskEntry entry, void* arg) {
   *link = task;
   MakeReady(task);
   return task;
+}
+
+void TaskUseKernelSpace() {
+  InterruptGuard guard;
+  g_current->cr3 = 0;
+  LoadCR3(PagingCR3());
+  g_loaded_cr3 = PagingCR3();
 }
 
 Task* TaskCurrent() {
@@ -339,6 +362,7 @@ size_t TaskSnapshot(TaskInfo* out, size_t max) {
     out[n].state = t->state;
     out[n].ticks_run = t->ticks_run;
     out[n].progress = t->progress;
+    out[n].user = t->owner != nullptr;
     ++n;
   }
   return n;

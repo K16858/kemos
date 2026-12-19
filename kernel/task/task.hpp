@@ -27,6 +27,8 @@ struct Task {
   Task* next;  // 実行キュー / 待ちキュー / ゾンビ一覧のいずれか1つ
   Task* all_next;
   WaitQueue* waiting_on;
+  uint64_t cr3;  // 0ならカーネルのアドレス空間
+  void* owner;   // ユーザプロセスのタスクならそのProcess
 };
 
 // 割り込み禁止下でのみ操作する単方向FIFO
@@ -82,10 +84,16 @@ struct TaskInfo {
   TaskState state;
   uint64_t ticks_run;
   uint64_t progress;
+  bool user;
 };
 
 void InitializeScheduler();
 Task* TaskCreate(const char* name, TaskEntry entry, void* arg);
+// cr3 が非0なら、そのタスクの実行中はそのアドレス空間へ切り替える
+Task* TaskCreateInSpace(const char* name, TaskEntry entry, void* arg,
+                        uint64_t cr3, void* owner);
+// 実行中タスクをカーネルのアドレス空間へ戻す。現在のアドレス空間を破棄する前に呼ぶ
+void TaskUseKernelSpace();
 Task* TaskCurrent();
 void Yield();
 [[noreturn]] void TaskExit();
