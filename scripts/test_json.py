@@ -294,6 +294,27 @@ def kill_checks(k, report, machine):
         return "8 kills during file syscalls; fs still usable"
     report.run("kill during fs syscalls", kill_fsloop)
 
+    def orphans_reaped():
+        for _ in range(24):
+            doc = k.call("run launch -n /bin/hello")
+            check_doc(doc, True, {"exit_code": 0, "output": "started"})
+        deadline = time.time() + 3
+        while len(task_ids(k)) > 8:
+            assert time.time() < deadline, "orphans not reaped"
+            time.sleep(0.05)
+        return "24 launch -n; no slot exhaustion"
+    report.run("orphans reaped", orphans_reaped)
+
+    def output_after_capture():
+        doc = k.call("run launch -n /bin/sleeper")
+        check_doc(doc, True, {"exit_code": 0, "output": "started"})
+        assert "uptime" not in doc["output"], doc
+        text = k.wait_event(
+            lambda e: e["event"] == "log" and "uptime:" in e["text"])["text"]
+        check_doc(k.call("hello"), True)
+        return text
+    report.run("output after capture ends", output_after_capture)
+
 
 def protocol_checks(k, report, machine):
     def bad_request():

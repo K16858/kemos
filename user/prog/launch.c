@@ -1,14 +1,20 @@
 #include "ulib.h"
 
 int main(int argc, char** argv) {
-  if (argc < 2) {
-    printf("usage: launch <path> [args...]\n");
+  int wait_child = !(argc > 1 && strcmp(argv[1], "-n") == 0);
+  if (argc < 2 + !wait_child) {
+    printf("usage: launch [-n] <path> [args...]\n");
     return 2;
   }
-  long pid = spawn(argv[1], (const char* const*)&argv[1]);
+  char** child = &argv[2 - wait_child];
+  long pid = spawn(child[0], (const char* const*)child);
   if (pid < 0) {
-    printf("launch: cannot spawn %s\n", argv[1]);
+    printf("launch: cannot spawn %s\n", child[0]);
     return 1;
+  }
+  if (!wait_child) {
+    printf("child %ld started\n", pid);
+    return 0;
   }
   long code = wait(pid);
   printf("child %ld exited %ld\n", pid, code);
