@@ -11,6 +11,8 @@ constexpr uint64_t kPageUser = 1ull << 2;
 constexpr uint64_t kPageWriteThrough = 1ull << 3;
 constexpr uint64_t kPageCacheDisable = 1ull << 4;
 constexpr uint64_t kPageHuge = 1ull << 7;
+// 4KiB PTEのPATビット。PA4=WCなのでこのビットだけでWC属性になる
+constexpr uint64_t kPagePat = 1ull << 7;
 constexpr uint64_t kPageNoExecute = 1ull << 63;
 
 // ユーザ空間は下位正準アドレス半分(PML4 0-255)。上位半分は全アドレス空間で共有

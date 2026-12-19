@@ -13,6 +13,9 @@ namespace {
 
 constexpr uint64_t kHugePageSize = 2ull * 1024 * 1024;
 
+constexpr uint32_t kMsrPat = 0x277;
+constexpr uint32_t kPatWriteCombining = 0x01;
+
 uint64_t g_cr3 = 0;
 uint64_t g_map_end = 0;
 // HHDMは通常のRAM(WB)専用。MMIOはキャッシュ無効の専用窓へ順に割り当てる
@@ -116,14 +119,15 @@ bool MapPhysicalHuge(PageMapEntry* pml4, uint64_t start, uint64_t end) {
 }
 
 // 物理範囲をHHDMへ4KiBページでマップする。マップ済みのページは飛ばす
-bool MapPhysical4K(PageMapEntry* pml4, uint64_t start, uint64_t end) {
+bool MapPhysical4K(PageMapEntry* pml4, uint64_t start, uint64_t end,
+                   uint64_t flags = kPageWritable) {
   for (uint64_t phys = AlignDown(start, kPageSize);
        phys < AlignUp(end, kPageSize); phys += kPageSize) {
     uint64_t size = 0;
     if (FindLeaf(pml4, kPhysMapBase + phys, &size) != nullptr) {
       continue;
     }
-    if (!MapPageIn(pml4, kPhysMapBase + phys, phys, kPageWritable, false)) {
+    if (!MapPageIn(pml4, kPhysMapBase + phys, phys, flags, false)) {
       return false;
     }
   }
@@ -184,7 +188,7 @@ bool SetupKernelPaging(const FrameBufferConfig& frame_buffer_config,
       fb_start +
       static_cast<uint64_t>(frame_buffer_config.pixels_per_scan_line) *
           frame_buffer_config.vertical_resolution * 4;
-  if (!MapPhysical4K(pml4, fb_start, fb_end)) {
+  if (!MapPhysical4K(pml4, fb_start, fb_end, kPageWritable | kPagePat)) {
     return false;
   }
 
@@ -210,6 +214,14 @@ void EnableNoExecute() {
   __asm__ volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(0xC0000080u));
   lo |= 1u << 11;
   __asm__ volatile("wrmsr" : : "c"(0xC0000080u), "a"(lo), "d"(hi));
+}
+
+// PAレジスタ4(PTEのPATビットのみ)をWCにする。他のエントリは既定のまま
+void EnablePatWriteCombining() {
+  uint32_t lo, hi;
+  __asm__ volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(kMsrPat));
+  hi = (hi & ~0xffu) | kPatWriteCombining;
+  __asm__ volatile("wrmsr" : : "c"(kMsrPat), "a"(lo), "d"(hi));
 }
 
 void FreeUserTables(PageMapEntry* table, int level) {
@@ -272,6 +284,7 @@ void InitializePaging(const FrameBufferConfig& frame_buffer_config,
     }
   }
   EnableNoExecute();
+  EnablePatWriteCombining();
   LoadCR3(g_cr3);
 }
 
