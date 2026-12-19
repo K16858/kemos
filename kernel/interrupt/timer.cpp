@@ -41,6 +41,7 @@ uint32_t CalibrateLapicTimer() {
 extern "C" void IntHandlerTimer_C() {
   ++g_tick;
   LocalApicEoi();
+  SchedulerTick(g_tick);
 }
 
 void InitializeTimer() {
