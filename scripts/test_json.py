@@ -13,6 +13,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # (command, expected "ok"); NEEDS_MSI = ok only on machines whose NIC has MSI
 NEEDS_MSI = object()
+NEEDS_XHCI = object()
 CASES = [
     ("help", True),
     ("echo hi \"q\" --json", True),
@@ -45,6 +46,8 @@ CASES = [
     ("irqtest", NEEDS_MSI),
     ("irqtest msix", NEEDS_MSI),
     ("irqtest x", False),
+    ("usb", NEEDS_XHCI),
+    ("usb x", False),
     ("bogus", False),
 ]
 
@@ -66,6 +69,8 @@ def main():
     for cmd, (_, want_ok) in zip(cmds, CASES):
         if want_ok is NEEDS_MSI:
             want_ok = args.machine != "pc"
+        elif want_ok is NEEDS_XHCI:
+            want_ok = args.machine == "q35-full"
         lines = out.split("> " + cmd + "\n", 1)[1].split("\n> ", 1)[0]
         lines = lines.strip().split("\n")
         try:
