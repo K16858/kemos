@@ -29,6 +29,7 @@
 #include "net/net.hpp"
 #include "proc/syscall.hpp"
 #include "net/netif.hpp"
+#include "net/tcp.hpp"
 #include "shell/printk.hpp"
 #include "shell/shell.hpp"
 #include "task/task.hpp"
@@ -42,6 +43,7 @@ void DevicePollMain(void* /*arg*/) {
   for (;;) {
     XhciPoll();
     NetIfPoll();
+    TcpPoll();
     SleepTicks(1);
   }
 }
