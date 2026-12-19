@@ -5,6 +5,7 @@
 #include "acpi/acpi.hpp"
 #include "boot_info.hpp"
 #include "cpu/segment.hpp"
+#include "drivers/rtc.hpp"
 #include "drivers/serial.hpp"
 #include "graphics/console.hpp"
 #include "graphics/frame_buffer_config.hpp"
@@ -85,7 +86,8 @@ extern "C" void KernelMain(const BootInfo* boot_info) {
     printk("IO APIC init failed\n");
   }
   InitializeKeyboard();
-  InitializeTimer();
+  InitializeTimer();
+  InitializeWallClock();
   SetTimerConsole(&console);
   SetKeyListener(ReadLinePushChar);
   InitializeShell(&console);
