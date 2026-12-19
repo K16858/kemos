@@ -3,8 +3,11 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "cpu/interrupt_guard.hpp"
 #include "cpu/segment.hpp"
+#include "fs/vfs.hpp"
 #include "interrupt/timer.hpp"
+#include "memory/memory.hpp"
 #include "memory/paging.hpp"
 #include "proc/process.hpp"
 #include "proc/syscall_numbers.h"
@@ -23,6 +26,14 @@ constexpr uint64_t kEferSce = 1;
 // 入口でIF(割り込み)・DF・TFを落とす
 constexpr uint64_t kFmask = (1u << 9) | (1u << 10) | (1u << 8);
 
+static_assert(O_READ == kVfsRead && O_WRITE == kVfsWrite &&
+              O_CREATE == kVfsCreate && O_TRUNC == kVfsTruncate &&
+              O_APPEND == kVfsAppend);
+static_assert(sizeof(UserDirent::name) == kVfsNameMax + 1);
+
+constexpr uint32_t kOpenFlagsMask = O_READ | O_WRITE | O_CREATE | O_TRUNC | O_APPEND;
+constexpr size_t kFileChunk = 512;
+constexpr size_t kArgBytesMax = 1024;
 constexpr int64_t kError = -1;
 constexpr size_t kWriteChunk = 128;
 constexpr size_t kReadMax = 128;
@@ -56,7 +67,195 @@ void Capture(ProcessCapture* capture, const char* data, size_t n) {
   }
 }
 
+// ユーザ文字列をNUL込みでmax以内にコピーする。長さを返し、収まらなければ-1
+int64_t CopyString(const Process* proc, uint64_t user, char* out, size_t max) {
+  size_t n = 0;
+  while (n < max) {
+    size_t chunk = kPageSize - ((user + n) & (kPageSize - 1));
+    if (chunk > max - n) {
+      chunk = max - n;
+    }
+    if (!UserCopy(proc->as, user + n, out + n, chunk, false)) {
+      return kError;
+    }
+    for (size_t i = 0; i < chunk; ++i) {
+      if (out[n + i] == '\0') {
+        return static_cast<int64_t>(n + i);
+      }
+    }
+    n += chunk;
+  }
+  return kError;
+}
+
+int* FileSlot(Process* proc, uint64_t fd) {
+  if (fd < kFirstFileFd || fd >= kMaxFds || proc->files[fd] < 0) {
+    return nullptr;
+  }
+  return &proc->files[fd];
+}
+
+int64_t SysOpen(Process* proc, uint64_t path_addr, uint64_t flags) {
+  ProcessReapFiles();
+  char path[kVfsPathMax];
+  if (CopyString(proc, path_addr, path, sizeof(path)) < 0 ||
+      (flags & ~kOpenFlagsMask) != 0) {
+    return kError;
+  }
+  int slot = kFirstFileFd;
+  while (slot < kMaxFds && proc->files[slot] >= 0) {
+    ++slot;
+  }
+  if (slot == kMaxFds) {
+    return kError;
+  }
+  int vfd;
+  if (VfsOpen(path, static_cast<uint32_t>(flags), &vfd) != FsError::kOk) {
+    return kError;
+  }
+  proc->files[slot] = vfd;
+  return slot;
+}
+
+int64_t SysClose(Process* proc, uint64_t fd) {
+  int* slot = FileSlot(proc, fd);
+  if (slot == nullptr) {
+    return kError;
+  }
+  const int vfd = *slot;
+  *slot = -1;
+  return VfsClose(vfd) == FsError::kOk ? 0 : kError;
+}
+
+int64_t SysFileRead(Process* proc, int vfd, uint64_t buf, uint64_t len) {
+  uint8_t chunk[kFileChunk];
+  uint64_t done = 0;
+  while (done < len) {
+    const uint32_t want =
+        len - done < kFileChunk ? static_cast<uint32_t>(len - done) : kFileChunk;
+    uint32_t got = 0;
+    if (VfsRead(vfd, chunk, want, &got) != FsError::kOk ||
+        !UserCopy(proc->as, buf + done, chunk, got, true)) {
+      return kError;
+    }
+    done += got;
+    if (got < want) {
+      break;
+    }
+  }
+  return static_cast<int64_t>(done);
+}
+
+int64_t SysFileWrite(Process* proc, int vfd, uint64_t buf, uint64_t len) {
+  uint8_t chunk[kFileChunk];
+  uint64_t done = 0;
+  while (done < len) {
+    const uint32_t want =
+        len - done < kFileChunk ? static_cast<uint32_t>(len - done) : kFileChunk;
+    uint32_t put = 0;
+    if (!UserCopy(proc->as, buf + done, chunk, want, false) ||
+        VfsWrite(vfd, chunk, want, &put) != FsError::kOk) {
+      return kError;
+    }
+    done += put;
+    if (put < want) {
+      break;
+    }
+  }
+  return static_cast<int64_t>(done);
+}
+
+int64_t SysLseek(Process* proc, uint64_t fd, uint64_t offset) {
+  const int* slot = FileSlot(proc, fd);
+  if (slot == nullptr || VfsSeek(*slot, offset) != FsError::kOk) {
+    return kError;
+  }
+  return static_cast<int64_t>(offset);
+}
+
+int64_t SysStat(Process* proc, uint64_t path_addr, uint64_t out_addr) {
+  char path[kVfsPathMax];
+  VfsStatInfo info;
+  if (CopyString(proc, path_addr, path, sizeof(path)) < 0 ||
+      VfsStat(path, &info) != FsError::kOk) {
+    return kError;
+  }
+  UserStat st{info.size, info.is_dir ? 1u : 0u};
+  return UserCopy(proc->as, out_addr, &st, sizeof(st), true) ? 0 : kError;
+}
+
+int64_t SysReadDir(Process* proc, uint64_t fd, uint64_t out_addr) {
+  const int* slot = FileSlot(proc, fd);
+  VfsDirEntry entry;
+  bool got = false;
+  if (slot == nullptr ||
+      VfsReadDir(*slot, &entry, &got) != FsError::kOk) {
+    return kError;
+  }
+  if (!got) {
+    return 0;
+  }
+  UserDirent out{};
+  for (size_t i = 0; entry.name[i] != '\0'; ++i) {
+    out.name[i] = entry.name[i];
+  }
+  out.size = entry.size;
+  out.is_dir = entry.is_dir ? 1 : 0;
+  return UserCopy(proc->as, out_addr, &out, sizeof(out), true) ? 1 : kError;
+}
+
+int64_t SysPathOp(Process* proc, uint64_t path_addr, bool mkdir) {
+  char path[kVfsPathMax];
+  if (CopyString(proc, path_addr, path, sizeof(path)) < 0) {
+    return kError;
+  }
+  const FsError err = mkdir ? VfsMkdir(path) : VfsRemove(path);
+  return err == FsError::kOk ? 0 : kError;
+}
+
+int64_t SysSpawn(Process* proc, uint64_t path_addr, uint64_t argv_addr) {
+  ProcessReapFiles();
+  char path[kVfsPathMax];
+  char strings[kArgBytesMax];
+  const char* argv[kMaxArgs];
+  if (CopyString(proc, path_addr, path, sizeof(path)) < 0) {
+    return kError;
+  }
+  int argc = 0;
+  size_t used = 0;
+  for (;; ++argc) {
+    uint64_t arg_addr;
+    if (argc == kMaxArgs ||
+        !UserCopy(proc->as, argv_addr + argc * sizeof(uint64_t), &arg_addr,
+                  sizeof(arg_addr), false)) {
+      return kError;
+    }
+    if (arg_addr == 0) {
+      break;
+    }
+    const int64_t n = CopyString(proc, arg_addr, strings + used,
+                                 sizeof(strings) - used);
+    if (n < 0) {
+      return kError;
+    }
+    argv[argc] = strings + used;
+    used += n + 1;
+  }
+  const char* error;
+  return ProcessSpawnFile(path, argc, argv, false, proc->capture, &error);
+}
+
+int64_t SysWait(uint64_t pid) {
+  ProcessResult result;
+  return ProcessWait(static_cast<uint32_t>(pid), &result) ? result.exit_code
+                                                          : kError;
+}
+
 int64_t SysWrite(Process* proc, uint64_t fd, uint64_t buf, uint64_t len) {
+  if (fd >= kFirstFileFd) {
+    const int* slot = FileSlot(proc, fd);
+    return slot == nullptr ? kError : SysFileWrite(proc, *slot, buf, len);
+  }
   if (fd != 1 && fd != 2) {
     return kError;
   }
@@ -73,11 +272,15 @@ int64_t SysWrite(Process* proc, uint64_t fd, uint64_t buf, uint64_t len) {
       }
     }
     chunk[n] = '\0';
-    if (proc->capture != nullptr) {
-      Capture(proc->capture, chunk, n);
-    } else {
-      printk("%s", chunk);
+    {
+      InterruptGuard guard;
+      if (proc->capture != nullptr) {
+        Capture(proc->capture, chunk, n);
+        done += n;
+        continue;
+      }
     }
+    printk("%s", chunk);
     done += n;
   }
   return static_cast<int64_t>(done);
@@ -85,6 +288,10 @@ int64_t SysWrite(Process* proc, uint64_t fd, uint64_t buf, uint64_t len) {
 
 // 1行読む。行末の '\n' を含めて返し、len に収まらない分は捨てる
 int64_t SysRead(Process* proc, uint64_t fd, uint64_t buf, uint64_t len) {
+  if (fd >= kFirstFileFd) {
+    const int* slot = FileSlot(proc, fd);
+    return slot == nullptr ? kError : SysFileRead(proc, *slot, buf, len);
+  }
   if (fd != 0) {
     return kError;
   }
@@ -127,6 +334,33 @@ extern "C" void SyscallDispatch(SyscallFrame* frame) {
       break;
     case SYS_UPTIME_MS:
       result = static_cast<int64_t>(TimerGetTicks() * 1000 / TimerFrequency());
+      break;
+    case SYS_OPEN:
+      result = SysOpen(proc, frame->rdi, frame->rsi);
+      break;
+    case SYS_CLOSE:
+      result = SysClose(proc, frame->rdi);
+      break;
+    case SYS_LSEEK:
+      result = SysLseek(proc, frame->rdi, frame->rsi);
+      break;
+    case SYS_STAT:
+      result = SysStat(proc, frame->rdi, frame->rsi);
+      break;
+    case SYS_READDIR:
+      result = SysReadDir(proc, frame->rdi, frame->rsi);
+      break;
+    case SYS_MKDIR:
+      result = SysPathOp(proc, frame->rdi, true);
+      break;
+    case SYS_UNLINK:
+      result = SysPathOp(proc, frame->rdi, false);
+      break;
+    case SYS_SPAWN:
+      result = SysSpawn(proc, frame->rdi, frame->rsi);
+      break;
+    case SYS_WAIT:
+      result = SysWait(frame->rdi);
       break;
   }
   frame->rax = static_cast<uint64_t>(result);

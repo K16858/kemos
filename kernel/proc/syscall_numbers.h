@@ -1,12 +1,43 @@
 #pragma once
 
+#include <stdint.h>
+
 // カーネルとユーザプログラムで共有する。引数は rdi, rsi, rdx, r10, r8, r9、
 // 番号は rax、戻り値は rax。失敗は -1
 enum SyscallNumber {
   SYS_EXIT = 0,      // exit(code)
-  SYS_WRITE = 1,     // write(fd, buf, len): fd 1/2 はコンソール。書いたバイト数を返す
-  SYS_READ = 2,      // read(fd, buf, len): fd 0 はコンソールから1行('\n'込み)
+  SYS_WRITE = 1,     // write(fd, buf, len): fd 1/2 はコンソール、3以降はファイル。書いたバイト数を返す
+  SYS_READ = 2,      // read(fd, buf, len): fd 0 はコンソールから1行('\n'込み)、3以降はファイル。読んだバイト数を返す(0はEOF)
   SYS_GETPID = 3,    // getpid()
   SYS_SLEEP_MS = 4,  // sleep_ms(ms)
-  SYS_UPTIME_MS = 5  // uptime_ms()
+  SYS_UPTIME_MS = 5, // uptime_ms()
+  SYS_OPEN = 6,      // open(path, flags): O_* の組み合わせ。fd(3以降)を返す。ディレクトリはO_READのみ
+  SYS_CLOSE = 7,     // close(fd)
+  SYS_LSEEK = 8,     // lseek(fd, offset): 絶対位置へ移す。offsetを返す
+  SYS_STAT = 9,      // stat(path, UserStat*)
+  SYS_READDIR = 10,  // readdir(fd, UserDirent*): ディレクトリfdから1件。1=取得 0=終端
+  SYS_MKDIR = 11,    // mkdir(path)
+  SYS_UNLINK = 12,   // unlink(path): ファイルまたは空ディレクトリ
+  SYS_SPAWN = 13,    // spawn(path, argv): argvはNULL終端。pidを返す
+  SYS_WAIT = 14      // wait(pid): 終了コードを返す
+};
+
+// VfsOpenのフラグと同じ値
+enum {
+  O_READ = 1,
+  O_WRITE = 2,
+  O_CREATE = 4,
+  O_TRUNC = 8,
+  O_APPEND = 16
+};
+
+struct UserStat {
+  uint32_t size;
+  uint32_t is_dir;
+};
+
+struct UserDirent {
+  char name[256];
+  uint32_t size;
+  uint32_t is_dir;
 };
