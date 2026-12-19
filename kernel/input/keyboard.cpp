@@ -87,3 +87,9 @@ void KeyboardPoll() {
     ProcessScancode(keycode);
   }
 }
+
+void KeyboardInjectChar(char c) {
+  if (g_key_listener != nullptr) {
+    g_key_listener(c);
+  }
+}
