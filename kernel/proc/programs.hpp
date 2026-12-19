@@ -5,8 +5,11 @@
 
 struct Program {
   const char* name;
-  const uint8_t* data;
-  size_t size;
+  // 実行時でなくリンク時に確定させるため、サイズではなく終端を持つ
+  const uint8_t* begin;
+  const uint8_t* end;
+
+  size_t size() const { return static_cast<size_t>(end - begin); }
 };
 
 size_t ProgramCount();

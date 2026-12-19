@@ -10,8 +10,7 @@ DECLARE_PROGRAM(sleeper);
 DECLARE_PROGRAM(spin);
 DECLARE_PROGRAM(ask);
 
-#define PROGRAM_ENTRY(name) \
-  {#name, prog_##name##_start, static_cast<size_t>(prog_##name##_end - prog_##name##_start)}
+#define PROGRAM_ENTRY(name) {#name, prog_##name##_start, prog_##name##_end}
 
 namespace {
 
