@@ -179,37 +179,41 @@ def short_name(name, used):
     return short
 
 
-def populate_bin(f, offset, bin_dir):
-    files = sorted(glob.glob(os.path.join(bin_dir, "*.elf")))
-    if not files:
-        return
-    fat = Fat32(f, offset)
-    used = set()
-    entries = []
-    for path in files:
-        name = os.path.basename(path)[:-len(".elf")]
+def bin_files(bin_dir):
+    files = {}
+    for path in sorted(glob.glob(os.path.join(bin_dir, "*.elf"))):
         with open(path, "rb") as g:
-            data = g.read()
-        chain = fat.alloc(len(data))
-        fat.write_chain(chain, data)
-        entries += dir_entries(name, short_name(name, used), 0x20, chain[0], len(data))
-    dir_chain = fat.alloc((len(entries) + 2) * 32)
-    dots = [short_entry(b".".ljust(11), ATTR_DIR, dir_chain[0], 0),
-            short_entry(b"..".ljust(11), ATTR_DIR, 0, 0)]
-    fat.write_chain(dir_chain, b"".join(dots + entries))
+            files[os.path.basename(path)[:-len(".elf")]] = g.read()
+    return files
 
-    root_chain = fat.chain_of(fat.root)
-    root = bytearray()
-    for c in root_chain:
-        f.seek(offset + (fat.data_start + (c - 2) * fat.spc) * fat.bps)
-        root += f.read(fat.cluster_bytes)
-    slot = 0
-    while root[slot * 32] != 0:
-        slot += 1
-    new = dir_entries("bin", short_name("bin", set()), ATTR_DIR, dir_chain[0], 0)
-    assert (slot + len(new)) * 32 <= len(root), "root directory full"
-    root[slot * 32:(slot + len(new)) * 32] = b"".join(new)
-    fat.write_chain(root_chain, bytes(root))
+
+def populate(f, offset, dirs):
+    """dirs maps a root directory name to {file name: contents}."""
+    fat = Fat32(f, offset)
+    for dir_name, files in dirs.items():
+        used = set()
+        entries = []
+        for name, data in files.items():
+            chain = fat.alloc(len(data))
+            fat.write_chain(chain, data)
+            entries += dir_entries(name, short_name(name, used), 0x20, chain[0], len(data))
+        dir_chain = fat.alloc((len(entries) + 2) * 32)
+        dots = [short_entry(b".".ljust(11), ATTR_DIR, dir_chain[0], 0),
+                short_entry(b"..".ljust(11), ATTR_DIR, 0, 0)]
+        fat.write_chain(dir_chain, b"".join(dots + entries))
+
+        root_chain = fat.chain_of(fat.root)
+        root = bytearray()
+        for c in root_chain:
+            f.seek(offset + (fat.data_start + (c - 2) * fat.spc) * fat.bps)
+            root += f.read(fat.cluster_bytes)
+        slot = 0
+        while root[slot * 32] != 0:
+            slot += 1
+        new = dir_entries(dir_name, short_name(dir_name, set()), ATTR_DIR, dir_chain[0], 0)
+        assert (slot + len(new)) * 32 <= len(root), "root directory full"
+        root[slot * 32:(slot + len(new)) * 32] = b"".join(new)
+        fat.write_chain(root_chain, bytes(root))
     fat.finish()
 
 
@@ -233,7 +237,8 @@ def main():
                     "--offset", str(FIRST_LBA), args.image,
                     str(part_sectors // 2)], check=True)
     with open(args.image, "r+b") as f:
-        populate_bin(f, FIRST_LBA * SECTOR, args.bin_dir)
+        dirs = {"bin": bin_files(args.bin_dir)}
+        populate(f, FIRST_LBA * SECTOR, {d: files for d, files in dirs.items() if files})
 
 
 if __name__ == "__main__":
