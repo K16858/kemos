@@ -11,7 +11,8 @@ Console::Console(PixelWriter& writer, const PixelColor& fg_color,
       bg_color_{bg_color},
       cursor_row_{0},
       cursor_column_{0},
-      cursor_visible_{false} {
+      cursor_visible_{false},
+      update_hook_{nullptr} {
   for (int row = 0; row < kRows; ++row) {
     for (int col = 0; col < kColumns + 1; ++col) {
       buffer_[row][col] = 0;
@@ -42,6 +43,7 @@ void Console::PutString(const char* s) {
     }
     ++s;
   }
+  NotifyUpdate();
 }
 
 void Console::DrawCursorGlyph(bool show) {
@@ -64,6 +66,7 @@ void Console::BlinkCursor() {
   InterruptGuard guard;
   cursor_visible_ = !cursor_visible_;
   DrawCursorGlyph(cursor_visible_);
+  NotifyUpdate();
 }
 
 void Console::Backspace() {
@@ -98,6 +101,7 @@ void Console::Clear() {
       buffer_[row][col] = 0;
     }
   }
+  NotifyUpdate();
 }
 
 void Console::Repaint() {
@@ -111,6 +115,7 @@ void Console::Repaint() {
   for (int row = 0; row < kRows; ++row) {
     WriteString(writer_, 0, 16 * row, buffer_[row], fg_color_);
   }
+  NotifyUpdate();
 }
 
 void Console::NewLine() {
@@ -130,4 +135,10 @@ void Console::NewLine() {
     buffer_[kRows - 1][col] = 0;
   }
   Repaint();
+}
+
+void Console::NotifyUpdate() {
+  if (update_hook_ != nullptr) {
+    update_hook_();
+  }
 }
