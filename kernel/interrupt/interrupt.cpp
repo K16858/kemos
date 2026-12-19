@@ -29,6 +29,8 @@ struct InterruptDescriptor {
 
 alignas(16) InterruptDescriptor idt[256];
 
+DynamicVector g_dynamic[kDynamicVectorLast - kDynamicVectorFirst + 1];
+
 Console* g_console = nullptr;
 
 void SetIDTEntry(InterruptDescriptor& desc, InterruptDescriptorAttribute attr,
@@ -59,6 +61,33 @@ extern "C" void IntHandlerInt40_C() {
   }
 }
 
+extern "C" void DynamicInterruptDispatch(uint64_t vector) {
+  DynamicVector& v = g_dynamic[vector - kDynamicVectorFirst];
+  ++v.count;
+  if (v.handler != nullptr) {
+    v.handler(v.ctx);
+  }
+  LocalApicEoi();
+}
+
+int AllocateInterruptVector(InterruptHandler handler, void* ctx) {
+  for (int vector = kDynamicVectorFirst; vector <= kDynamicVectorLast;
+       ++vector) {
+    DynamicVector& v = g_dynamic[vector - kDynamicVectorFirst];
+    if (v.handler == nullptr) {
+      v.ctx = ctx;
+      v.count = 0;
+      v.handler = handler;
+      return vector;
+    }
+  }
+  return -1;
+}
+
+const DynamicVector& DynamicVectorAt(int vector) {
+  return g_dynamic[vector - kDynamicVectorFirst];
+}
+
 void SetupInterrupt(Console* console) {
   g_console = console;
 
@@ -73,6 +102,10 @@ void SetupInterrupt(Console* console) {
 
   for (int i = 0; i < 32; ++i) {
     SetIDTEntry(idt[i], MakeAttr(14, 0, i == 8 ? 1 : 0), ExceptionStubs[i],
+                kKernelCS);
+  }
+  for (int i = kDynamicVectorFirst; i <= kDynamicVectorLast; ++i) {
+    SetIDTEntry(idt[i], MakeAttr(14, 0), DynamicStubs[i - kDynamicVectorFirst],
                 kKernelCS);
   }
   SetIDTEntry(idt[kInterruptVectorNumber], MakeAttr(14, 0),

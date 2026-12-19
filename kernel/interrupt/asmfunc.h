@@ -22,4 +22,5 @@ void LoadCR3(uint64_t value);
 uint64_t GetCR3(void);
 uint64_t GetCR2(void);
 extern const uint64_t ExceptionStubs[32];
+extern const uint64_t DynamicStubs[0xa0];
 }

@@ -12,6 +12,7 @@ extern IntHandlerInt40_C
 extern IntHandlerTimer_C
 extern IntHandlerKeyboard_C
 extern ExceptionHandler_C
+extern DynamicInterruptDispatch
 
 ; void LoadIDT(uint16_t limit, void* offset);
 ; rdi = limit, rsi = offset
@@ -255,8 +256,60 @@ EXCEPTION_STUB i, 0
 %assign i i+1
 %endrep
 
+%macro DYNAMIC_STUB 1
+DynamicStub%1:
+    push qword %1
+    jmp DynamicCommon
+%endmacro
+
+DynamicCommon:
+    push rax
+    push rcx
+    push rdx
+    push rbx
+    push rbp
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    push r11
+
+    mov rdi, [rsp + 88]
+    sub rsp, 8
+    call DynamicInterruptDispatch
+    add rsp, 8
+
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rdi
+    pop rsi
+    pop rbp
+    pop rbx
+    pop rdx
+    pop rcx
+    pop rax
+    add rsp, 8
+    iretq
+
+%assign i 0x50
+%rep 0xa0
+DYNAMIC_STUB i
+%assign i i+1
+%endrep
+
 section .rodata
 align 8
+global DynamicStubs
+DynamicStubs:
+%assign i 0x50
+%rep 0xa0
+    dq DynamicStub %+ i
+%assign i i+1
+%endrep
+
 global ExceptionStubs
 ExceptionStubs:
 %assign i 0
