@@ -61,13 +61,11 @@ void SetLogConsole(Console* console) {
   g_log_console = console;
 }
 
-int printk(const char* format, ...) {
+int vprintk(const char* format, va_list args) {
   if (format == nullptr) {
     return 0;
   }
 
-  va_list args;
-  va_start(args, format);
   int written = 0;
 
   for (const char* p = format; *p != '\0'; ++p) {
@@ -150,6 +148,13 @@ int printk(const char* format, ...) {
     }
   }
 
+  return written;
+}
+
+int printk(const char* format, ...) {
+  va_list args;
+  va_start(args, format);
+  const int written = vprintk(format, args);
   va_end(args);
   return written;
 }
