@@ -23,6 +23,7 @@ constexpr uint32_t kMaxRtoMs = 60000;
 constexpr int kMaxRetries = 5;
 constexpr uint32_t kTimeWaitMs = 2000;
 constexpr int kDupAckThreshold = 3;
+constexpr int kMaxOooRanges = 4;
 
 constexpr uint8_t kFin = 0x01;
 constexpr uint8_t kSyn = 0x02;
@@ -40,6 +41,13 @@ enum class State : uint8_t {
   kCloseWait,
   kLastAck,
   kTimeWait,
+};
+
+// Received bytes beyond rcv_nxt, [start, end) in sequence space. Their data
+// already sits in rbuf at the position it will have once the gap is filled.
+struct OooRange {
+  uint32_t start;
+  uint32_t end;
 };
 
 struct Conn {
@@ -75,6 +83,8 @@ struct Conn {
   size_t s_len;
   size_t r_head;
   size_t r_len;
+  int ooo_count;
+  OooRange ooo[kMaxOooRanges];
   uint8_t sbuf[kSendBuf];
   uint8_t rbuf[kRecvBuf];
 };
@@ -97,6 +107,72 @@ bool NewIsn(uint32_t& isn) {
 
 bool SeqLt(uint32_t a, uint32_t b) { return static_cast<int32_t>(a - b) < 0; }
 bool SeqLe(uint32_t a, uint32_t b) { return static_cast<int32_t>(a - b) <= 0; }
+
+void OooRemove(Conn& c, int index) {
+  for (int i = index; i + 1 < c.ooo_count; ++i) {
+    c.ooo[i] = c.ooo[i + 1];
+  }
+  --c.ooo_count;
+}
+
+// Stores a segment that starts after rcv_nxt inside the free part of rbuf.
+// Dropped when it starts beyond the window or the range list is full.
+void OooStore(Conn& c, uint32_t seq, const uint8_t* data, size_t len) {
+  const size_t offset = seq - c.rcv_nxt;
+  const size_t space = kRecvBuf - c.r_len;
+  if (offset >= space) {
+    return;
+  }
+  if (len > space - offset) {
+    len = space - offset;
+  }
+  uint32_t start = seq;
+  uint32_t end = seq + static_cast<uint32_t>(len);
+  int merged = 0;
+  int at = 0;
+  for (int i = 0; i < c.ooo_count;) {
+    const OooRange r = c.ooo[i];
+    if (SeqLt(end, r.start)) {
+      break;
+    }
+    if (SeqLt(r.end, start)) {
+      ++at;
+      ++i;
+      continue;
+    }
+    if (SeqLt(r.start, start)) {
+      start = r.start;
+    }
+    if (SeqLt(end, r.end)) {
+      end = r.end;
+    }
+    OooRemove(c, i);
+    ++merged;
+  }
+  if (merged == 0 && c.ooo_count == kMaxOooRanges) {
+    return;
+  }
+  for (size_t i = 0; i < len; ++i) {
+    c.rbuf[(c.r_head + c.r_len + offset + i) % kRecvBuf] = data[i];
+  }
+  for (int i = c.ooo_count; i > at; --i) {
+    c.ooo[i] = c.ooo[i - 1];
+  }
+  c.ooo[at] = {start, end};
+  ++c.ooo_count;
+}
+
+// Moves ranges that rcv_nxt has reached into the readable part of rbuf.
+void OooDeliver(Conn& c) {
+  while (c.ooo_count > 0 && SeqLe(c.ooo[0].start, c.rcv_nxt)) {
+    if (SeqLt(c.rcv_nxt, c.ooo[0].end)) {
+      const uint32_t n = c.ooo[0].end - c.rcv_nxt;
+      c.r_len += n;
+      c.rcv_nxt += n;
+    }
+    OooRemove(c, 0);
+  }
+}
 
 uint32_t RecvFree(const Conn& c) {
   const size_t free_bytes = kRecvBuf - c.r_len;
@@ -452,7 +528,11 @@ void OnTcp(NetIf& /*netif*/, const uint8_t* src, const uint8_t* dst,
       data += skip;
       data_len -= skip;
     }
-    if (!SeqLt(c.rcv_nxt, seq)) {
+    if (SeqLt(c.rcv_nxt, seq)) {
+      if (c.owned && data_len > 0) {
+        OooStore(c, seq, data, data_len);
+      }
+    } else {
       size_t take = data_len;
       if (c.owned) {
         const size_t space = kRecvBuf - c.r_len;
@@ -465,6 +545,9 @@ void OnTcp(NetIf& /*netif*/, const uint8_t* src, const uint8_t* dst,
         c.r_len += take;
       }
       c.rcv_nxt += static_cast<uint32_t>(take);
+      if (c.owned) {
+        OooDeliver(c);
+      }
       if ((flags & kFin) && take == data_len && !c.peer_fin) {
         c.peer_fin = true;
         ++c.rcv_nxt;
