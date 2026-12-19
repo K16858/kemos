@@ -16,7 +16,9 @@ constexpr size_t kRecvBuf = 32768;
 constexpr size_t kTcpHeader = 20;
 constexpr uint16_t kMss = 1460;
 constexpr uint16_t kEphemeralFirst = 49152;
-constexpr uint32_t kRtoMs = 1000;
+constexpr uint32_t kInitialRtoMs = 1000;
+constexpr uint32_t kMinRtoMs = 200;
+constexpr uint32_t kMaxRtoMs = 60000;
 constexpr int kMaxRetries = 5;
 constexpr uint32_t kTimeWaitMs = 2000;
 constexpr int kDupAckThreshold = 3;
@@ -57,6 +59,15 @@ struct Conn {
   bool peer_fin;
   int dup_acks;
   int retries;
+  // RFC 6298。srttは8倍、rttvarは4倍のミリ秒で持つ
+  bool rtt_valid;
+  int32_t srtt;
+  int32_t rttvar;
+  uint32_t rto_ms;
+  bool rtt_timing;
+  uint32_t rtt_seq;
+  uint64_t rtt_start;
+  uint32_t snd_max;
   bool timer_armed;
   uint64_t deadline;
   size_t s_head;
@@ -153,8 +164,49 @@ void SendFlags(const Conn& c, uint32_t seq, uint8_t flags) {
 
 void SendAck(const Conn& c) { SendFlags(c, c.snd_nxt, kAck); }
 
+uint32_t TicksToMs(uint64_t ticks) {
+  return static_cast<uint32_t>(ticks * 1000 / TimerFrequency());
+}
+
+void StartRttTiming(Conn& c, uint32_t seq) {
+  if (!c.rtt_timing) {
+    c.rtt_timing = true;
+    c.rtt_seq = seq;
+    c.rtt_start = TimerGetTicks();
+  }
+}
+
+void UpdateRto(Conn& c, uint32_t rtt_ms) {
+  if (!c.rtt_valid) {
+    c.srtt = static_cast<int32_t>(rtt_ms) * 8;
+    c.rttvar = static_cast<int32_t>(rtt_ms) * 2;
+    c.rtt_valid = true;
+  } else {
+    int32_t err = static_cast<int32_t>(rtt_ms) - (c.srtt >> 3);
+    c.srtt += err;
+    if (err < 0) {
+      err = -err;
+    }
+    c.rttvar += err - (c.rttvar >> 2);
+  }
+  const int32_t granularity = static_cast<int32_t>(TicksToMs(1));
+  const int32_t var = c.rttvar > granularity ? c.rttvar : granularity;
+  uint32_t rto = static_cast<uint32_t>((c.srtt >> 3) + var);
+  rto = rto < kMinRtoMs ? kMinRtoMs : rto;
+  c.rto_ms = rto > kMaxRtoMs ? kMaxRtoMs : rto;
+}
+
+// 再送したセグメントのRTTは測らない(Karn)
+void SampleRtt(Conn& c, uint32_t ack) {
+  if (c.rtt_timing && SeqLe(c.rtt_seq, ack)) {
+    UpdateRto(c, TicksToMs(TimerGetTicks() - c.rtt_start));
+    c.rtt_timing = false;
+  }
+}
+
 void Arm(Conn& c) {
-  const uint32_t ms = kRtoMs << (c.retries < 6 ? c.retries : 6);
+  uint32_t ms = c.rto_ms << (c.retries < 6 ? c.retries : 6);
+  ms = ms > kMaxRtoMs ? kMaxRtoMs : ms;
   c.deadline = TimerGetTicks() + MsToTicks(ms);
   c.timer_armed = true;
 }
@@ -196,7 +248,13 @@ void Output(Conn& c) {
     Transmit(c.remote_ip, c.local_port, c.remote_port, c.snd_nxt, c.rcv_nxt,
              kAck | kPsh, static_cast<uint16_t>(RecvFree(c)), false, seg, n,
              false);
+    if (!SeqLt(c.snd_nxt, c.snd_max)) {
+      StartRttTiming(c, c.snd_nxt + static_cast<uint32_t>(n));
+    }
     c.snd_nxt += static_cast<uint32_t>(n);
+    if (SeqLt(c.snd_max, c.snd_nxt)) {
+      c.snd_max = c.snd_nxt;
+    }
     data_flight += n;
     if (!c.timer_armed) {
       Arm(c);
@@ -263,6 +321,7 @@ void HandleAck(Conn& c, uint32_t ack, uint32_t window, bool pure) {
         ++c.dup_acks == kDupAckThreshold) {
       c.snd_nxt = c.snd_una;
       c.fin_sent = false;
+      c.rtt_timing = false;
     }
     return;
   }
@@ -273,6 +332,7 @@ void HandleAck(Conn& c, uint32_t ack, uint32_t window, bool pure) {
   }
   c.s_head = (c.s_head + acked) % kSendBuf;
   c.s_len -= acked;
+  SampleRtt(c, ack);
   c.snd_una = ack;
   c.dup_acks = 0;
   c.retries = 0;
@@ -327,8 +387,12 @@ void OnSynSent(Conn& c, const uint8_t* p) {
     }
     i += p[i + 1];
   }
+  if (c.retries == 0) {
+    UpdateRto(c, TicksToMs(TimerGetTicks() - c.rtt_start));
+  }
   c.rcv_nxt = NetGet32(p + 4) + 1;
   c.snd_una = c.iss + 1;
+  c.snd_max = c.snd_una;
   c.snd_wnd = NetGet16(p + 14);
   c.state = State::kEstablished;
   c.timer_armed = false;
@@ -473,6 +537,7 @@ void TcpPoll() {
     }
     c.snd_nxt = c.snd_una;
     c.fin_sent = false;
+    c.rtt_timing = false;
     c.timer_armed = false;
     Output(c);
   }
@@ -512,6 +577,8 @@ int TcpConnect(const uint8_t ip[4], uint16_t port, uint32_t timeout_ms) {
     c.iss = NewIsn();
     c.snd_una = c.iss;
     c.snd_nxt = c.iss + 1;
+    c.rto_ms = kInitialRtoMs;
+    c.rtt_start = TimerGetTicks();
     Arm(c);
   }
   Conn& c = g_conns[handle];
