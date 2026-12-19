@@ -1,8 +1,10 @@
 #include "drivers/e1000.hpp"
 #include "interrupt/timer.hpp"
 #include "net/arp.hpp"
+#include "net/bytes.hpp"
 #include "net/dhcp.hpp"
 #include "net/dns.hpp"
+#include "net/http.hpp"
 #include "net/icmp.hpp"
 #include "net/ip.hpp"
 #include "net/netif.hpp"
@@ -18,6 +20,7 @@ constexpr uint32_t kPingTimeoutMs = 1000;
 constexpr uint32_t kPingIntervalMs = 1000;
 constexpr uint32_t kTcpConnectTimeoutMs = 5000;
 constexpr uint32_t kTcpRecvTimeoutMs = 3000;
+constexpr size_t kHttpPreviewBytes = 512;
 
 void FormatMac(const uint8_t mac[6], char out[18]) {
   static const char kHex[] = "0123456789abcdef";
@@ -356,6 +359,118 @@ Status CmdTcptest(const char* args, Output& out) {
   return Ok();
 }
 
+struct BodyCrc {
+  uint32_t crc = 0xffffffffu;
+};
+
+void CrcUpdate(void* ctx, const uint8_t* data, size_t len) {
+  uint32_t crc = static_cast<BodyCrc*>(ctx)->crc;
+  for (size_t i = 0; i < len; ++i) {
+    crc ^= data[i];
+    for (int bit = 0; bit < 8; ++bit) {
+      crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1)));
+    }
+  }
+  static_cast<BodyCrc*>(ctx)->crc = crc;
+}
+
+void Sanitize(char* s, size_t len) {
+  for (size_t i = 0; i < len; ++i) {
+    if (s[i] != '\n' && (s[i] < ' ' || s[i] > '~')) {
+      s[i] = '.';
+    }
+  }
+}
+
+Status CmdHttp(const char* args, Output& out) {
+  constexpr char kScheme[] = "http://";
+  for (size_t i = 0; kScheme[i] != '\0'; ++i) {
+    if (args[i] != kScheme[i]) {
+      return UsageError();
+    }
+  }
+  const char* p = args + sizeof(kScheme) - 1;
+  char host[128];
+  size_t n = 0;
+  while (*p != '\0' && *p != ':' && *p != '/') {
+    if (n + 1 >= sizeof(host)) {
+      return UsageError();
+    }
+    host[n++] = *p++;
+  }
+  host[n] = '\0';
+  unsigned port = 80;
+  if (*p == ':') {
+    port = 0;
+    ++p;
+    if (*p < '0' || *p > '9') {
+      return UsageError();
+    }
+    for (; *p >= '0' && *p <= '9'; ++p) {
+      port = port * 10 + static_cast<unsigned>(*p - '0');
+      if (port > 65535) {
+        return UsageError();
+      }
+    }
+  }
+  if (n == 0 || port == 0 || (*p != '\0' && *p != '/')) {
+    return UsageError();
+  }
+  const char* path = *p == '\0' ? "/" : p;
+  for (const char* c = path; *c != '\0'; ++c) {
+    if (*c == ' ') {
+      return UsageError();
+    }
+  }
+
+  uint8_t ip[4];
+  if (!ParseIp(host, ip)) {
+    DnsResult result;
+    const char* err = DnsResolve(host, result);
+    if (err != nullptr) {
+      return Failure(err);
+    }
+    NetCopy(ip, result.ip, 4);
+  }
+  char headers[1024];
+  char preview[kHttpPreviewBytes + 1];
+  BodyCrc crc;
+  HttpResponse resp = {};
+  resp.headers = headers;
+  resp.headers_cap = sizeof(headers);
+  resp.body = reinterpret_cast<uint8_t*>(preview);
+  resp.body_cap = kHttpPreviewBytes;
+  resp.on_body = CrcUpdate;
+  resp.on_body_ctx = &crc;
+  const char* err = HttpRequestTcp(ip, "GET", host, static_cast<uint16_t>(port),
+                                   path, "", nullptr, 0, resp);
+  if (err != nullptr) {
+    return Failure(err);
+  }
+  const size_t shown =
+      resp.body_total < kHttpPreviewBytes ? resp.body_total : kHttpPreviewBytes;
+  preview[shown] = '\0';
+  Sanitize(preview, shown);
+  size_t headers_len = 0;
+  while (headers[headers_len] != '\0') {
+    ++headers_len;
+  }
+  Sanitize(headers, headers_len);
+  const uint32_t checksum = ~crc.crc;
+  char ip_text[16];
+  FormatIp(ip, ip_text);
+  out.Text("HTTP %d from %s\n%s\n%s%s\n", resp.status, ip_text, headers, preview,
+           shown < resp.body_total ? "\n..." : "");
+  out.Text("body %lu bytes crc32 %08x\n", resp.body_total, checksum);
+  out.Str("ip", ip_text);
+  out.Uint("status", static_cast<uint64_t>(resp.status));
+  out.Str("headers", headers);
+  out.Uint("body_bytes", resp.body_total);
+  out.Hex("crc32", checksum);
+  out.Str("body_preview", preview);
+  return Ok();
+}
+
 const Command kCommands[] = {
     {"ifconfig", "show network interfaces", "ifconfig", CmdIfconfig},
     {"dhcp", "obtain the IPv4 configuration with DHCP", "dhcp", CmdDhcp},
@@ -363,6 +478,8 @@ const Command kCommands[] = {
     {"ping", "send ICMP echo requests", "ping <a.b.c.d> [count]", CmdPing},
     {"tcptest", "send text over TCP and print the reply",
      "tcptest <a.b.c.d> <port> <text>", CmdTcptest},
+    {"http", "GET a http:// URL and print status, headers and body start",
+     "http http://host[:port]/path", CmdHttp},
     {"arping", "resolve an IPv4 address with ARP", "arping <a.b.c.d>",
      CmdArping},
 };
