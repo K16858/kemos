@@ -16,6 +16,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 from kemos import Crash, Kemos, KemosError
 from vm import MACHINES, StartError
 
+DUMMY_KEY = "sk-ant-dummy-not-a-real-key"
+DISK_CONFIG = ["anthropic_api_key=" + DUMMY_KEY, "ai_model=dummy-model",
+               "ai_max_tokens=64"]
 ERROR_CODES = {"failed", "usage", "not_found", "io", "busy", "no_device",
                "timeout", "no_memory"}
 # commands the meta-check must not run, or runs with fixed arguments
@@ -55,6 +58,8 @@ CASES = [
     ("ntp", INTERNET),
     ("jsontest", True, {"failed": 0}),
     ("jsontest x", False),
+    ("config", NEEDS_FS),
+    ("config x", False),
     ("random", True),
     ("random 64", True),
     ("random 0", False),
@@ -202,6 +207,7 @@ def expected_ok(want, machine):
 
 
 def check_doc(doc, want_ok=None, expect=None):
+    assert DUMMY_KEY not in str(doc), "API key leaked into a response"
     if not isinstance(doc.get("ok"), bool):
         raise ValueError("missing ok")
     if want_ok is not None and doc["ok"] is not want_ok:
@@ -402,7 +408,8 @@ def main():
     disk_image = None
     if args.machine == "q35-fs":
         subprocess.run([sys.executable,
-                        os.path.join(ROOT, "scripts", "make_test_disk.py"), image],
+                        os.path.join(ROOT, "scripts", "make_test_disk.py"), image]
+                       + ["--config=" + line for line in DISK_CONFIG],
                        check=True, capture_output=True)
         disk_image = image
     try:
