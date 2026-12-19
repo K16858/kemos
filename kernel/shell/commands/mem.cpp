@@ -103,11 +103,10 @@ Status CmdPages(const char* /*args*/, Output& out) {
 }
 
 Status CmdAlloc(const char* /*args*/, Output& out) {
-  void* page = AllocPage();
-  if (page == nullptr) {
+  const unsigned long long addr = AllocPage();
+  if (addr == 0) {
     return Failure("alloc failed");
   }
-  const unsigned long long addr = reinterpret_cast<unsigned long long>(page);
   out.Text("0x%lx\n", addr);
   out.Hex("addr", addr);
   return Ok();
@@ -155,7 +154,7 @@ Status CmdFree(const char* args, Output& out) {
   if (!ParseHex(args, &addr)) {
     return UsageError();
   }
-  switch (FreePage(reinterpret_cast<void*>(addr))) {
+  switch (FreePage(addr)) {
     case FreeResult::kOk:
       out.Hex("addr", addr);
       return Ok();
@@ -179,24 +178,23 @@ Status CmdPaging(const char* /*args*/, Output& out) {
 
 Status MapTest(Output& out) {
   constexpr unsigned long long kTestVirt = 0xffff900000000000ull;
-  void* frame = AllocPage();
-  if (frame == nullptr) {
+  const unsigned long long phys = AllocPage();
+  if (phys == 0) {
     return Failure("map test: alloc failed");
   }
-  const unsigned long long phys = reinterpret_cast<unsigned long long>(frame);
   if (!MapPage(kTestVirt, phys, kPageWritable)) {
-    FreePage(frame);
+    FreePage(phys);
     return Failure("map test: map failed");
   }
   volatile unsigned* virt = reinterpret_cast<volatile unsigned*>(kTestVirt);
-  volatile unsigned* direct = reinterpret_cast<volatile unsigned*>(phys);
+  volatile unsigned* direct = static_cast<volatile unsigned*>(PhysToVirt(phys));
   *virt = 0xdeadbeef;
   uint64_t translated = 0;
   const bool mapped = Translate(kTestVirt, &translated);
   const bool match = *direct == 0xdeadbeef && mapped && translated == phys;
   UnmapPage(kTestVirt);
   const bool gone = !Translate(kTestVirt, &translated);
-  FreePage(frame);
+  FreePage(phys);
   out.Text("map test: virt=0x%lx phys=0x%lx %s\n", kTestVirt, phys,
            (match && gone) ? "ok" : "FAILED");
   out.Hex("virt", kTestVirt);

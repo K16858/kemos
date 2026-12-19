@@ -16,27 +16,25 @@ void ClearPage(void* page) {
   }
 }
 
-PageMapEntry* NewTable() {
-  void* page = AllocPage();
-  if (page == nullptr) {
-    return nullptr;
-  }
-  ClearPage(page);
-  return static_cast<PageMapEntry*>(page);
+PageMapEntry* PhysToTable(uint64_t phys) {
+  return static_cast<PageMapEntry*>(PhysToVirt(phys));
 }
 
-PageMapEntry* PhysToTable(uint64_t phys) {
-  return reinterpret_cast<PageMapEntry*>(phys);
+uint64_t NewTable() {
+  const uint64_t phys = AllocPage();
+  if (phys != 0) {
+    ClearPage(PhysToVirt(phys));
+  }
+  return phys;
 }
 
 PageMapEntry* GetOrCreate(PageMapEntry* table, int index, uint64_t flags) {
   if (!table[index].Present()) {
-    PageMapEntry* next = NewTable();
-    if (next == nullptr) {
+    const uint64_t next = NewTable();
+    if (next == 0) {
       return nullptr;
     }
-    table[index].Set(reinterpret_cast<uint64_t>(next),
-                      kPagePresent | kPageWritable);
+    table[index].Set(next, kPagePresent | kPageWritable);
   }
   table[index].data |= flags & kPageUser;
   return PhysToTable(table[index].Pointer());
@@ -88,39 +86,15 @@ bool MapRange4K(PageMapEntry* pml4, uint64_t start, uint64_t end) {
   return true;
 }
 
-bool FindPhysicalMapEnd() {
-  const MemoryMap* map = GetMemoryMap();
-  if (map == nullptr || map->buffer == nullptr || map->descriptor_size == 0) {
-    return false;
-  }
-
-  uint64_t end = 0;
-  const uint8_t* p = static_cast<const uint8_t*>(map->buffer);
-  for (unsigned long long off = 0;
-       off + sizeof(MemoryDescriptor) <= map->map_size;
-       off += map->descriptor_size) {
-    const MemoryDescriptor* desc =
-        reinterpret_cast<const MemoryDescriptor*>(p + off);
-    if (!IsUsableMemoryType(desc->type)) {
-      continue;
-    }
-    const uint64_t desc_end =
-        desc->physical_start + desc->number_of_pages * kPageSize;
-    if (desc_end > end) {
-      end = desc_end;
-    }
-  }
-  g_map_end = end;
-  return end != 0;
-}
-
 bool SetupIdentityPaging(const FrameBufferConfig& frame_buffer_config) {
-  PageMapEntry* pml4 = NewTable();
-  if (pml4 == nullptr) {
+  const uint64_t pml4_phys = NewTable();
+  if (pml4_phys == 0) {
     return false;
   }
+  PageMapEntry* pml4 = PhysToTable(pml4_phys);
 
-  if (!FindPhysicalMapEnd()) {
+  g_map_end = PhysicalRamEnd();
+  if (g_map_end == 0) {
     return false;
   }
   if (!MapRange4K(pml4, 0, g_map_end)) {
@@ -139,7 +113,7 @@ bool SetupIdentityPaging(const FrameBufferConfig& frame_buffer_config) {
     }
   }
 
-  g_cr3 = reinterpret_cast<uint64_t>(pml4);
+  g_cr3 = pml4_phys;
   return true;
 }
 
@@ -185,10 +159,6 @@ void InitializePaging(const FrameBufferConfig& frame_buffer_config) {
     return;
   }
   LoadCR3(g_cr3);
-}
-
-bool MapIdentityRange(uint64_t start, uint64_t end) {
-  return MapRange4K(PML4Entry(), start, end);
 }
 
 void* MapMmio(uint64_t phys, uint64_t size) {

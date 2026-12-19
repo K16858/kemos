@@ -1,6 +1,6 @@
 #include "acpi/acpi.hpp"
 
-#include "memory/paging.hpp"
+#include "memory/memory.hpp"
 #include "shell/printk.hpp"
 
 namespace {
@@ -144,17 +144,9 @@ bool SignatureEq(const char* a, const char* b, int n) {
   return true;
 }
 
-bool MapPhysical(uint64_t addr, uint64_t length) {
-  return MapIdentityRange(addr, addr + length);
-}
-
 const SdtHeader* MapTable(uint64_t addr) {
-  if (!MapPhysical(addr, sizeof(SdtHeader))) {
-    return nullptr;
-  }
-  const SdtHeader* header = reinterpret_cast<const SdtHeader*>(addr);
-  if (header->length < sizeof(SdtHeader) ||
-      !MapPhysical(addr, header->length)) {
+  const SdtHeader* header = static_cast<const SdtHeader*>(PhysToVirt(addr));
+  if (header->length < sizeof(SdtHeader)) {
     return nullptr;
   }
   if (!ChecksumOk(header, header->length)) {
@@ -278,11 +270,7 @@ void RegisterTable(const SdtHeader* header, uint64_t addr) {
 }  // namespace
 
 bool InitializeAcpi(uint64_t rsdp_phys) {
-  if (!MapPhysical(rsdp_phys, sizeof(Rsdp))) {
-    printk("acpi: cannot map RSDP\n");
-    return false;
-  }
-  const Rsdp* rsdp = reinterpret_cast<const Rsdp*>(rsdp_phys);
+  const Rsdp* rsdp = static_cast<const Rsdp*>(PhysToVirt(rsdp_phys));
   if (!SignatureEq(rsdp->signature, "RSD PTR ", 8) ||
       !ChecksumOk(rsdp, 20) || rsdp->revision < 2 ||
       rsdp->length < sizeof(Rsdp) || !ChecksumOk(rsdp, rsdp->length)) {
@@ -322,7 +310,7 @@ const AcpiTableInfo* AcpiTables() {
 const void* FindTable(const char* signature) {
   for (int i = 0; i < g_num_tables; ++i) {
     if (SignatureEq(g_tables[i].signature, signature, 4)) {
-      return reinterpret_cast<const void*>(g_tables[i].address);
+      return PhysToVirt(g_tables[i].address);
     }
   }
   return nullptr;

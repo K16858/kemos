@@ -30,7 +30,6 @@ inline int PTIndex(uint64_t addr) { return static_cast<int>((addr >> 12) & 0x1ff
 void InitializePaging(const FrameBufferConfig& frame_buffer_config);
 uint64_t PagingCR3();
 uint64_t PagingMapEnd();
-bool MapIdentityRange(uint64_t start, uint64_t end);
 bool MapPage(uint64_t virt, uint64_t phys, uint64_t flags);
 bool UnmapPage(uint64_t virt);
 bool Translate(uint64_t virt, uint64_t* phys);

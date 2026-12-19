@@ -78,6 +78,20 @@ bool IsUsableMemoryType(uint32_t type) {
   }
 }
 
+static bool IsRamMemoryType(uint32_t type) {
+  switch (type) {
+    case kEfiReserved:
+    case kEfiUnusableMemory:
+    case kEfiMemoryMappedIO:
+    case kEfiMemoryMappedIOPortSpace:
+    case kEfiPalCode:
+    case kEfiPersistentMemory:
+      return false;
+    default:
+      return true;
+  }
+}
+
 bool SummarizeMemoryMap(MemoryMapSummary* out) {
   if (out == nullptr) {
     return false;
@@ -125,6 +139,30 @@ bool SummarizeMemoryMap(MemoryMapSummary* out) {
   }
   out->descriptors = i;
   return true;
+}
+
+unsigned long long PhysicalRamEnd() {
+  const MemoryMap* map = GetMemoryMap();
+  if (map == nullptr || map->descriptor_size == 0) {
+    return 0;
+  }
+  unsigned long long end = 0;
+  const uint8_t* p = static_cast<const uint8_t*>(map->buffer);
+  for (unsigned long long off = 0;
+       off + sizeof(MemoryDescriptor) <= map->map_size;
+       off += map->descriptor_size) {
+    const MemoryDescriptor* desc =
+        reinterpret_cast<const MemoryDescriptor*>(p + off);
+    if (!IsRamMemoryType(desc->type)) {
+      continue;
+    }
+    const unsigned long long desc_end =
+        desc->physical_start + desc->number_of_pages * kPageSize;
+    if (desc_end > end) {
+      end = desc_end;
+    }
+  }
+  return end;
 }
 
 const char* MemoryTypeName(uint32_t type) {

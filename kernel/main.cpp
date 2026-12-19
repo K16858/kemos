@@ -37,13 +37,14 @@ extern "C" void KernelMain(const BootInfo* boot_info) {
 
   {
     constexpr int kStackPages = 16;
-    void* top = AllocPage();
+    const unsigned long long top = AllocPage();
     for (int i = 1; i < kStackPages; ++i) {
       AllocPage();
     }
-    if (top != nullptr) {
+    if (top != 0) {
       const unsigned long long stack_top =
-          reinterpret_cast<unsigned long long>(top) + kStackPages * kPageSize;
+          reinterpret_cast<unsigned long long>(PhysToVirt(top)) +
+          kStackPages * kPageSize;
       __asm__ volatile("mov %0, %%rsp" : : "r"(stack_top) : "memory");
     }
   }

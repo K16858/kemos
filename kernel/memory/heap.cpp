@@ -73,14 +73,14 @@ Block* TakeFromFreeList(size_t size) {
 
 Block* AllocContiguous(size_t total) {
   const size_t pages = (total + kPageSize - 1) / kPageSize;
-  uint8_t* first = static_cast<uint8_t*>(AllocPage());
-  if (first == nullptr) {
+  const unsigned long long first = AllocPage();
+  if (first == 0) {
     return nullptr;
   }
   for (size_t i = 1; i < pages; ++i) {
-    void* page = AllocPage();
+    const unsigned long long page = AllocPage();
     if (page != first + i * kPageSize) {
-      if (page != nullptr) {
+      if (page != 0) {
         FreePage(page);
       }
       for (size_t j = 0; j < i; ++j) {
@@ -89,7 +89,7 @@ Block* AllocContiguous(size_t total) {
       return nullptr;
     }
   }
-  Block* b = reinterpret_cast<Block*>(first);
+  Block* b = static_cast<Block*>(PhysToVirt(first));
   b->size = pages * kPageSize - sizeof(Block);
   return b;
 }
@@ -126,7 +126,7 @@ void ReleasePages(Block* b) {
     InsertFree(tail);
   }
   for (uintptr_t page = lo; page < hi; page += kPageSize) {
-    FreePage(reinterpret_cast<void*>(page));
+    FreePage(VirtToPhys(reinterpret_cast<void*>(page)));
   }
 }
 

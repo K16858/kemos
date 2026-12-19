@@ -163,7 +163,7 @@ bool PlaceBitmaps() {
       continue;
     }
     const unsigned long long base = g_ranges[i].start;
-    g_managed = reinterpret_cast<unsigned long long*>(base);
+    g_managed = static_cast<unsigned long long*>(PhysToVirt(base));
     g_free = g_managed + words;
     for (unsigned long long j = 0; j < 2 * words; ++j) {
       g_managed[j] = 0;
@@ -238,21 +238,20 @@ unsigned long long FrameUsedPages() {
   return g_managed_pages - g_free_pages;
 }
 
-void* AllocPage() {
+unsigned long long AllocPage() {
   for (unsigned long long i = g_first_free; i < g_total_pages; ++i) {
     if (TestBit(g_free, i)) {
       ClearBit(g_free, i);
       --g_free_pages;
       g_first_free = i + 1;
-      return reinterpret_cast<void*>(i * kPageSize);
+      return i * kPageSize;
     }
   }
   g_first_free = g_total_pages;
-  return nullptr;
+  return 0;
 }
 
-FreeResult FreePage(void* page) {
-  const unsigned long long addr = reinterpret_cast<unsigned long long>(page);
+FreeResult FreePage(unsigned long long addr) {
   if ((addr & (kPageSize - 1)) != 0) {
     return FreeResult::kMisaligned;
   }
