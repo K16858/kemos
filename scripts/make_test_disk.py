@@ -2,6 +2,7 @@
 """Builds a reproducible test disk image with one FAT32 partition.
 
 usage: make_test_disk.py IMAGE [--size-mib N] [--mbr] [--bin-dir DIR]
+                         [--config KEY=VALUE ...]
 
 The image has a protective MBR + GPT (primary and backup) by default, or a
 plain MBR with --mbr. The single partition starts at LBA 2048 and is formatted
@@ -223,6 +224,9 @@ def main():
     ap.add_argument("--size-mib", type=int, default=64)
     ap.add_argument("--bin-dir", default=os.path.join(ROOT, "user", "build"))
     ap.add_argument("--mbr", action="store_true", help="plain MBR instead of GPT")
+    ap.add_argument("--config", action="append", default=[], metavar="KEY=VALUE",
+                    help="write /etc/kemos.conf with these lines (test values "
+                         "only, never a real key)")
     args = ap.parse_args()
 
     total = args.size_mib * 1024 * 1024 // SECTOR
@@ -238,6 +242,8 @@ def main():
                     str(part_sectors // 2)], check=True)
     with open(args.image, "r+b") as f:
         dirs = {"bin": bin_files(args.bin_dir)}
+        if args.config:
+            dirs["etc"] = {"kemos.conf": "".join(l + "\n" for l in args.config).encode()}
         populate(f, FIRST_LBA * SECTOR, {d: files for d, files in dirs.items() if files})
 
 
