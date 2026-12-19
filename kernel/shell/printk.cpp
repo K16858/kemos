@@ -1,31 +1,54 @@
 #include "shell/printk.hpp"
 
 #include <cstdarg>
+#include <cstddef>
 #include <cstdint>
 
 #include "cpu/interrupt_guard.hpp"
+#include "shell/machine.hpp"
 
 namespace {
 
 Console* g_log_console = nullptr;
 
-void PutChar(char c) {
+struct Sink {
+  void (*put)(Sink& sink, char c);
+  char* buf;
+  size_t size;
+  size_t len;
+  bool to_log;
+};
+
+void ConsolePut(Sink& sink, char c) {
   if (g_log_console == nullptr) {
     return;
   }
   char buf[2] = {c, '\0'};
   g_log_console->PutString(buf);
-}
-
-void PutString(const char* s) {
-  if (g_log_console == nullptr || s == nullptr) {
-    return;
+  if (sink.to_log) {
+    MachineLogChar(c);
   }
-  g_log_console->PutString(s);
 }
 
-void PutUint(uint64_t value, unsigned base, bool uppercase, int width = 0,
-             char pad = ' ') {
+void BufferPut(Sink& sink, char c) {
+  if (sink.len + 1 < sink.size) {
+    sink.buf[sink.len] = c;
+  }
+  ++sink.len;
+}
+
+void PutChar(Sink& sink, char c) {
+  sink.put(sink, c);
+}
+
+void PutString(Sink& sink, const char* s) {
+  for (; *s != '\0'; ++s) {
+    PutChar(sink, *s);
+  }
+}
+
+void PutUint(Sink& sink, uint64_t value, unsigned base, bool uppercase,
+             int width = 0, char pad = ' ') {
   char buf[32];
   int i = 0;
   if (value == 0) {
@@ -41,39 +64,30 @@ void PutUint(uint64_t value, unsigned base, bool uppercase, int width = 0,
     value /= base;
   }
   for (int n = i; n < width; ++n) {
-    PutChar(pad);
+    PutChar(sink, pad);
   }
   while (i > 0) {
-    PutChar(buf[--i]);
+    PutChar(sink, buf[--i]);
   }
 }
 
-void PutInt(int64_t value, int width, char pad) {
+void PutInt(Sink& sink, int64_t value, int width, char pad) {
   if (value < 0) {
-    PutChar('-');
-    PutUint(static_cast<uint64_t>(-value), 10, false, width - 1, pad);
+    PutChar(sink, '-');
+    PutUint(sink, static_cast<uint64_t>(-value), 10, false, width - 1, pad);
   } else {
-    PutUint(static_cast<uint64_t>(value), 10, false, width, pad);
+    PutUint(sink, static_cast<uint64_t>(value), 10, false, width, pad);
   }
 }
 
-}  // namespace
-
-void SetLogConsole(Console* console) {
-  g_log_console = console;
-}
-
-int vprintk(const char* format, va_list args) {
+int Format(Sink& sink, const char* format, va_list args) {
   if (format == nullptr) {
     return 0;
   }
-  InterruptGuard guard;
-
   int written = 0;
-
   for (const char* p = format; *p != '\0'; ++p) {
     if (*p != '%') {
-      PutChar(*p);
+      PutChar(sink, *p);
       ++written;
       continue;
     }
@@ -101,12 +115,12 @@ int vprintk(const char* format, va_list args) {
 
     switch (*p) {
       case '%':
-        PutChar('%');
+        PutChar(sink, '%');
         ++written;
         break;
       case 'c': {
         const char c = static_cast<char>(va_arg(args, int));
-        PutChar(c);
+        PutChar(sink, c);
         ++written;
         break;
       }
@@ -116,36 +130,36 @@ int vprintk(const char* format, va_list args) {
           s = "(null)";
         }
         for (const char* q = s; *q != '\0'; ++q) {
-          PutChar(*q);
+          PutChar(sink, *q);
           ++written;
         }
         break;
       }
       case 'd':
-        PutInt(va_arg(args, int), width, pad);
+        PutInt(sink, va_arg(args, int), width, pad);
         ++written;
         break;
       case 'u':
-        PutUint(is_long ? va_arg(args, unsigned long long)
+        PutUint(sink, is_long ? va_arg(args, unsigned long long)
                         : va_arg(args, unsigned int),
                 10, false, width, pad);
         ++written;
         break;
       case 'x':
-        PutUint(is_long ? va_arg(args, unsigned long long)
+        PutUint(sink, is_long ? va_arg(args, unsigned long long)
                         : va_arg(args, unsigned int),
                 16, false, width, pad);
         ++written;
         break;
       case 'p': {
-        PutString("0x");
-        PutUint(reinterpret_cast<uint64_t>(va_arg(args, void*)), 16, false);
+        PutString(sink, "0x");
+        PutUint(sink, reinterpret_cast<uint64_t>(va_arg(args, void*)), 16, false);
         written += 2;
         break;
       }
       default:
-        PutChar('%');
-        PutChar(*p);
+        PutChar(sink, '%');
+        PutChar(sink, *p);
         written += 2;
         break;
     }
@@ -154,10 +168,53 @@ int vprintk(const char* format, va_list args) {
   return written;
 }
 
+}  // namespace
+
+void SetLogConsole(Console* console) {
+  g_log_console = console;
+}
+
+int vprintk(const char* format, va_list args) {
+  InterruptGuard guard;
+  Sink sink{ConsolePut, nullptr, 0, 0, true};
+  return Format(sink, format, args);
+}
+
+int vprintk_console(const char* format, va_list args) {
+  InterruptGuard guard;
+  Sink sink{ConsolePut, nullptr, 0, 0, false};
+  return Format(sink, format, args);
+}
+
+int vsnprintk(char* buf, size_t size, const char* format, va_list args) {
+  Sink sink{BufferPut, buf, size, 0, false};
+  Format(sink, format, args);
+  if (size > 0) {
+    buf[sink.len < size ? sink.len : size - 1] = '\0';
+  }
+  return static_cast<int>(sink.len);
+}
+
 int printk(const char* format, ...) {
   va_list args;
   va_start(args, format);
   const int written = vprintk(format, args);
+  va_end(args);
+  return written;
+}
+
+int printk_console(const char* format, ...) {
+  va_list args;
+  va_start(args, format);
+  const int written = vprintk_console(format, args);
+  va_end(args);
+  return written;
+}
+
+int snprintk(char* buf, size_t size, const char* format, ...) {
+  va_list args;
+  va_start(args, format);
+  const int written = vsnprintk(buf, size, format, args);
   va_end(args);
   return written;
 }
