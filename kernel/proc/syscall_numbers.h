@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 // カーネルとユーザプログラムで共有する。引数は rdi, rsi, rdx, r10, r8, r9、
-// 番号は rax、戻り値は rax。失敗は -1
+// 番号は rax、戻り値は rax。失敗は -E*(下のErrno)
 enum SyscallNumber {
   SYS_EXIT = 0,      // exit(code)
   SYS_WRITE = 1,     // write(fd, buf, len): fd 1/2 はコンソール、3以降はファイル。書いたバイト数を返す
@@ -20,6 +20,27 @@ enum SyscallNumber {
   SYS_UNLINK = 12,   // unlink(path): ファイルまたは空ディレクトリ
   SYS_SPAWN = 13,    // spawn(path, argv): argvはNULL終端。pidを返す
   SYS_WAIT = 14      // wait(pid): 終了コードを返す
+};
+
+enum Errno {
+  EPERM = 1,
+  ENOENT = 2,
+  EINTR = 4,
+  EIO = 5,
+  EBADF = 9,
+  ECHILD = 10,
+  EAGAIN = 11,
+  ENOMEM = 12,
+  EFAULT = 14,
+  EBUSY = 16,
+  EEXIST = 17,
+  ENOTDIR = 20,
+  EISDIR = 21,
+  EINVAL = 22,
+  EMFILE = 24,
+  ENOSPC = 28,
+  ENOSYS = 38,
+  ENOTEMPTY = 39
 };
 
 // VfsOpenのフラグと同じ値

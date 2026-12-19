@@ -8,6 +8,7 @@
 #include "memory/heap.hpp"
 #include "memory/memory.hpp"
 #include "proc/elf.hpp"
+#include "proc/errno_map.hpp"
 #include "shell/printk.hpp"
 
 extern "C" void* memset(void*, int, size_t);
@@ -170,13 +171,13 @@ int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
   Process* p = AllocSlot();
   if (p == nullptr) {
     *error = "too many processes";
-    return -1;
+    return -EAGAIN;
   }
   p->as = AddressSpaceCreate();
   if (p->as == nullptr) {
     p->in_use = false;
     *error = "out of memory";
-    return -1;
+    return -ENOMEM;
   }
   *error = ElfLoad(p->as, elf, len, &p->entry);
   if (*error == nullptr) {
@@ -185,7 +186,7 @@ int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
   if (*error != nullptr) {
     AddressSpaceDestroy(p->as);
     p->in_use = false;
-    return -1;
+    return -EINVAL;
   }
   p->detached = detached;
 
@@ -197,7 +198,7 @@ int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
     AddressSpaceDestroy(p->as);
     p->in_use = false;
     *error = "out of memory";
-    return -1;
+    return -ENOMEM;
   }
   p->pid = task->id;
   return static_cast<int>(p->pid);
@@ -213,16 +214,16 @@ int ProcessSpawnFile(const char* path, int argc, const char* const* argv,
   }
   if (err != FsError::kOk) {
     *error = FsErrorMessage(err);
-    return -1;
+    return ErrnoFromFs(err);
   }
   uint8_t* image = static_cast<uint8_t*>(KMalloc(info.size));
   if (image == nullptr) {
     *error = "out of memory";
-    return -1;
+    return -ENOMEM;
   }
   uint32_t size = 0;
   err = VfsReadFile(path, image, info.size, &size);
-  int pid = -1;
+  int pid = ErrnoFromFs(err);
   if (err == FsError::kOk) {
     pid = ProcessSpawn(BaseName(path), image, size, argc, argv, detached,
                        parent, capture, error);

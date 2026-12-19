@@ -45,7 +45,7 @@ struct Process {
   WaitQueue waiters;
 };
 
-// ELFイメージからプロセスを作って開始する。parentがあれば出力先(capture)は親のものを引き継ぐ。成功ならpid、失敗なら-1と*errorに理由
+// ELFイメージからプロセスを作って開始する。parentがあれば出力先(capture)は親のものを引き継ぐ。成功ならpid、失敗なら負のerrnoと*errorに理由
 int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
                  const char* const* argv, bool detached, Process* parent,
                  ProcessCapture* capture, const char** error);
