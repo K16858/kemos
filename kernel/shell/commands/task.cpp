@@ -77,7 +77,7 @@ Status CmdSpawn(const char* args, Output& out) {
       return Failure("out of memory", ErrorKind::kNoMemory);
     }
     out.Text("spawned %u\n", task->id);
-    out.Uint("id", task->id);
+    out.Uint("task", task->id);
     return Ok();
   }
   return UsageError();
@@ -95,7 +95,7 @@ Status CmdKill(const char* args, Output& out) {
       return Failure("cannot kill idle or the running task");
   }
   out.Text("killed %u\n", id);
-  out.Uint("id", id);
+  out.Uint("task", id);
   return Ok();
 }
 
