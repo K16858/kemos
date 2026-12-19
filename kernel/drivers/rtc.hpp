@@ -12,3 +12,6 @@ struct DateTime {
 };
 
 DateTime ReadRtc();
+
+uint64_t DateTimeToUnix(const DateTime& dt);
+DateTime UnixToDateTime(uint64_t unix_seconds);
