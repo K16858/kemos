@@ -1,4 +1,5 @@
 #include "graphics/screen.hpp"
+#include "gui/gui.hpp"
 #include "input/mouse.hpp"
 #include "interrupt/timer.hpp"
 #include "shell/command.hpp"
@@ -56,9 +57,36 @@ Status CmdFbBench(const char* args, Output& out) {
   return Ok();
 }
 
+Status CmdGui(const char* args, Output& out) {
+  const bool off = StrEq(args, "off");
+  if (args[0] != '\0' && !off) {
+    return UsageError();
+  }
+  if (off) {
+    if (!GuiRunning()) {
+      return Failure("gui is not running");
+    }
+    GuiStop();
+    out.Text("gui stopped\n");
+  } else {
+    if (GuiRunning()) {
+      return Failure("gui is already running");
+    }
+    if (!GuiStart()) {
+      return Failure("gui start failed");
+    }
+    out.Text("gui started\n");
+  }
+  out.Bool("running", GuiRunning());
+  out.Uint("windows", GuiWindowCount());
+  return Ok();
+}
+
 const Command kCommands[] = {
     {"mouse", "show mouse position, buttons and packet counts", "mouse",
      CmdMouse},
+    {"gui", "start the GUI (gui off returns to the text console)", "gui [off]",
+     CmdGui},
     {"fbbench", "time full-screen frame buffer fills (redraws the console)",
      "fbbench", CmdFbBench},
 };
