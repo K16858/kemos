@@ -188,9 +188,5 @@ void InitializePaging(const FrameBufferConfig& frame_buffer_config) {
 }
 
 bool MapIdentityRange(uint64_t start, uint64_t end) {
-  if (!MapRange4K(reinterpret_cast<PageMapEntry*>(g_cr3), start, end)) {
-    return false;
-  }
-  LoadCR3(g_cr3);
-  return true;
+  return MapRange4K(PML4Entry(), start, end);
 }
