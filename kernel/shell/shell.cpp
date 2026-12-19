@@ -2,6 +2,7 @@
 
 #include <cstddef>
 
+#include "acpi/acpi.hpp"
 #include "shell/printk.hpp"
 #include "input/readline.hpp"
 #include "interrupt/timer.hpp"
@@ -47,7 +48,7 @@ void PrintPrompt() {
 
 void CmdHelp(const char* /*args*/) {
   printk(
-      "commands: help clear echo heap uptime sleep memmap pages alloc free paging fault\n");
+      "commands: help clear echo heap uptime sleep memmap pages alloc free paging fault acpi\n");
 }
 
 void CmdClear(const char* /*args*/) {
@@ -310,6 +311,49 @@ void CmdFault(const char* args) {
   }
 }
 
+void CmdAcpi(const char* /*args*/) {
+  const AcpiTableInfo* tables = AcpiTables();
+  for (int i = 0; i < AcpiTableCount(); ++i) {
+    printk("%s 0x%lx %u\n", tables[i].signature, tables[i].address,
+           tables[i].length);
+  }
+
+  const MadtInfo& madt = GetMadt();
+  if (madt.valid) {
+    printk("MADT lapic=0x%lx cpus=%d\n", madt.local_apic_address,
+           madt.num_cpus);
+    for (int i = 0; i < madt.num_cpus; ++i) {
+      printk("  cpu acpi_id=%u apic_id=%u\n", madt.cpus[i].acpi_id,
+             madt.cpus[i].apic_id);
+    }
+    for (int i = 0; i < madt.num_ioapics; ++i) {
+      printk("  ioapic id=%u addr=0x%x gsi_base=%u\n", madt.ioapics[i].id,
+             madt.ioapics[i].address, madt.ioapics[i].gsi_base);
+    }
+    for (int i = 0; i < madt.num_overrides; ++i) {
+      printk("  override bus=%u irq=%u gsi=%u flags=0x%x\n",
+             madt.overrides[i].bus, madt.overrides[i].source,
+             madt.overrides[i].gsi, madt.overrides[i].flags);
+    }
+  }
+
+  const McfgInfo& mcfg = GetMcfg();
+  if (mcfg.valid) {
+    for (int i = 0; i < mcfg.num_entries; ++i) {
+      printk("MCFG base=0x%lx seg=%u bus=%u-%u\n", mcfg.entries[i].base,
+             mcfg.entries[i].segment, mcfg.entries[i].start_bus,
+             mcfg.entries[i].end_bus);
+    }
+  }
+
+  const FadtInfo& fadt = GetFadt();
+  if (fadt.valid) {
+    printk("FADT pm_timer=0x%x len=%u %s century=%u\n", fadt.pm_timer_port,
+           fadt.pm_timer_length, fadt.pm_timer_32bit ? "32bit" : "24bit",
+           fadt.century_register);
+  }
+}
+
 using CommandHandler = void (*)(const char* args);
 
 struct Command {
@@ -331,6 +375,7 @@ const Command commands[] = {
     {"free", CmdFree},
     {"paging", CmdPaging},
     {"fault", CmdFault},
+    {"acpi", CmdAcpi},
 };
 
 void Execute(const char* line) {
