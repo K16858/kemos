@@ -8,6 +8,7 @@ constexpr unsigned long long kPageSize = 4096;
 // 物理アドレスと仮想アドレスの対応を知っているのはここだけ
 constexpr unsigned long long kPhysMapBase = KEMOS_HHDM_BASE;
 constexpr unsigned long long kKernelBase = KEMOS_KERNEL_BASE;
+constexpr unsigned long long kMmioBase = 0xffffff0000000000ull;
 
 inline void* PhysToVirt(unsigned long long phys) {
   return reinterpret_cast<void*>(phys + kPhysMapBase);

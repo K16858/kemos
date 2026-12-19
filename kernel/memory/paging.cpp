@@ -10,6 +10,8 @@ constexpr uint64_t kHugePageSize = 2ull * 1024 * 1024;
 
 uint64_t g_cr3 = 0;
 uint64_t g_map_end = 0;
+// HHDMは通常のRAM(WB)専用。MMIOはキャッシュ無効の専用窓へ順に割り当てる
+uint64_t g_mmio_next = kMmioBase;
 
 uint64_t AlignDown(uint64_t v, uint64_t unit) { return v & ~(unit - 1); }
 uint64_t AlignUp(uint64_t v, uint64_t unit) {
@@ -235,13 +237,16 @@ void InitializePaging(const FrameBufferConfig& frame_buffer_config,
 }
 
 void* MapMmio(uint64_t phys, uint64_t size) {
-  const uint64_t start = phys & ~(kPageSize - 1);
-  const uint64_t end = (phys + size + kPageSize - 1) & ~(kPageSize - 1);
-  for (uint64_t addr = start; addr < end; addr += kPageSize) {
-    if (!MapPage(addr, addr,
+  const uint64_t offset = phys & (kPageSize - 1);
+  const uint64_t start = phys - offset;
+  const uint64_t length = AlignUp(offset + size, kPageSize);
+  const uint64_t base = g_mmio_next;
+  for (uint64_t i = 0; i < length; i += kPageSize) {
+    if (!MapPage(base + i, start + i,
                  kPageCacheDisable | kPageWriteThrough | kPageWritable)) {
       return nullptr;
     }
   }
-  return reinterpret_cast<void*>(phys);
+  g_mmio_next += length;
+  return reinterpret_cast<void*>(base + offset);
 }
