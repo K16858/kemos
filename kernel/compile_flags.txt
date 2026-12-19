@@ -5,3 +5,4 @@
 -fno-rtti
 -mno-red-zone
 -Wall
+-mgeneral-regs-only

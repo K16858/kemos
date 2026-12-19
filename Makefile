@@ -23,7 +23,7 @@ GRAPHICS_DIR := $(KERNEL_DIR)/graphics
 INTERRUPT_DIR := $(KERNEL_DIR)/interrupt
 
 KERNEL_CXXFLAGS := --target=x86_64-elf -O2 -Wall -g --std=c++17 \
-	-ffreestanding -mcmodel=kernel -mno-red-zone -fno-exceptions -fno-rtti -I$(KERNEL_DIR) \
+	-ffreestanding -mcmodel=kernel -mno-red-zone -mgeneral-regs-only -fno-exceptions -fno-rtti -I$(KERNEL_DIR) \
 	-MMD -MP
 
 FONT_BDF := $(GRAPHICS_DIR)/font/ter-u16n.bdf
