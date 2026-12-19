@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include "cpu/interrupt_guard.hpp"
+#include "crypto/random.hpp"
 #include "interrupt/timer.hpp"
 #include "net/bytes.hpp"
 #include "net/ip.hpp"
@@ -80,38 +81,18 @@ struct Conn {
 
 Conn g_conns[kMaxConns];
 uint16_t g_next_port = kEphemeralFirst;
-uint32_t g_isn_counter;
 
 uint64_t MsToTicks(uint32_t ms) {
   return (static_cast<uint64_t>(ms) * TimerFrequency() + 999) / 1000;
 }
 
-bool HasRdrand() {
-  uint32_t eax = 1;
-  uint32_t ebx;
-  uint32_t ecx = 0;
-  uint32_t edx;
-  __asm__ volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
-  return (ecx >> 30) & 1;
-}
-
-int g_rdrand = -1;
-
-uint32_t NewIsn() {
-  if (g_rdrand < 0) {
-    g_rdrand = HasRdrand();
+bool NewIsn(uint32_t& isn) {
+  uint8_t bytes[4];
+  if (!RandomBytes(bytes, sizeof(bytes))) {
+    return false;
   }
-  uint32_t isn = static_cast<uint32_t>(TimerGetTicks()) * 0x9e3779b1u +
-                 (++g_isn_counter) * 0x10001u;
-  if (g_rdrand == 1) {
-    uint64_t r;
-    uint8_t ok;
-    __asm__ volatile("rdrand %0; setc %1" : "=r"(r), "=qm"(ok));
-    if (ok) {
-      isn ^= static_cast<uint32_t>(r);
-    }
-  }
-  return isn;
+  isn = NetGet32(bytes);
+  return true;
 }
 
 bool SeqLt(uint32_t a, uint32_t b) { return static_cast<int32_t>(a - b) < 0; }
@@ -544,6 +525,10 @@ void TcpPoll() {
 }
 
 int TcpConnect(const uint8_t ip[4], uint16_t port, uint32_t timeout_ms) {
+  uint32_t iss;
+  if (!NewIsn(iss)) {
+    return kTcpErrNoEntropy;
+  }
   int handle = -1;
   {
     InterruptGuard guard;
@@ -574,7 +559,7 @@ int TcpConnect(const uint8_t ip[4], uint16_t port, uint32_t timeout_ms) {
     c.remote_port = port;
     NetCopy(c.remote_ip, ip, 4);
     c.mss = kMss;
-    c.iss = NewIsn();
+    c.iss = iss;
     c.snd_una = c.iss;
     c.snd_nxt = c.iss + 1;
     c.rto_ms = kInitialRtoMs;
@@ -708,6 +693,8 @@ const char* TcpErrorName(int error) {
       return "connection closed";
     case kTcpErrUnreachable:
       return "host unreachable (ARP failed)";
+    case kTcpErrNoEntropy:
+      return "entropy pool not seeded";
     default:
       return "bad handle";
   }

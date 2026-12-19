@@ -9,6 +9,7 @@ constexpr int kTcpErrNoResource = -3;
 constexpr int kTcpErrClosed = -4;
 constexpr int kTcpErrUnreachable = -5;
 constexpr int kTcpErrBadHandle = -6;
+constexpr int kTcpErrNoEntropy = -7;
 
 // Registers the TCP handler with the IP layer.
 void InitializeTcp();
