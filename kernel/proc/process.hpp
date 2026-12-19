@@ -8,6 +8,8 @@
 
 constexpr size_t kMaxProcesses = 16;
 constexpr int kMaxArgs = 16;
+constexpr int kMaxFds = 16;
+constexpr int kFirstFileFd = 3;
 constexpr int kExitKilled = 137;
 // ユーザ例外で死んだプロセスの終了コードは 128 + 例外ベクタ番号
 
@@ -33,6 +35,8 @@ struct Process {
   int exit_code;
   bool faulted;
   ProcessCapture* capture;
+  // ユーザfd(3以降)に対応するVFSのfd。未使用は-1
+  int files[kMaxFds];
   AddressSpace* as;
   uint64_t entry;
   uint64_t user_rsp;
@@ -43,8 +47,13 @@ struct Process {
 int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
                  const char* const* argv, bool detached, ProcessCapture* capture,
                  const char** error);
+// VFS上のELFファイルを読み込んで、ProcessSpawnと同様に開始する
+int ProcessSpawnFile(const char* path, int argc, const char* const* argv,
+                     bool detached, ProcessCapture* capture, const char** error);
 // 終了を待って結果を返し、スロットを解放する。detachedや未知のpidはfalse
 bool ProcessWait(uint32_t pid, ProcessResult* result);
+// TaskKillで殺されたプロセスのファイルを閉じる。タスク文脈から呼ぶ
+void ProcessReapFiles();
 // 実行中のプロセス(ユーザタスク)。カーネルタスクならnullptr
 Process* ProcessCurrent();
 [[noreturn]] void ProcessExit(int exit_code);

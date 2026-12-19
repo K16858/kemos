@@ -2,8 +2,10 @@
 
 #include "cpu/interrupt_guard.hpp"
 #include "cpu/segment.hpp"
+#include "fs/vfs.hpp"
 #include "interrupt/asmfunc.h"
 #include "memory/frame.hpp"
+#include "memory/heap.hpp"
 #include "memory/memory.hpp"
 #include "proc/elf.hpp"
 #include "shell/printk.hpp"
@@ -17,7 +19,12 @@ namespace {
 constexpr size_t kMaxArgBytes = 1024;
 constexpr size_t kStackImageMax = kMaxArgBytes + (kMaxArgs + 3) * 8 + 16;
 
+constexpr uint32_t kMaxElfFileSize = 1024 * 1024;
+
 Process g_processes[kMaxProcesses];
+// TaskKillは割り込み禁止で呼ばれVfsCloseできないので、閉じるfdをここへ溜める
+int g_orphan_files[kMaxProcesses * kMaxFds];
+int g_orphan_count = 0;
 
 uint64_t AlignUp16(uint64_t v) {
   return (v + 15) & ~15ull;
@@ -42,11 +49,33 @@ Process* AllocSlot() {
       p.exit_code = 0;
       p.faulted = false;
       p.capture = nullptr;
+      for (int& fd : p.files) {
+        fd = -1;
+      }
       p.as = nullptr;
       return &p;
     }
   }
   return nullptr;
+}
+
+void CloseFiles(Process* p) {
+  for (int& fd : p->files) {
+    if (fd >= 0) {
+      VfsClose(fd);
+      fd = -1;
+    }
+  }
+}
+
+const char* BaseName(const char* path) {
+  const char* base = path;
+  for (const char* c = path; *c != '\0'; ++c) {
+    if (*c == '/') {
+      base = c + 1;
+    }
+  }
+  return base;
 }
 
 void Finish(Process* p, int exit_code) {
@@ -127,6 +156,7 @@ void ProcessMain(void* arg) {
 int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
                  const char* const* argv, bool detached, ProcessCapture* capture,
                  const char** error) {
+  ProcessReapFiles();
   Process* p = AllocSlot();
   if (p == nullptr) {
     *error = "too many processes";
@@ -162,6 +192,36 @@ int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
   return static_cast<int>(p->pid);
 }
 
+int ProcessSpawnFile(const char* path, int argc, const char* const* argv,
+                     bool detached, ProcessCapture* capture,
+                     const char** error) {
+  VfsStatInfo info;
+  FsError err = VfsStat(path, &info);
+  if (err == FsError::kOk && (info.is_dir || info.size > kMaxElfFileSize)) {
+    err = FsError::kInvalid;
+  }
+  if (err != FsError::kOk) {
+    *error = FsErrorMessage(err);
+    return -1;
+  }
+  uint8_t* image = static_cast<uint8_t*>(KMalloc(info.size));
+  if (image == nullptr) {
+    *error = "out of memory";
+    return -1;
+  }
+  uint32_t size = 0;
+  err = VfsReadFile(path, image, info.size, &size);
+  int pid = -1;
+  if (err == FsError::kOk) {
+    pid = ProcessSpawn(BaseName(path), image, size, argc, argv, detached,
+                       capture, error);
+  } else {
+    *error = FsErrorMessage(err);
+  }
+  KFree(image);
+  return pid;
+}
+
 bool ProcessWait(uint32_t pid, ProcessResult* result) {
   InterruptGuard guard;
   Process* p = nullptr;
@@ -186,7 +246,22 @@ Process* ProcessCurrent() {
   return static_cast<Process*>(TaskCurrent()->owner);
 }
 
+void ProcessReapFiles() {
+  for (;;) {
+    int fd;
+    {
+      InterruptGuard guard;
+      if (g_orphan_count == 0) {
+        return;
+      }
+      fd = g_orphan_files[--g_orphan_count];
+    }
+    VfsClose(fd);
+  }
+}
+
 void ProcessExit(int exit_code) {
+  CloseFiles(ProcessCurrent());
   {
     InterruptGuard guard;
     Task* self = TaskCurrent();
@@ -212,6 +287,12 @@ void ProcessFault(uint64_t vector, uint64_t error_code, uint64_t rip) {
 
 void ProcessOnKill(Task* task) {
   Process* p = static_cast<Process*>(task->owner);
+  for (int& fd : p->files) {
+    if (fd >= 0) {
+      g_orphan_files[g_orphan_count++] = fd;
+      fd = -1;
+    }
+  }
   AddressSpaceDestroy(p->as);
   p->as = nullptr;
   task->owner = nullptr;
