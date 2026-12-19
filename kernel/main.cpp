@@ -26,6 +26,7 @@
 #include "net/netif.hpp"
 #include "shell/printk.hpp"
 #include "shell/shell.hpp"
+#include "usb/xhci.hpp"
 
 namespace {
 
@@ -82,14 +83,16 @@ BootInfo g_boot_info;
   InitializeWallClock();
   SetTimerConsole(&console);
   SetKeyListener(ReadLinePushChar);
-  InitializeShell(&console);
   __asm__("sti");
+  InitializeXhci();
+  InitializeShell(&console);
 
   while (1) {
     __asm__("hlt");
     TimerPoll();
     KeyboardPoll();
     NetIfPoll();
+    XhciPoll();
     SerialPoll();
     ShellPoll();
   }
