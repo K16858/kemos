@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -18,6 +19,7 @@ NEEDS_NVME = object()
 # needs host internet (SLIRP forwards DNS); only run with --internet
 INTERNET = object()
 NEEDS_FS = object()  # ok only when a FAT volume is mounted (q35-fs)
+RUN_FS = object()  # always ok; the expected fields are checked only on q35-fs
 CASES = [
     ("help", True),
     ("echo hi \"q\" --json", True),
@@ -120,8 +122,37 @@ CASES = [
     ("run", False),
     ("run -b", False),
     ("run nosuch", False),
+    ("run fpu", True, {"exit_code": 0, "output": "fpu ok"}),
+    ("run /bin/hello x", NEEDS_FS, {"output": "argv[0] = /bin/hello"}),
+    ("run /bin/nosuch", False),
+    ("run /", False),
+    ("run ls /bin", RUN_FS, {"exit_code": 0, "output": "writefile "}),
+    ("run mkdir /jt_d", RUN_FS, {"exit_code": 0}),
+    ("run mkdir /jt_d/", RUN_FS, {"exit_code": 1}),
+    ("run writefile /jt_d/f.txt sys_hello", RUN_FS, {"exit_code": 0}),
+    ("run cat /jt_d/f.txt", RUN_FS, {"exit_code": 0, "output": "sys_hello"}),
+    ("run tail /jt_d/f.txt 4", RUN_FS, {"exit_code": 0, "output": "hello"}),
+    ("run ls /jt_d", RUN_FS, {"output": "f.txt 9"}),
+    ("run ls /jt_d/f.txt", RUN_FS, {"output": "/jt_d/f.txt 9"}),
+    ("run launch /bin/cat /jt_d/f.txt", RUN_FS,
+     {"exit_code": 0, "output": "sys_hello"}),
+    ("run cat /jt_d/none", RUN_FS, {"exit_code": 1}),
+    ("run rm /jt_d", RUN_FS, {"exit_code": 1}),
+    ("run rm /jt_d/f.txt", RUN_FS, {"exit_code": 0}),
+    ("run rm /jt_d/", RUN_FS, {"exit_code": 0}),
     ("bogus", False),
 ]
+
+
+def fsck_ok(image):
+    part = image + ".part"
+    with open(image, "rb") as src, open(part, "wb") as dst:
+        src.seek(2048 * 512)
+        dst.write(src.read())
+    result = subprocess.run(["fsck.fat", "-n", part], capture_output=True, text=True)
+    print("%s fsck.fat -n: %s" % ("PASS" if result.returncode == 0 else "FAIL",
+                                  result.stdout.strip().split("\n")[-1]))
+    return result.returncode == 0
 
 
 def main():
@@ -131,17 +162,26 @@ def main():
     ap.add_argument("-m", "--machine", default="pc",
                     help="machine preset passed to test_qemu.py")
     args = ap.parse_args()
-    cases = [c for c in CASES if args.internet or c[1] is not INTERNET]
-    cmds = [c if "--json" in c else c + " --json" for c, _ in cases]
+    cases = [(c + ({},))[:3] for c in CASES
+             if args.internet or c[1] is not INTERNET]
+    cmds = [c[0] if "--json" in c[0] else c[0] + " --json" for c in cases]
+    tmp = tempfile.TemporaryDirectory()
+    image = os.path.join(tmp.name, "disk.img")
+    qemu_args = []
+    if args.machine == "q35-fs":
+        subprocess.run([sys.executable,
+                        os.path.join(ROOT, "scripts", "make_test_disk.py"), image],
+                       check=True, capture_output=True)
+        qemu_args = ["--disk-image", image]
     proc = subprocess.run(
         [sys.executable, os.path.join(ROOT, "scripts", "test_qemu.py"),
-         "--machine", args.machine] + cmds,
+         "--machine", args.machine] + qemu_args + cmds,
         capture_output=True, text=True)
     if proc.returncode:
         sys.exit("test_qemu.py exit %d: %s" % (proc.returncode, proc.stderr.strip()))
     out = proc.stdout
     failed = 0
-    for cmd, (_, want_ok) in zip(cmds, cases):
+    for cmd, (_, want_ok, expect) in zip(cmds, cases):
         if want_ok is INTERNET:
             want_ok = True
         elif want_ok is NEEDS_MSI:
@@ -152,6 +192,10 @@ def main():
             want_ok = args.machine in ("q35-full", "q35-fs")
         elif want_ok is NEEDS_FS:
             want_ok = args.machine == "q35-fs"
+        elif want_ok is RUN_FS:
+            want_ok = True
+            if args.machine != "q35-fs":
+                expect = {}
         lines = out.split("> " + cmd + "\n", 1)[1].split("\n> ", 1)[0]
         lines = lines.strip().split("\n")
         try:
@@ -162,10 +206,16 @@ def main():
                 raise ValueError("ok != %s" % want_ok)
             if not want_ok and "error" not in doc:
                 raise ValueError("missing error")
+            for key, want in (expect if want_ok else {}).items():
+                got = doc.get(key)
+                if (want not in got) if key == "output" else (got != want):
+                    raise ValueError("%s: want %r, got %r" % (key, want, got))
             print("PASS %-28s %s" % (cmd, lines[0][:100]))
         except ValueError as e:
             failed += 1
             print("FAIL %-28s %s: %r" % (cmd, e, lines))
+    if args.machine == "q35-fs":
+        failed += not fsck_ok(image)
     sys.exit(1 if failed else 0)
 
 
