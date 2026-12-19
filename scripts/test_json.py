@@ -30,6 +30,7 @@ CASES = [
     ("memmap x", False),
     ("fault xx", False),
     ("acpi", True),
+    ("apic", True),
     ("bogus", False),
 ]
 
