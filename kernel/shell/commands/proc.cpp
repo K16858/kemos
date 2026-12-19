@@ -1,3 +1,6 @@
+#include <cstring>
+
+#include "fs/vfs.hpp"
 #include "proc/process.hpp"
 #include "proc/programs.hpp"
 #include "shell/command.hpp"
@@ -6,6 +9,16 @@ namespace {
 
 constexpr size_t kLineMax = 128;
 constexpr size_t kCaptureMax = 2048;
+constexpr char kBinDir[] = "/bin/";
+
+bool HasSlash(const char* s) {
+  for (; *s != '\0'; ++s) {
+    if (*s == '/') {
+      return true;
+    }
+  }
+  return false;
+}
 
 Status CmdProgs(const char* /*args*/, Output& out) {
   out.BeginArray("programs");
@@ -58,9 +71,31 @@ Status CmdRun(const char* args, Output& out) {
   if (argc == 0) {
     return UsageError();
   }
-  const Program* program = FindProgram(argv[0]);
-  if (program == nullptr) {
-    return Failure("no such program");
+
+  // パス(/を含む)はそのまま、名前は/bin/<名前>があればそれ、無ければ組み込みから探す
+  char path[kVfsPathMax];
+  const Program* program = nullptr;
+  bool from_file = HasSlash(argv[0]);
+  if (from_file) {
+    if (strlen(argv[0]) >= sizeof(path)) {
+      return Failure("path too long");
+    }
+    strcpy(path, argv[0]);
+  } else {
+    if (strlen(argv[0]) + sizeof(kBinDir) > sizeof(path)) {
+      return Failure("name too long");
+    }
+    strcpy(path, kBinDir);
+    strcpy(path + sizeof(kBinDir) - 1, argv[0]);
+    VfsStatInfo info;
+    const FsError err = VfsStat(path, &info);
+    if (err == FsError::kOk) {
+      from_file = true;
+    } else if (err != FsError::kNotFound) {
+      return Failure(FsErrorMessage(err));
+    } else if ((program = FindProgram(argv[0])) == nullptr) {
+      return Failure("no such program");
+    }
   }
 
   // JSONでは出力が文書を壊さないよう、前景プロセスの出力は溜めてoutputに入れる
@@ -69,7 +104,9 @@ Status CmdRun(const char* args, Output& out) {
   ProcessCapture* sink = out.json() && !background ? &capture : nullptr;
 
   const char* error = nullptr;
-  const int pid = ProcessSpawn(program->name, program->begin, program->size(),
+  const int pid =
+      from_file ? ProcessSpawnFile(path, argc, argv, background, sink, &error)
+                : ProcessSpawn(program->name, program->begin, program->size(),
                                argc, argv, background, sink, &error);
   if (pid < 0) {
     return Failure(error);
