@@ -27,6 +27,29 @@ void* memmove(void* dst, const void* src, size_t n) {
   return dst;
 }
 
+char* strcpy(char* dst, const char* src) {
+  char* ret = dst;
+  while ((*dst++ = *src++) != '\0') {
+  }
+  return ret;
+}
+
+size_t strlen(const char* s) {
+  size_t n = 0;
+  while (s[n] != '\0') {
+    ++n;
+  }
+  return n;
+}
+
+int strcmp(const char* a, const char* b) {
+  while (*a != '\0' && *a == *b) {
+    ++a;
+    ++b;
+  }
+  return static_cast<unsigned char>(*a) - static_cast<unsigned char>(*b);
+}
+
 int memcmp(const void* a, const void* b, size_t n) {
   const unsigned char* x = static_cast<const unsigned char*>(a);
   const unsigned char* y = static_cast<const unsigned char*>(b);
