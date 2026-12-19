@@ -148,6 +148,12 @@ void DisableIntx(const PciDevice& d) {
              Read16(d, kPciCommand) | kPciCommandIntxDisable);
 }
 
+void ClearControlBits(const PciDevice& d, uint16_t control_offset,
+                      uint16_t bits) {
+  PciWrite16(d.segment, d.bus, d.device, d.function, control_offset,
+             Read16(d, control_offset) & ~bits);
+}
+
 void ScanBus(uint16_t seg, uint8_t bus);
 
 void ScanFunction(uint16_t seg, uint8_t bus, uint8_t dev, uint8_t func) {
@@ -339,6 +345,9 @@ bool PciEnableMsi(const PciDevice& dev, uint8_t vector) {
     return false;
   }
   const uint16_t cap = dev.msi_offset;
+  if (dev.msix_offset != 0) {
+    ClearControlBits(dev, dev.msix_offset + 2, kMsixControlEnable);
+  }
   const uint16_t control = Read16(dev, cap + 2);
   const bool is_64bit = (control & kMsiControl64Bit) != 0;
   uint16_t data_offset = cap + 8;
@@ -380,6 +389,9 @@ bool PciEnableMsix(const PciDevice& dev, int entry, uint8_t vector) {
     return false;
   }
 
+  if (dev.msi_offset != 0) {
+    ClearControlBits(dev, dev.msi_offset + 2, kMsiControlEnable);
+  }
   PciWrite16(dev.segment, dev.bus, dev.device, dev.function, cap + 2,
              control | kMsixControlEnable | kMsixControlFunctionMask);
   volatile uint32_t* e = regs + entry * (kMsixEntrySize / 4);
