@@ -6,6 +6,9 @@
 
 constexpr uint64_t kPagePresent = 1ull;
 constexpr uint64_t kPageWritable = 1ull << 1;
+constexpr uint64_t kPageUser = 1ull << 2;
+constexpr uint64_t kPageWriteThrough = 1ull << 3;
+constexpr uint64_t kPageCacheDisable = 1ull << 4;
 
 struct PageMapEntry {
   uint64_t data;
@@ -28,3 +31,6 @@ void InitializePaging(const FrameBufferConfig& frame_buffer_config);
 uint64_t PagingCR3();
 uint64_t PagingMapEnd();
 bool MapIdentityRange(uint64_t start, uint64_t end);
+bool MapPage(uint64_t virt, uint64_t phys, uint64_t flags);
+bool UnmapPage(uint64_t virt);
+bool Translate(uint64_t virt, uint64_t* phys);

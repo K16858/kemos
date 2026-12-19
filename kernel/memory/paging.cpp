@@ -25,7 +25,11 @@ PageMapEntry* NewTable() {
   return static_cast<PageMapEntry*>(page);
 }
 
-PageMapEntry* GetOrCreate(PageMapEntry* table, int index) {
+PageMapEntry* PhysToTable(uint64_t phys) {
+  return reinterpret_cast<PageMapEntry*>(phys);
+}
+
+PageMapEntry* GetOrCreate(PageMapEntry* table, int index, uint64_t flags) {
   if (!table[index].Present()) {
     PageMapEntry* next = NewTable();
     if (next == nullptr) {
@@ -34,22 +38,44 @@ PageMapEntry* GetOrCreate(PageMapEntry* table, int index) {
     table[index].Set(reinterpret_cast<uint64_t>(next),
                       kPagePresent | kPageWritable);
   }
-  return reinterpret_cast<PageMapEntry*>(table[index].Pointer());
+  table[index].data |= flags & kPageUser;
+  return PhysToTable(table[index].Pointer());
+}
+
+PageMapEntry* PML4Entry() {
+  return PhysToTable(GetCR3() & 0x000ffffffffff000ull);
+}
+
+PageMapEntry* FindEntry(uint64_t virt) {
+  PageMapEntry* table = PML4Entry();
+  const int indexes[3] = {PML4Index(virt), PDPTIndex(virt), PDIndex(virt)};
+  for (int index : indexes) {
+    if (!table[index].Present()) {
+      return nullptr;
+    }
+    table = PhysToTable(table[index].Pointer());
+  }
+  PageMapEntry* entry = &table[PTIndex(virt)];
+  return entry->Present() ? entry : nullptr;
+}
+
+void Invalidate(uint64_t virt) {
+  __asm__ volatile("invlpg (%0)" : : "r"(virt) : "memory");
 }
 
 bool MapRange4K(PageMapEntry* pml4, uint64_t start, uint64_t end) {
   start &= ~(kPageSize - 1);
   end = (end + kPageSize - 1) & ~(kPageSize - 1);
   for (uint64_t addr = start; addr < end; ) {
-    PageMapEntry* pdpt = GetOrCreate(pml4, PML4Index(addr));
+    PageMapEntry* pdpt = GetOrCreate(pml4, PML4Index(addr), 0);
     if (pdpt == nullptr) {
       return false;
     }
-    PageMapEntry* pd = GetOrCreate(pdpt, PDPTIndex(addr));
+    PageMapEntry* pd = GetOrCreate(pdpt, PDPTIndex(addr), 0);
     if (pd == nullptr) {
       return false;
     }
-    PageMapEntry* pt = GetOrCreate(pd, PDIndex(addr));
+    PageMapEntry* pt = GetOrCreate(pd, PDIndex(addr), 0);
     if (pt == nullptr) {
       return false;
     }
@@ -127,6 +153,39 @@ uint64_t PagingCR3() {
 
 uint64_t PagingMapEnd() {
   return g_map_end;
+}
+
+bool MapPage(uint64_t virt, uint64_t phys, uint64_t flags) {
+  PageMapEntry* table = PML4Entry();
+  const int indexes[3] = {PML4Index(virt), PDPTIndex(virt), PDIndex(virt)};
+  for (int index : indexes) {
+    table = GetOrCreate(table, index, flags);
+    if (table == nullptr) {
+      return false;
+    }
+  }
+  table[PTIndex(virt)].Set(phys, flags | kPagePresent);
+  Invalidate(virt);
+  return true;
+}
+
+bool UnmapPage(uint64_t virt) {
+  PageMapEntry* entry = FindEntry(virt);
+  if (entry == nullptr) {
+    return false;
+  }
+  entry->data = 0;
+  Invalidate(virt);
+  return true;
+}
+
+bool Translate(uint64_t virt, uint64_t* phys) {
+  const PageMapEntry* entry = FindEntry(virt);
+  if (entry == nullptr) {
+    return false;
+  }
+  *phys = entry->Pointer() | (virt & (kPageSize - 1));
+  return true;
 }
 
 void InitializePaging(const FrameBufferConfig& frame_buffer_config) {
