@@ -34,3 +34,4 @@ bool MapIdentityRange(uint64_t start, uint64_t end);
 bool MapPage(uint64_t virt, uint64_t phys, uint64_t flags);
 bool UnmapPage(uint64_t virt);
 bool Translate(uint64_t virt, uint64_t* phys);
+void* MapMmio(uint64_t phys, uint64_t size);

@@ -190,3 +190,15 @@ void InitializePaging(const FrameBufferConfig& frame_buffer_config) {
 bool MapIdentityRange(uint64_t start, uint64_t end) {
   return MapRange4K(PML4Entry(), start, end);
 }
+
+void* MapMmio(uint64_t phys, uint64_t size) {
+  const uint64_t start = phys & ~(kPageSize - 1);
+  const uint64_t end = (phys + size + kPageSize - 1) & ~(kPageSize - 1);
+  for (uint64_t addr = start; addr < end; addr += kPageSize) {
+    if (!MapPage(addr, addr,
+                 kPageCacheDisable | kPageWriteThrough | kPageWritable)) {
+      return nullptr;
+    }
+  }
+  return reinterpret_cast<void*>(phys);
+}
