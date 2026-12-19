@@ -1,5 +1,6 @@
 #include "net/arp.hpp"
 #include "net/bytes.hpp"
+#include "net/icmp.hpp"
 #include "net/ip.hpp"
 #include "net/net.hpp"
 
@@ -29,4 +30,7 @@ void OnFrame(NetIf& netif, const uint8_t* frame, size_t len) {
 
 }  // namespace
 
-void InitializeNet() { NetIfSetRxHandler(OnFrame); }
+void InitializeNet() {
+  NetIfSetRxHandler(OnFrame);
+  InitializeIcmp();
+}

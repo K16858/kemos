@@ -1,6 +1,7 @@
 #include "drivers/e1000.hpp"
 #include "interrupt/timer.hpp"
 #include "net/arp.hpp"
+#include "net/icmp.hpp"
 #include "net/ip.hpp"
 #include "net/netif.hpp"
 #include "shell/command.hpp"
@@ -9,6 +10,9 @@ namespace {
 
 constexpr uint32_t kArpTimeoutMs = 2000;
 constexpr uint32_t kArpPollMs = 10;
+constexpr uint32_t kPingMaxCount = 16;
+constexpr uint32_t kPingTimeoutMs = 1000;
+constexpr uint32_t kPingIntervalMs = 1000;
 
 void FormatMac(const uint8_t mac[6], char out[18]) {
   static const char kHex[] = "0123456789abcdef";
@@ -154,8 +158,89 @@ Status CmdArping(const char* args, Output& out) {
   return Ok();
 }
 
+Status CmdPing(const char* args, Output& out) {
+  uint8_t ip[4];
+  char host[16];
+  size_t n = 0;
+  while (args[n] != '\0' && args[n] != ' ' && n < sizeof(host) - 1) {
+    host[n] = args[n];
+    ++n;
+  }
+  host[n] = '\0';
+  if (!ParseIp(host, ip)) {
+    return UsageError();
+  }
+  const char* rest = args + n;
+  while (*rest == ' ') {
+    ++rest;
+  }
+  uint32_t count = 4;
+  if (*rest != '\0') {
+    count = 0;
+    for (; *rest >= '0' && *rest <= '9'; ++rest) {
+      count = count * 10 + static_cast<uint32_t>(*rest - '0');
+      if (count > kPingMaxCount) {
+        return UsageError();
+      }
+    }
+    if (*rest != '\0' || count == 0) {
+      return UsageError();
+    }
+  }
+  if (NetIfCount() == 0) {
+    return Failure("no network interface");
+  }
+  int32_t rtt[kPingMaxCount];
+  uint32_t received = 0;
+  char ip_text[16];
+  FormatIp(ip, ip_text);
+  for (uint32_t seq = 0; seq < count; ++seq) {
+    if (seq > 0) {
+      SleepMs(kPingIntervalMs);
+    }
+    uint32_t ms = 0;
+    switch (IcmpEcho(ip, static_cast<uint16_t>(seq), kPingTimeoutMs, &ms)) {
+      case PingResult::kReply:
+        rtt[seq] = static_cast<int32_t>(ms);
+        ++received;
+        out.Text("reply from %s: seq=%u rtt=%u ms\n", ip_text, seq, ms);
+        break;
+      case PingResult::kTimeout:
+        rtt[seq] = -1;
+        out.Text("seq=%u timeout\n", seq);
+        break;
+      case PingResult::kSendFailed:
+        rtt[seq] = -2;
+        out.Text("seq=%u send failed (no route or ARP)\n", seq);
+        break;
+    }
+  }
+  out.Text("%u sent, %u received (rtt has 10 ms resolution)\n", count,
+           received);
+  if (received == 0) {
+    return Failure("no reply");
+  }
+  out.Str("host", ip_text);
+  out.Uint("sent", count);
+  out.Uint("received", received);
+  out.Uint("resolution_ms", 1000 / TimerFrequency());
+  out.BeginArray("replies");
+  for (uint32_t i = 0; i < count; ++i) {
+    out.BeginObject();
+    out.Uint("seq", i);
+    out.Bool("ok", rtt[i] >= 0);
+    if (rtt[i] >= 0) {
+      out.Uint("rtt_ms", static_cast<uint32_t>(rtt[i]));
+    }
+    out.EndObject();
+  }
+  out.EndArray();
+  return Ok();
+}
+
 const Command kCommands[] = {
     {"ifconfig", "show network interfaces", "ifconfig", CmdIfconfig},
+    {"ping", "send ICMP echo requests", "ping <a.b.c.d> [count]", CmdPing},
     {"arping", "resolve an IPv4 address with ARP", "arping <a.b.c.d>",
      CmdArping},
 };
