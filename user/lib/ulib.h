@@ -20,6 +20,15 @@ long read(int fd, void* buf, size_t len);
 long getpid(void);
 long sleep_ms(unsigned long ms);
 unsigned long uptime_ms(void);
+long open(const char* path, int flags);
+long close(int fd);
+long lseek(int fd, unsigned long offset);
+long stat(const char* path, struct UserStat* st);
+long readdir(int fd, struct UserDirent* entry);
+long mkdir(const char* path);
+long unlink(const char* path);
+long spawn(const char* path, const char* const* argv);
+long wait(long pid);
 
 size_t strlen(const char* s);
 int strcmp(const char* a, const char* b);

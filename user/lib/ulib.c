@@ -26,6 +26,34 @@ unsigned long uptime_ms(void) {
   return (unsigned long)syscall3(SYS_UPTIME_MS, 0, 0, 0);
 }
 
+long open(const char* path, int flags) {
+  return syscall3(SYS_OPEN, (long)path, flags, 0);
+}
+
+long close(int fd) { return syscall3(SYS_CLOSE, fd, 0, 0); }
+
+long lseek(int fd, unsigned long offset) {
+  return syscall3(SYS_LSEEK, fd, (long)offset, 0);
+}
+
+long stat(const char* path, struct UserStat* st) {
+  return syscall3(SYS_STAT, (long)path, (long)st, 0);
+}
+
+long readdir(int fd, struct UserDirent* entry) {
+  return syscall3(SYS_READDIR, fd, (long)entry, 0);
+}
+
+long mkdir(const char* path) { return syscall3(SYS_MKDIR, (long)path, 0, 0); }
+
+long unlink(const char* path) { return syscall3(SYS_UNLINK, (long)path, 0, 0); }
+
+long spawn(const char* path, const char* const* argv) {
+  return syscall3(SYS_SPAWN, (long)path, (long)argv, 0);
+}
+
+long wait(long pid) { return syscall3(SYS_WAIT, pid, 0, 0); }
+
 size_t strlen(const char* s) {
   size_t n = 0;
   while (s[n] != '\0') {
