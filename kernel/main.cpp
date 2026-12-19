@@ -21,6 +21,8 @@
 #include "memory/memory.hpp"
 #include "memory/paging.hpp"
 #include "pci/pci.hpp"
+#include "drivers/e1000.hpp"
+#include "net/netif.hpp"
 #include "shell/printk.hpp"
 #include "shell/shell.hpp"
 
@@ -84,6 +86,7 @@ BootInfo g_boot_info;
     __asm__("hlt");
     TimerPoll();
     KeyboardPoll();
+    NetIfPoll();
     SerialPoll();
     ShellPoll();
   }
