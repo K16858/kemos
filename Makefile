@@ -48,6 +48,7 @@ KERNEL_OBJS := \
 	$(MEMORY_DIR)/frame.o \
 	$(MEMORY_DIR)/paging.o \
 	$(MEMORY_DIR)/heap.o \
+	$(MEMORY_DIR)/new.o \
 	$(CPU_DIR)/segment.o
 
 FONT_BDF := $(GRAPHICS_DIR)/font/ter-u16n.bdf
@@ -185,6 +186,11 @@ $(MEMORY_DIR)/heap.o: $(MEMORY_DIR)/heap.cpp devenv/buildenv.sh
 	@bash -c "source devenv/buildenv.sh && \
 		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
 		-c $(MEMORY_DIR)/heap.cpp -o $(MEMORY_DIR)/heap.o"
+
+$(MEMORY_DIR)/new.o: $(MEMORY_DIR)/new.cpp devenv/buildenv.sh
+	@bash -c "source devenv/buildenv.sh && \
+		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) \
+		-c $(MEMORY_DIR)/new.cpp -o $(MEMORY_DIR)/new.o"
 
 $(CPU_DIR)/segment.o: $(CPU_DIR)/segment.cpp devenv/buildenv.sh
 	@bash -c "source devenv/buildenv.sh && \
