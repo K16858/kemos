@@ -23,3 +23,6 @@ PROGRAM cat
 PROGRAM ls
 PROGRAM writefile
 PROGRAM launch
+PROGRAM mkdir
+PROGRAM rm
+PROGRAM tail
