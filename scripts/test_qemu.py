@@ -31,7 +31,7 @@ import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PROMPT = b"> "
+PROMPT = b"\n> "
 EXCEPTION = re.compile(rb"(^|\n)EXCEPTION \d+")
 ANSI = re.compile(r"\x1b\[[0-9;?=]*[A-Za-z]")
 BANNER = re.compile(r"^Hello, KEMOS!$", re.M)
