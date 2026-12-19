@@ -214,9 +214,10 @@ void PollSerial() {
   }
 }
 
-bool InputPending() {
-  return ReadLineReady() || MachineLineReady() || !KeyboardQueueEmpty() ||
-         !SerialRxEmpty() || TimerBlinkDue();
+bool InputPending(bool machine_requests) {
+  return ReadLineReady() || (machine_requests && MachineLineReady()) ||
+         !KeyboardQueueEmpty() || (!SerialRxEmpty() && (machine_requests || !MachineActive())) ||
+         TimerBlinkDue();
 }
 
 void ShellMain(void* /*arg*/) {
@@ -233,7 +234,7 @@ void ShellMain(void* /*arg*/) {
       PrintPrompt();
     } else {
       InterruptGuard guard;
-      if (!InputPending()) {
+      if (!InputPending(true)) {
         g_input_wait.Wait();
       }
       continue;
@@ -284,7 +285,7 @@ void ShellReadLine(char* line, size_t max) {
       return;
     }
     InterruptGuard guard;
-    if (!InputPending()) {
+    if (!InputPending(false)) {
       g_input_wait.Wait();
     }
   }
