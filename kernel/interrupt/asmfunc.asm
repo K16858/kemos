@@ -178,6 +178,29 @@ IoIn8:
     in al, dx
     ret
 
+; uint16_t IoIn16(uint16_t addr);
+global IoIn16
+IoIn16:
+    mov dx, di
+    in ax, dx
+    ret
+
+; void IoOut16(uint16_t addr, uint16_t data);
+global IoOut16
+IoOut16:
+    mov dx, di
+    mov ax, si
+    out dx, ax
+    ret
+
+; void IoOut32(uint16_t addr, uint32_t data);
+global IoOut32
+IoOut32:
+    mov dx, di
+    mov eax, esi
+    out dx, eax
+    ret
+
 ; uint32_t IoIn32(uint16_t addr);
 global IoIn32
 IoIn32:
