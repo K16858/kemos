@@ -6,6 +6,7 @@
 #include "net/icmp.hpp"
 #include "net/ip.hpp"
 #include "net/netif.hpp"
+#include "net/tcp.hpp"
 #include "shell/command.hpp"
 
 namespace {
@@ -15,6 +16,8 @@ constexpr uint32_t kArpPollMs = 10;
 constexpr uint32_t kPingMaxCount = 16;
 constexpr uint32_t kPingTimeoutMs = 1000;
 constexpr uint32_t kPingIntervalMs = 1000;
+constexpr uint32_t kTcpConnectTimeoutMs = 5000;
+constexpr uint32_t kTcpRecvTimeoutMs = 3000;
 
 void FormatMac(const uint8_t mac[6], char out[18]) {
   static const char kHex[] = "0123456789abcdef";
@@ -292,11 +295,74 @@ Status CmdResolve(const char* args, Output& out) {
   return Ok();
 }
 
+Status CmdTcptest(const char* args, Output& out) {
+  char ip_text[16];
+  size_t n = 0;
+  while (args[n] != '\0' && args[n] != ' ' && n < sizeof(ip_text) - 1) {
+    ip_text[n] = args[n];
+    ++n;
+  }
+  ip_text[n] = '\0';
+  uint8_t ip[4];
+  if (!ParseIp(ip_text, ip) || args[n] != ' ') {
+    return UsageError();
+  }
+  const char* p = args + n + 1;
+  unsigned port = 0;
+  if (*p < '0' || *p > '9') {
+    return UsageError();
+  }
+  for (; *p >= '0' && *p <= '9'; ++p) {
+    port = port * 10 + static_cast<unsigned>(*p - '0');
+    if (port > 65535) {
+      return UsageError();
+    }
+  }
+  if (*p++ != ' ' || *p == '\0' || port == 0) {
+    return UsageError();
+  }
+  size_t text_len = 0;
+  while (p[text_len] != '\0') {
+    ++text_len;
+  }
+  const int h = TcpConnect(ip, static_cast<uint16_t>(port), kTcpConnectTimeoutMs);
+  if (h < 0) {
+    return Failure(TcpErrorName(h));
+  }
+  int rc = TcpSend(h, reinterpret_cast<const uint8_t*>(p), text_len);
+  char reply[256];
+  int got = 0;
+  if (rc >= 0) {
+    got = TcpRecv(h, reinterpret_cast<uint8_t*>(reply), sizeof(reply) - 1,
+                  kTcpRecvTimeoutMs);
+    rc = got;
+  }
+  TcpClose(h);
+  if (rc < 0) {
+    return Failure(TcpErrorName(rc));
+  }
+  reply[got] = '\0';
+  for (int i = 0; i < got; ++i) {
+    if (reply[i] < ' ' || reply[i] > '~') {
+      reply[i] = '.';
+    }
+  }
+  out.Text("sent %u bytes, received %u bytes: %s\n", text_len, got, reply);
+  out.Str("ip", ip_text);
+  out.Uint("port", port);
+  out.Uint("sent", text_len);
+  out.Uint("received", static_cast<unsigned>(got));
+  out.Str("data", reply);
+  return Ok();
+}
+
 const Command kCommands[] = {
     {"ifconfig", "show network interfaces", "ifconfig", CmdIfconfig},
     {"dhcp", "obtain the IPv4 configuration with DHCP", "dhcp", CmdDhcp},
     {"resolve", "look up an A record with DNS", "resolve <name>", CmdResolve},
     {"ping", "send ICMP echo requests", "ping <a.b.c.d> [count]", CmdPing},
+    {"tcptest", "send text over TCP and print the reply",
+     "tcptest <a.b.c.d> <port> <text>", CmdTcptest},
     {"arping", "resolve an IPv4 address with ARP", "arping <a.b.c.d>",
      CmdArping},
 };
