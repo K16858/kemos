@@ -20,6 +20,7 @@ const CommandTable* const kTables[] = {
     &kPciCommands,
     &kNetCommands,
     &kUsbCommands,
+    &kDiskCommands,
 };
 
 char* SplitLine(char* line, char* cmd, size_t cmd_max) {

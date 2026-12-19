@@ -42,6 +42,7 @@ extern const CommandTable kTimeCommands;
 extern const CommandTable kPciCommands;
 extern const CommandTable kNetCommands;
 extern const CommandTable kUsbCommands;
+extern const CommandTable kDiskCommands;
 
 size_t CommandCount();
 const Command& CommandAt(size_t index);
