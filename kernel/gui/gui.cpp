@@ -73,7 +73,7 @@ void GuiMain(void* /*arg*/) {
     {
       InterruptGuard guard;
       if (!g_work && !g_stop) {
-        g_wait.Wait();
+        g_wait.Wait(true);
       }
       g_work = false;
     }

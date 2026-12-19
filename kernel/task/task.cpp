@@ -73,6 +73,10 @@ void Schedule() {
   SwitchContext(prev, next);
 }
 
+bool Interrupted(const Task* task) {
+  return task->kill_pending && task->locks_held == 0;
+}
+
 void Trampoline() {
   __asm__ volatile("sti");
   Task* self = g_current;
@@ -154,12 +158,22 @@ void TaskQueue::Remove(Task* task) {
   }
 }
 
-void WaitQueue::Wait() {
+void WaitQueue::Wait(bool interruptible) {
   InterruptGuard guard;
   Task* self = g_current;
+  if (interruptible) {
+    TaskKillPoint();
+    if (Interrupted(self)) {
+      return;
+    }
+  }
   self->waiting_on = this;
+  self->wait_interruptible = interruptible;
   queue_.Push(self);
   Block();
+  if (interruptible) {
+    TaskKillPoint();
+  }
 }
 
 bool WaitQueue::WakeOne() {
@@ -181,14 +195,16 @@ void WaitQueue::WakeAll() {
 void Mutex::Lock() {
   InterruptGuard guard;
   while (locked_) {
-    waiters_.Wait();
+    waiters_.Wait(false);
   }
   locked_ = true;
+  ++g_current->locks_held;
 }
 
 void Mutex::Unlock() {
   InterruptGuard guard;
   locked_ = false;
+  --g_current->locks_held;
   waiters_.WakeOne();
 }
 
@@ -266,6 +282,7 @@ Task* TaskCurrent() {
 void Yield() {
   InterruptGuard guard;
   Schedule();
+  TaskKillPoint();
 }
 
 void TaskExit() {
@@ -287,17 +304,28 @@ int TaskKill(uint32_t id) {
   if (task == &g_idle || task == g_current) {
     return 2;
   }
-  if (task->state == TaskState::kReady) {
-    g_run_queue.Remove(task);
-  } else if (task->waiting_on != nullptr) {
-    task->waiting_on->Remove(task);
-    task->waiting_on = nullptr;
+  task->kill_pending = true;
+  if (Interrupted(task)) {
+    if (task->waiting_on != nullptr && task->wait_interruptible) {
+      task->waiting_on->Remove(task);
+      task->waiting_on = nullptr;
+    }
+    if (task->waiting_on == nullptr) {
+      Wake(task);
+    }
   }
-  if (task->owner != nullptr) {
-    ProcessOnKill(task);
-  }
-  Retire(task);
   return 0;
+}
+
+bool TaskKillRequested() {
+  return g_current->kill_pending;
+}
+
+void TaskKillPoint() {
+  Task* self = g_current;
+  if (Interrupted(self) && self->owner == nullptr) {
+    TaskExit();
+  }
 }
 
 void SleepTicks(uint64_t ticks) {
@@ -314,9 +342,14 @@ void SleepTicks(uint64_t ticks) {
     return;
   }
   InterruptGuard guard;
+  TaskKillPoint();
+  if (Interrupted(g_current)) {
+    return;
+  }
   g_current->wake_tick = TimerGetTicks() + ticks;
   g_current->state = TaskState::kSleeping;
   Schedule();
+  TaskKillPoint();
 }
 
 void Block() {

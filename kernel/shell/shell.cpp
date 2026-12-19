@@ -234,7 +234,7 @@ void ShellMain(void* /*arg*/) {
     } else {
       InterruptGuard guard;
       if (!InputPending(true)) {
-        g_input_wait.Wait();
+        g_input_wait.Wait(true);
       }
       continue;
     }
@@ -280,9 +280,13 @@ void ShellReadLine(char* line, size_t max) {
     if (ReadLineTryGetLine(line, max)) {
       return;
     }
+    if (TaskKillRequested()) {
+      line[0] = '\0';
+      return;
+    }
     InterruptGuard guard;
     if (!InputPending(false)) {
-      g_input_wait.Wait();
+      g_input_wait.Wait(true);
     }
   }
 }

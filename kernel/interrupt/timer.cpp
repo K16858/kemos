@@ -4,6 +4,7 @@
 #include "interrupt/asmfunc.h"
 #include "interrupt/apic.hpp"
 #include "interrupt/interrupt.hpp"
+#include "proc/process.hpp"
 #include "shell/printk.hpp"
 #include "shell/shell.hpp"
 #include "task/task.hpp"
@@ -39,13 +40,17 @@ uint32_t CalibrateLapicTimer() {
 
 }  // namespace
 
-extern "C" void IntHandlerTimer_C() {
+extern "C" void IntHandlerTimer_C(uint64_t cs) {
   ++g_tick;
   LocalApicEoi();
   if (TimerBlinkDue()) {
     ShellWake();
   }
   SchedulerTick(g_tick);
+  if ((cs & 3) == 3 && TaskKillRequested()) {
+    __asm__ volatile("sti");
+    ProcessExit(kExitKilled);
+  }
 }
 
 void InitializeTimer() {

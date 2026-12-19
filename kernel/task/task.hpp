@@ -29,6 +29,9 @@ struct Task {
   Task* next;  // 実行キュー / 待ちキュー / ゾンビ一覧のいずれか1つ
   Task* all_next;
   WaitQueue* waiting_on;
+  bool wait_interruptible;
+  bool kill_pending;
+  uint32_t locks_held;
   uint64_t cr3;  // 0ならカーネルのアドレス空間
   void* owner;   // ユーザプロセスのタスクならそのProcess
   uint8_t fpu_raw[kFpuAreaSize + 16];  // fxsave用。16バイト境界はFpuArea()で揃える
@@ -54,8 +57,9 @@ class TaskQueue {
 
 class WaitQueue {
  public:
-  // 呼び出し側が条件確認から続けて割り込み禁止のまま呼べば取りこぼさない
-  void Wait();
+  // 呼び出し側が条件確認から続けて割り込み禁止のまま呼べば取りこぼさない。
+  // interruptibleなら、Mutexを持たない間はkillで早期に戻る(カーネルタスクはその場で終了)
+  void Wait(bool interruptible);
   bool WakeOne();
   void WakeAll();
   void Remove(Task* task) { queue_.Remove(task); }
@@ -106,7 +110,12 @@ Task* TaskCurrent();
 void Yield();
 [[noreturn]] void TaskExit();
 // 0: ok, 1: 該当なし, 2: idle/実行中タスクは対象外
+// 終了は遅延する: 印を付けて起こすだけで、タスクは安全な点で自分から終わる
+// (ユーザタスクはユーザモードへ戻る時、カーネルタスクはTaskKillPointなどの境界)
 int TaskKill(uint32_t id);
+bool TaskKillRequested();
+// カーネルタスクの安全な終了点。Mutexを持たずkill要求があればタスクを終える
+void TaskKillPoint();
 void SleepTicks(uint64_t ticks);
 // 現在のタスクを Blocked にして切り替える。割り込み禁止で呼ぶこと
 void Block();

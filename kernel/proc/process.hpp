@@ -52,13 +52,11 @@ int ProcessSpawnFile(const char* path, int argc, const char* const* argv,
                      bool detached, ProcessCapture* capture, const char** error);
 // 終了を待って結果を返し、スロットを解放する。detachedや未知のpidはfalse
 bool ProcessWait(uint32_t pid, ProcessResult* result);
-// TaskKillで殺されたプロセスのファイルを閉じる。タスク文脈から呼ぶ
-void ProcessReapFiles();
 // 実行中のプロセス(ユーザタスク)。カーネルタスクならnullptr
 Process* ProcessCurrent();
 [[noreturn]] void ProcessExit(int exit_code);
 // ユーザモードで例外が起きた時、そのプロセスだけを終了させる
 [[noreturn]] void ProcessFault(uint64_t vector, uint64_t error_code,
                                uint64_t rip);
-// TaskKillから、ユーザプロセスのタスクを強制終了する時に呼ぶ
-void ProcessOnKill(Task* task);
+// ユーザモードへ戻る直前に呼ぶ。kill要求があればこのプロセスを終了させる
+void ProcessKillPoint();

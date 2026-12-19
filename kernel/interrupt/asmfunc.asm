@@ -114,6 +114,7 @@ IntHandlerTimer:
     push r10
     push r11
 
+    mov rdi, [rsp + 11 * 8 + 8]
     call IntHandlerTimer_C
 
     pop r11

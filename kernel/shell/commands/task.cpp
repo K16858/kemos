@@ -17,6 +17,7 @@ void SpinTask(void* /*arg*/) {
   Task* self = TaskCurrent();
   for (;;) {
     ++self->progress;
+    TaskKillPoint();
   }
 }
 

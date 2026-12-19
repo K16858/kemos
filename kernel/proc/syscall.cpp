@@ -96,7 +96,6 @@ int* FileSlot(Process* proc, uint64_t fd) {
 }
 
 int64_t SysOpen(Process* proc, uint64_t path_addr, uint64_t flags) {
-  ProcessReapFiles();
   char path[kVfsPathMax];
   if (CopyString(proc, path_addr, path, sizeof(path)) < 0 ||
       (flags & ~kOpenFlagsMask) != 0) {
@@ -214,7 +213,6 @@ int64_t SysPathOp(Process* proc, uint64_t path_addr, bool mkdir) {
 }
 
 int64_t SysSpawn(Process* proc, uint64_t path_addr, uint64_t argv_addr) {
-  ProcessReapFiles();
   char path[kVfsPathMax];
   char strings[kArgBytesMax];
   const char* argv[kMaxArgs];
@@ -297,6 +295,9 @@ int64_t SysRead(Process* proc, uint64_t fd, uint64_t buf, uint64_t len) {
   }
   char line[kReadMax + 1];
   ShellReadLine(line, kReadMax);
+  if (TaskKillRequested()) {
+    return kError;
+  }
   size_t n = 0;
   while (line[n] != '\0') {
     ++n;
@@ -363,6 +364,7 @@ extern "C" void SyscallDispatch(SyscallFrame* frame) {
       result = SysWait(frame->rdi);
       break;
   }
+  ProcessKillPoint();
   frame->rax = static_cast<uint64_t>(result);
 }
 

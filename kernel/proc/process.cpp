@@ -22,9 +22,6 @@ constexpr size_t kStackImageMax = kMaxArgBytes + (kMaxArgs + 3) * 8 + 16;
 constexpr uint32_t kMaxElfFileSize = 1024 * 1024;
 
 Process g_processes[kMaxProcesses];
-// TaskKillは割り込み禁止で呼ばれVfsCloseできないので、閉じるfdをここへ溜める
-int g_orphan_files[kMaxProcesses * kMaxFds];
-int g_orphan_count = 0;
 
 uint64_t AlignUp16(uint64_t v) {
   return (v + 15) & ~15ull;
@@ -156,7 +153,6 @@ void ProcessMain(void* arg) {
 int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
                  const char* const* argv, bool detached, ProcessCapture* capture,
                  const char** error) {
-  ProcessReapFiles();
   Process* p = AllocSlot();
   if (p == nullptr) {
     *error = "too many processes";
@@ -234,7 +230,10 @@ bool ProcessWait(uint32_t pid, ProcessResult* result) {
     return false;
   }
   while (!p->exited) {
-    p->waiters.Wait();
+    if (TaskKillRequested()) {
+      return false;
+    }
+    p->waiters.Wait(true);
   }
   result->exit_code = p->exit_code;
   result->faulted = p->faulted;
@@ -246,17 +245,9 @@ Process* ProcessCurrent() {
   return static_cast<Process*>(TaskCurrent()->owner);
 }
 
-void ProcessReapFiles() {
-  for (;;) {
-    int fd;
-    {
-      InterruptGuard guard;
-      if (g_orphan_count == 0) {
-        return;
-      }
-      fd = g_orphan_files[--g_orphan_count];
-    }
-    VfsClose(fd);
+void ProcessKillPoint() {
+  if (TaskKillRequested()) {
+    ProcessExit(kExitKilled);
   }
 }
 
@@ -283,18 +274,4 @@ void ProcessFault(uint64_t vector, uint64_t error_code, uint64_t rip) {
     PrintFault(p, vector, error_code, rip);
   }
   ProcessExit(128 + static_cast<int>(vector));
-}
-
-void ProcessOnKill(Task* task) {
-  Process* p = static_cast<Process*>(task->owner);
-  for (int& fd : p->files) {
-    if (fd >= 0) {
-      g_orphan_files[g_orphan_count++] = fd;
-      fd = -1;
-    }
-  }
-  AddressSpaceDestroy(p->as);
-  p->as = nullptr;
-  task->owner = nullptr;
-  Finish(p, kExitKilled);
 }
