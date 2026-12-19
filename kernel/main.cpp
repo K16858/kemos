@@ -1,0 +1,55 @@
+#include <cstdint>
+#include <cstddef>
+#include <new>
+
+#include "graphics/console.hpp"
+#include "graphics/frame_buffer_config.hpp"
+#include "graphics/graphics.hpp"
+#include "input/keyboard.hpp"
+#include "input/readline.hpp"
+#include "interrupt/interrupt.hpp"
+#include "interrupt/pic.hpp"
+#include "shell/printk.hpp"
+#include "shell/shell.hpp"
+
+extern "C" void KernelMain(const FrameBufferConfig& frame_buffer_config) {
+  __asm__("cli");
+
+  char pixel_writer_buf[sizeof(RGBResv8BitPerColorPixelWriter)];
+  PixelWriter* writer;
+  if (frame_buffer_config.pixel_format == kPixelRGBResv8BitPerColor) {
+    writer = new (pixel_writer_buf)
+        RGBResv8BitPerColorPixelWriter{frame_buffer_config};
+  } else {
+    writer = new (pixel_writer_buf)
+        BGRResv8BitPerColorPixelWriter{frame_buffer_config};
+  }
+
+  const PixelColor black{0, 0, 0};
+  const PixelColor white{255, 255, 255};
+  for (int y = 0;
+       y < static_cast<int>(frame_buffer_config.vertical_resolution); ++y) {
+    for (int x = 0;
+         x < static_cast<int>(frame_buffer_config.horizontal_resolution); ++x) {
+      writer->Write(x, y, black);
+    }
+  }
+
+  Console console{*writer, white, black};
+  SetLogConsole(&console);
+  printk("Hello, KEMOS!\n");
+
+  SetupInterrupt(&console);
+
+  InitializePIC();
+  InitializeKeyboard();
+  SetKeyListener(ReadLinePushChar);
+  InitializeShell(&console);
+  __asm__("sti");
+
+  while (1) {
+    __asm__("hlt");
+    KeyboardPoll();
+    ShellPoll();
+  }
+}
