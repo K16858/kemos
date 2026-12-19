@@ -25,6 +25,7 @@ constexpr uint32_t kInfiniteLease = 0xffffffff;
 constexpr uint8_t kOptMask = 1;
 constexpr uint8_t kOptRouter = 3;
 constexpr uint8_t kOptDns = 6;
+constexpr uint8_t kOptNtp = 42;
 constexpr uint8_t kOptRequestedIp = 50;
 constexpr uint8_t kOptLease = 51;
 constexpr uint8_t kOptMessageType = 53;
@@ -56,6 +57,7 @@ struct Reply {
   uint8_t mask[4];
   uint8_t router[4];
   uint8_t dns[4];
+  uint8_t ntp[4];
   uint32_t lease;
   bool has_mask;
   bool has_server;
@@ -94,11 +96,12 @@ size_t Build(uint8_t* p, uint8_t type, uint32_t xid, const uint8_t mac[6],
     o += 4;
   }
   *o++ = kOptParamList;
-  *o++ = 4;
+  *o++ = 5;
   *o++ = kOptMask;
   *o++ = kOptRouter;
   *o++ = kOptDns;
   *o++ = kOptLease;
+  *o++ = kOptNtp;
   *o++ = kOptEnd;
   return static_cast<size_t>(o - p);
 }
@@ -132,6 +135,8 @@ bool Parse(const uint8_t* p, size_t len, uint32_t xid, const uint8_t mac[6],
       NetCopy(r.router, v, 4);
     } else if (code == kOptDns && n >= 4) {
       NetCopy(r.dns, v, 4);
+    } else if (code == kOptNtp && n >= 4) {
+      NetCopy(r.ntp, v, 4);
     } else if (code == kOptServerId && n == 4) {
       NetCopy(r.server, v, 4);
       r.has_server = true;
@@ -194,6 +199,7 @@ const char* ApplyAck(const Reply& ack, const uint8_t server[4]) {
   NetCopy(config.mask, ack.mask, 4);
   NetCopy(config.gateway, ack.router, 4);
   NetCopy(config.dns, ack.dns, 4);
+  NetCopy(config.ntp, ack.ntp, 4);
   config.lease_secs = ack.has_lease ? ack.lease : 0;
   InterruptGuard guard;
   IpSetConfig(config);

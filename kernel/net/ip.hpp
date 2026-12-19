@@ -18,6 +18,7 @@ struct Ipv4Config {
   uint8_t mask[4];
   uint8_t gateway[4];
   uint8_t dns[4];
+  uint8_t ntp[4];  // all zero when DHCP offered no NTP server
   // Lease length from DHCP in seconds (recorded only, never renewed).
   uint32_t lease_secs;
 };
