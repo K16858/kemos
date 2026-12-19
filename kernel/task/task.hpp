@@ -21,7 +21,7 @@ struct Task {
   TaskState state;
   uint64_t wake_tick;
   uint64_t ticks_run;
-  uint64_t progress;
+  volatile uint64_t progress;
   TaskEntry entry;
   void* arg;
   Task* next;  // 実行キュー / 待ちキュー / ゾンビ一覧のいずれか1つ

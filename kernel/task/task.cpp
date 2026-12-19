@@ -203,8 +203,11 @@ Task* TaskCreate(const char* name, TaskEntry entry, void* arg) {
 
   InterruptGuard guard;
   task->id = g_next_id++;
-  task->all_next = g_all;
-  g_all = task;
+  Task** link = &g_all;
+  while (*link != nullptr) {
+    link = &(*link)->all_next;
+  }
+  *link = task;
   MakeReady(task);
   return task;
 }

@@ -57,6 +57,13 @@ CASES = [
     ("dread nosuch 0", False),
     ("dwrite-test nvme0n1 100", NEEDS_NVME),
     ("dwrite-test nvme0n1", False),
+    ("ps", True),
+    ("spawn counter", True),
+    ("spawn x", False),
+    ("kill 1", False),
+    ("kill 0", False),
+    ("kill zz", False),
+    ("kill 99", False),
     ("bogus", False),
 ]
 
