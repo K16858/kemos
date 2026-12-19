@@ -6,6 +6,7 @@
 #include "input/readline.hpp"
 #include "interrupt/timer.hpp"
 #include "memory/frame.hpp"
+#include "memory/heap.hpp"
 #include "memory/memory.hpp"
 #include "memory/paging.hpp"
 
@@ -46,7 +47,7 @@ void PrintPrompt() {
 
 void CmdHelp(const char* /*args*/) {
   printk(
-      "commands: help clear echo uptime sleep memmap pages alloc free paging\n");
+      "commands: help clear echo heap uptime sleep memmap pages alloc free paging\n");
 }
 
 void CmdClear(const char* /*args*/) {
@@ -259,6 +260,29 @@ void CmdPaging(const char* /*args*/) {
   printk("map: 0x0 - 0x%lx (identity, 4KiB)\n", PagingMapEnd());
 }
 
+void PrintHeapStats() {
+  const HeapStats stats = GetHeapStats();
+  printk("heap used=%lu free=%lu blocks=%lu\n", (unsigned long)stats.used_bytes,
+         (unsigned long)stats.free_bytes, (unsigned long)stats.free_blocks);
+}
+
+void CmdHeap(const char* /*args*/) {
+  PrintHeapStats();
+  void* a = KMalloc(100);
+  void* b = KMalloc(5000);
+  printk("alloc a=%lx b=%lx\n", (unsigned long)a, (unsigned long)b);
+  PrintHeapStats();
+  KFree(a);
+  KFree(b);
+  PrintHeapStats();
+  void* c = KMalloc(100);
+  void* d = KMalloc(5000);
+  printk("realloc c=%lx d=%lx\n", (unsigned long)c, (unsigned long)d);
+  KFree(c);
+  KFree(d);
+  PrintHeapStats();
+}
+
 using CommandHandler = void (*)(const char* args);
 
 struct Command {
@@ -271,6 +295,7 @@ const Command commands[] = {
     {"clear", CmdClear},
     {"clean", CmdClear},
     {"echo", CmdEcho},
+    {"heap", CmdHeap},
     {"uptime", CmdUptime},
     {"sleep", CmdSleep},
     {"memmap", CmdMemmap},
