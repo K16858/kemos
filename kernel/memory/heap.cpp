@@ -15,17 +15,35 @@ struct Block {
 constexpr size_t kMinPayload = 16;
 
 Block* g_free_list = nullptr;
-uintptr_t g_cur = 0;
-uintptr_t g_end = 0;
 size_t g_used_bytes = 0;
 
 size_t AlignUp16(size_t n) {
   return (n + 15) & ~static_cast<size_t>(15);
 }
 
-void PushFree(Block* b) {
-  b->next = g_free_list;
-  g_free_list = b;
+uint8_t* End(Block* b) {
+  return reinterpret_cast<uint8_t*>(b + 1) + b->size;
+}
+
+Block* InsertFree(Block* b) {
+  Block* prev = nullptr;
+  Block** link = &g_free_list;
+  while (*link != nullptr && *link < b) {
+    prev = *link;
+    link = &prev->next;
+  }
+  b->next = *link;
+  *link = b;
+  if (b->next != nullptr && End(b) == reinterpret_cast<uint8_t*>(b->next)) {
+    b->size += sizeof(Block) + b->next->size;
+    b->next = b->next->next;
+  }
+  if (prev != nullptr && End(prev) == reinterpret_cast<uint8_t*>(b)) {
+    prev->size += sizeof(Block) + b->size;
+    prev->next = b->next;
+    return prev;
+  }
+  return b;
 }
 
 void* TakeUsed(Block* b) {
@@ -39,12 +57,14 @@ Block* TakeFromFreeList(size_t size) {
     if (b->size < size) {
       continue;
     }
-    *link = b->next;
     if (b->size >= size + sizeof(Block) + kMinPayload) {
       Block* rest = reinterpret_cast<Block*>(reinterpret_cast<uint8_t*>(b + 1) + size);
       rest->size = b->size - size - sizeof(Block);
-      PushFree(rest);
+      rest->next = b->next;
+      *link = rest;
       b->size = size;
+    } else {
+      *link = b->next;
     }
     return b;
   }
@@ -77,32 +97,15 @@ Block* AllocContiguous(size_t total) {
 void* KMalloc(size_t size) {
   size = AlignUp16(size == 0 ? 1 : size);
 
-  if (Block* b = TakeFromFreeList(size)) {
-    return TakeUsed(b);
-  }
-
-  const size_t total = size + sizeof(Block);
-  if (total > kPageSize) {
-    Block* b = AllocContiguous(total);
-    return b == nullptr ? nullptr : TakeUsed(b);
-  }
-
-  if (g_cur + total > g_end) {
-    void* page = AllocPage();
-    if (page == nullptr) {
+  Block* b = TakeFromFreeList(size);
+  if (b == nullptr) {
+    Block* fresh = AllocContiguous(size + sizeof(Block));
+    if (fresh == nullptr) {
       return nullptr;
     }
-    if (g_end - g_cur >= sizeof(Block) + kMinPayload) {
-      Block* rest = reinterpret_cast<Block*>(g_cur);
-      rest->size = g_end - g_cur - sizeof(Block);
-      PushFree(rest);
-    }
-    g_cur = reinterpret_cast<uintptr_t>(page);
-    g_end = g_cur + kPageSize;
+    InsertFree(fresh);
+    b = TakeFromFreeList(size);
   }
-  Block* b = reinterpret_cast<Block*>(g_cur);
-  b->size = size;
-  g_cur += total;
   return TakeUsed(b);
 }
 
@@ -112,7 +115,7 @@ void KFree(void* p) {
   }
   Block* b = static_cast<Block*>(p) - 1;
   g_used_bytes -= b->size;
-  PushFree(b);
+  InsertFree(b);
 }
 
 HeapStats GetHeapStats() {
