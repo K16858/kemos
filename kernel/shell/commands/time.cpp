@@ -1,4 +1,6 @@
 #include "drivers/rtc.hpp"
+#include "net/bytes.hpp"
+#include "net/sntp.hpp"
 #include "shell/command.hpp"
 
 namespace {
@@ -34,11 +36,41 @@ Status CmdDate(const char* /*args*/, Output& out) {
   out.Text("%s\n", iso);
   out.Str("iso8601", iso);
   out.Uint("unix", unix_seconds);
+  out.Bool("synced", WallClockSynced());
+  return Ok();
+}
+
+Status CmdNtp(const char* args, Output& out) {
+  if (args[0] != '\0') {
+    return UsageError();
+  }
+  SntpResult result;
+  const char* err = SntpQuery(result);
+  if (err != nullptr) {
+    return Failure(err);
+  }
+  const int64_t offset = static_cast<int64_t>(result.unix_seconds) -
+                         static_cast<int64_t>(WallClockUnixSeconds());
+  SetWallClock(result.unix_seconds);
+  char iso[21];
+  FormatIso(result.unix_seconds, iso);
+  char server[16];
+  FormatIp(result.server, server);
+  out.Text("%s from %s (clock was %s%lu s off)\n", iso, server,
+           offset < 0 ? "-" : "+",
+           static_cast<uint64_t>(offset < 0 ? -offset : offset));
+  out.Str("server", server);
+  out.Str("iso8601", iso);
+  out.Uint("unix", result.unix_seconds);
+  out.Uint("offset_abs", static_cast<uint64_t>(offset < 0 ? -offset : offset));
+  out.Bool("offset_negative", offset < 0);
   return Ok();
 }
 
 const Command kCommands[] = {
     {"date", "show current UTC date and time", "date", CmdDate},
+    {"ntp", "set the clock from an NTP server (DHCP option 42 or pool.ntp.org)",
+     "ntp", CmdNtp},
 };
 
 }  // namespace

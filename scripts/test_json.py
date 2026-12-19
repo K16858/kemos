@@ -51,6 +51,8 @@ CASES = [
     ("acpi", True),
     ("apic", True),
     ("date", True),
+    ("ntp x", False),
+    ("ntp", INTERNET),
     ("random", True),
     ("random 64", True),
     ("random 0", False),
