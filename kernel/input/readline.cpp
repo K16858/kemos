@@ -30,6 +30,10 @@ void InitializeReadLine(Console* console) {
   }
 }
 
+void ReadLineSetConsole(Console* console) {
+  g_console = console;
+}
+
 void ReadLinePushChar(char c) {
   InterruptGuard guard;
   if (g_line_ready) {

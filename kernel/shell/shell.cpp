@@ -15,8 +15,6 @@
 
 namespace {
 
-Console* g_console = nullptr;
-
 const CommandTable* const kTables[] = {
     &kSysCommands,
     &kMemCommands,
@@ -265,13 +263,10 @@ const Command& CommandAt(size_t index) {
 }
 
 void ShellClearScreen() {
-  if (g_console != nullptr) {
-    g_console->Clear();
-  }
+  GetLogConsole()->Clear();
 }
 
 void InitializeShell(Console* console) {
-  g_console = console;
   InitializeReadLine(console);
   PrintPrompt();
   TaskCreate("shell", ShellMain, nullptr);
