@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include "cpu/interrupt_guard.hpp"
 #include "memory/frame.hpp"
 #include "memory/memory.hpp"
 
@@ -133,6 +134,7 @@ void ReleasePages(Block* b) {
 }  // namespace
 
 void* KMalloc(size_t size) {
+  InterruptGuard guard;
   size = AlignUp16(size == 0 ? 1 : size);
 
   Block* b = TakeFromFreeList(size);
@@ -151,12 +153,14 @@ void KFree(void* p) {
   if (p == nullptr) {
     return;
   }
+  InterruptGuard guard;
   Block* b = static_cast<Block*>(p) - 1;
   g_used_bytes -= b->size;
   ReleasePages(InsertFree(b));
 }
 
 HeapStats GetHeapStats() {
+  InterruptGuard guard;
   HeapStats stats = {g_used_bytes, 0, 0};
   for (Block* b = g_free_list; b != nullptr; b = b->next) {
     stats.free_bytes += b->size;

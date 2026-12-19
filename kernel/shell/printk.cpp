@@ -3,6 +3,8 @@
 #include <cstdarg>
 #include <cstdint>
 
+#include "cpu/interrupt_guard.hpp"
+
 namespace {
 
 Console* g_log_console = nullptr;
@@ -65,6 +67,7 @@ int vprintk(const char* format, va_list args) {
   if (format == nullptr) {
     return 0;
   }
+  InterruptGuard guard;
 
   int written = 0;
 

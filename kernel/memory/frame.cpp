@@ -1,5 +1,6 @@
 #include "memory/frame.hpp"
 
+#include "cpu/interrupt_guard.hpp"
 #include "memory/memory.hpp"
 
 namespace {
@@ -258,6 +259,7 @@ unsigned long long FrameUsedPages() {
 }
 
 unsigned long long AllocPage() {
+  InterruptGuard guard;
   for (unsigned long long i = g_first_free; i < g_total_pages; ++i) {
     if (TestBit(g_free, i)) {
       ClearBit(g_free, i);
@@ -271,6 +273,7 @@ unsigned long long AllocPage() {
 }
 
 unsigned long long AllocPages(unsigned long long count) {
+  InterruptGuard guard;
   unsigned long long run = 0;
   for (unsigned long long i = g_first_free; i < g_total_pages; ++i) {
     run = TestBit(g_free, i) ? run + 1 : 0;
@@ -287,6 +290,7 @@ unsigned long long AllocPages(unsigned long long count) {
 }
 
 FreeResult FreePage(unsigned long long addr) {
+  InterruptGuard guard;
   if ((addr & (kPageSize - 1)) != 0) {
     return FreeResult::kMisaligned;
   }

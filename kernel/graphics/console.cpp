@@ -1,5 +1,6 @@
 #include "graphics/console.hpp"
 
+#include "cpu/interrupt_guard.hpp"
 #include "drivers/serial.hpp"
 #include "graphics/font.hpp"
 
@@ -19,6 +20,7 @@ Console::Console(PixelWriter& writer, const PixelColor& fg_color,
 }
 
 void Console::PutString(const char* s) {
+  InterruptGuard guard;
   HideCursor();
   while (*s) {
     if (*s == '\n') {
@@ -59,6 +61,7 @@ void Console::HideCursor() {
 }
 
 void Console::BlinkCursor() {
+  InterruptGuard guard;
   cursor_visible_ = !cursor_visible_;
   DrawCursorGlyph(cursor_visible_);
 }
@@ -78,6 +81,7 @@ void Console::Backspace() {
 }
 
 void Console::Clear() {
+  InterruptGuard guard;
   for (const char* s = "\x1b[2J\x1b[H"; *s; ++s) {
     SerialPutChar(*s);
   }
