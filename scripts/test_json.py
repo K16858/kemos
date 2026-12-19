@@ -18,7 +18,7 @@ from vm import MACHINES, StartError
 ERROR_CODES = {"failed", "usage", "not_found", "io", "busy", "no_device",
                "timeout", "no_memory"}
 # commands the meta-check must not run, or runs with fixed arguments
-META_SKIP = {"fault", "mode", "clear"}
+META_SKIP = {"fault", "mode", "clear", "gui"}
 META_ARGS = {"echo": "hello", "lspci": "", "memmap": ""}
 
 # (command, expected "ok"); NEEDS_MSI = ok only on machines whose NIC has MSI
@@ -86,7 +86,9 @@ CASES = [
     ("mouse", True),
     ("mouse x", False),
     ("gui x", False),
+    ("gui off", False),
     ("gui", True),
+    ("gui", False),
     ("gui off", True),
     ("fbbench", True),
     ("fbbench x", False),
