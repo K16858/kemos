@@ -15,6 +15,7 @@
 #include "graphics/frame_buffer_config.hpp"
 #include "graphics/graphics.hpp"
 #include "input/keyboard.hpp"
+#include "input/mouse.hpp"
 #include "input/readline.hpp"
 #include "interrupt/apic.hpp"
 #include "interrupt/interrupt.hpp"
@@ -96,6 +97,8 @@ void DevicePollMain(void* /*arg*/) {
   SyscallInit();
   InitializeKeyboard();
   SerialEnableRx();
+  InitializeMouse(static_cast<int>(frame_buffer_config.horizontal_resolution),
+                  static_cast<int>(frame_buffer_config.vertical_resolution));
   InitializeTimer();
   InitializeNet();
   InitializeE1000();
