@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
 """Builds a reproducible test disk image with one FAT32 partition.
 
-usage: make_test_disk.py IMAGE [--size-mib N] [--mbr]
+usage: make_test_disk.py IMAGE [--size-mib N] [--mbr] [--bin-dir DIR]
 
 The image has a protective MBR + GPT (primary and backup) by default, or a
 plain MBR with --mbr. The single partition starts at LBA 2048 and is formatted
 with mkfs.fat (no root needed). Check it from the host by extracting the
 partition (dd bs=512 skip=2048 count=SECTORS) and running fsck.fat -n on it.
+
+Every *.elf in --bin-dir (default user/build) is stored as /bin/<name without
+.elf>. There is no mtools here, so the FAT32 structures are written directly:
+all names get long-name entries and a fixed timestamp keeps the image
+reproducible.
 """
+import glob
+import os
 import argparse
 import struct
 import subprocess
@@ -20,6 +27,11 @@ ENTRY_SIZE = 128
 ESP_TYPE = bytes.fromhex("28732ac11ff8d211ba4b00a0c93ec93b")  # EFI System, mixed-endian
 DISK_GUID = bytes(range(1, 17))
 PART_GUID = bytes(range(17, 33))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FAT_DATE = ((2024 - 1980) << 9) | (1 << 5) | 1
+ATTR_DIR = 0x10
+ATTR_LFN = 0x0F
+EOC = 0x0FFFFFFF
 
 
 def chs_dummy():
@@ -66,10 +78,146 @@ def write_gpt(f, total):
     return last - FIRST_LBA + 1
 
 
+class Fat32:
+    """Minimal writer for a freshly formatted FAT32 volume."""
+
+    def __init__(self, f, offset):
+        self.f = f
+        self.offset = offset
+        f.seek(offset)
+        bpb = f.read(SECTOR)
+        self.bps, self.spc, reserved, nfats = struct.unpack_from("<HBHB", bpb, 11)
+        self.fat_sectors, = struct.unpack_from("<I", bpb, 36)
+        self.root, = struct.unpack_from("<I", bpb, 44)
+        self.fsinfo, = struct.unpack_from("<H", bpb, 48)
+        self.nfats = nfats
+        self.fat_start = reserved
+        self.data_start = reserved + nfats * self.fat_sectors
+        self.cluster_bytes = self.bps * self.spc
+        f.seek(offset + self.fat_start * self.bps)
+        self.fat = bytearray(f.read(self.fat_sectors * self.bps))
+        self.allocated = 0
+
+    def entry(self, c):
+        return struct.unpack_from("<I", self.fat, c * 4)[0] & 0x0FFFFFFF
+
+    def set_entry(self, c, v):
+        struct.pack_into("<I", self.fat, c * 4, v)
+
+    def alloc(self, nbytes):
+        count = max(1, -(-nbytes // self.cluster_bytes))
+        chain = []
+        c = 2
+        while len(chain) < count:
+            if self.entry(c) == 0:
+                chain.append(c)
+            c += 1
+        for a, b in zip(chain, chain[1:]):
+            self.set_entry(a, b)
+        self.set_entry(chain[-1], EOC)
+        self.allocated += count
+        return chain
+
+    def chain_of(self, first):
+        chain = [first]
+        while self.entry(chain[-1]) < 0x0FFFFFF8:
+            chain.append(self.entry(chain[-1]))
+        return chain
+
+    def write_chain(self, chain, data):
+        for i, c in enumerate(chain):
+            self.f.seek(self.offset + (self.data_start + (c - 2) * self.spc) * self.bps)
+            piece = data[i * self.cluster_bytes:(i + 1) * self.cluster_bytes]
+            self.f.write(piece.ljust(self.cluster_bytes, b"\x00"))
+
+    def finish(self):
+        for i in range(self.nfats):
+            self.f.seek(self.offset + (self.fat_start + i * self.fat_sectors) * self.bps)
+            self.f.write(self.fat)
+        self.f.seek(self.offset + self.fsinfo * self.bps)
+        info = bytearray(self.f.read(self.bps))
+        free, = struct.unpack_from("<I", info, 488)
+        struct.pack_into("<I", info, 488, free - self.allocated)
+        self.f.seek(self.offset + self.fsinfo * self.bps)
+        self.f.write(info)
+
+
+def short_entry(short, attr, cluster, size):
+    return (short + struct.pack("<BBBHHHHHHHI", attr, 0, 0, 0, FAT_DATE, FAT_DATE,
+                                cluster >> 16, 0, FAT_DATE, cluster & 0xFFFF, size))
+
+
+def dir_entries(name, short, attr, cluster, size):
+    """Long-name entries followed by the short entry, for one directory item."""
+    csum = 0
+    for b in short:
+        csum = (((csum & 1) << 7) + (csum >> 1) + b) & 0xFF
+    units = list(name.encode("utf-16-le"))
+    chars = [units[i] | units[i + 1] << 8 for i in range(0, len(units), 2)] + [0]
+    chars += [0xFFFF] * (-len(chars) % 13)
+    out = []
+    for seq in range(len(chars) // 13, 0, -1):
+        part = chars[(seq - 1) * 13:seq * 13]
+        e = bytearray(32)
+        e[0] = seq | (0x40 if seq == len(chars) // 13 else 0)
+        e[11] = ATTR_LFN
+        e[13] = csum
+        for i, off in enumerate([1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30]):
+            struct.pack_into("<H", e, off, part[i])
+        out.append(bytes(e))
+    return out + [short_entry(short, attr, cluster, size)]
+
+
+def short_name(name, used):
+    base = name.upper().split(".")[0].replace(" ", "")
+    ext = name.upper().rsplit(".", 1)[1][:3] if "." in name else ""
+    if len(base) > 8:
+        base = base[:6] + "~1"
+    short = (base.ljust(8) + ext.ljust(3)).encode("ascii")
+    assert short not in used, name
+    used.add(short)
+    return short
+
+
+def populate_bin(f, offset, bin_dir):
+    files = sorted(glob.glob(os.path.join(bin_dir, "*.elf")))
+    if not files:
+        return
+    fat = Fat32(f, offset)
+    used = set()
+    entries = []
+    for path in files:
+        name = os.path.basename(path)[:-len(".elf")]
+        with open(path, "rb") as g:
+            data = g.read()
+        chain = fat.alloc(len(data))
+        fat.write_chain(chain, data)
+        entries += dir_entries(name, short_name(name, used), 0x20, chain[0], len(data))
+    dir_chain = fat.alloc((len(entries) + 2) * 32)
+    dots = [short_entry(b".".ljust(11), ATTR_DIR, dir_chain[0], 0),
+            short_entry(b"..".ljust(11), ATTR_DIR, 0, 0)]
+    fat.write_chain(dir_chain, b"".join(dots + entries))
+
+    root_chain = fat.chain_of(fat.root)
+    root = bytearray()
+    for c in root_chain:
+        f.seek(offset + (fat.data_start + (c - 2) * fat.spc) * fat.bps)
+        root += f.read(fat.cluster_bytes)
+    slot = 0
+    while root[slot * 32] != 0:
+        slot += 1
+    new = dir_entries("bin", short_name("bin", set()), ATTR_DIR, dir_chain[0], 0)
+    assert (slot + len(new)) * 32 <= len(root), "root directory full"
+    root[slot * 32:(slot + len(new)) * 32] = b"".join(new)
+    fat.write_chain(root_chain, bytes(root))
+    fat.finish()
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("image")
     ap.add_argument("--size-mib", type=int, default=64)
+    ap.add_argument("--bin-dir", default=os.path.join(ROOT, "user", "build"))
     ap.add_argument("--mbr", action="store_true", help="plain MBR instead of GPT")
     args = ap.parse_args()
 
@@ -84,6 +232,8 @@ def main():
     subprocess.run(["mkfs.fat", "-F", "32", "-n", "KEMOSTEST", "-i", "4B454D4F",
                     "--offset", str(FIRST_LBA), args.image,
                     str(part_sectors // 2)], check=True)
+    with open(args.image, "r+b") as f:
+        populate_bin(f, FIRST_LBA * SECTOR, args.bin_dir)
 
 
 if __name__ == "__main__":
