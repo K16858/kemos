@@ -11,7 +11,15 @@ constexpr uint32_t kRegVersion = 0x30;
 constexpr uint32_t kRegTpr = 0x80;
 constexpr uint32_t kRegEoi = 0xb0;
 constexpr uint32_t kRegSvr = 0xf0;
+constexpr uint32_t kRegLvtTimer = 0x320;
+constexpr uint32_t kRegTimerInitialCount = 0x380;
+constexpr uint32_t kRegTimerCurrentCount = 0x390;
+constexpr uint32_t kRegTimerDivide = 0x3e0;
 constexpr uint32_t kSvrEnable = 1u << 8;
+constexpr uint32_t kLvtMasked = 1u << 16;
+constexpr uint32_t kLvtPeriodic = 1u << 17;
+constexpr uint32_t kTimerDivideBy16 = 0x3;
+constexpr uint32_t kTimerMaxCount = 0xffffffff;
 
 volatile uint32_t* g_lapic = nullptr;
 
@@ -40,3 +48,19 @@ uint32_t LocalApicId() { return Read(kRegId) >> 24; }
 uint32_t LocalApicVersion() { return Read(kRegVersion); }
 
 void LocalApicEoi() { Write(kRegEoi, 0); }
+
+void LocalApicTimerStartOneShot() {
+  Write(kRegTimerDivide, kTimerDivideBy16);
+  Write(kRegLvtTimer, kLvtMasked);
+  Write(kRegTimerInitialCount, kTimerMaxCount);
+}
+
+uint32_t LocalApicTimerElapsed() {
+  return kTimerMaxCount - Read(kRegTimerCurrentCount);
+}
+
+void LocalApicTimerStartPeriodic(uint32_t count, uint8_t vector) {
+  Write(kRegTimerDivide, kTimerDivideBy16);
+  Write(kRegLvtTimer, kLvtPeriodic | vector);
+  Write(kRegTimerInitialCount, count);
+}

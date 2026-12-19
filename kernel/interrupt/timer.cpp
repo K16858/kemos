@@ -1,16 +1,15 @@
 #include "interrupt/timer.hpp"
 
+#include "acpi/acpi.hpp"
 #include "interrupt/asmfunc.h"
 #include "interrupt/apic.hpp"
 #include "interrupt/interrupt.hpp"
-#include "interrupt/ioapic.hpp"
 #include "shell/printk.hpp"
 
 namespace {
 
-constexpr uint16_t kPitChannel0 = 0x0040;
-constexpr uint16_t kPitCommand = 0x0043;
-constexpr uint32_t kPitBaseFrequency = 1193182;
+constexpr uint32_t kPmTimerFrequency = 3579545;
+constexpr uint32_t kCalibrationMs = 50;
 constexpr uint32_t kTimerFrequency = 100;
 constexpr uint64_t kCursorBlinkInterval = 50;
 
@@ -18,14 +17,22 @@ volatile uint64_t g_tick = 0;
 Console* g_console = nullptr;
 uint64_t g_last_blink_tick = 0;
 
-void ConfigurePIT() {
-  const uint32_t divisor = kPitBaseFrequency / kTimerFrequency;
-  const uint8_t low = static_cast<uint8_t>(divisor & 0xff);
-  const uint8_t high = static_cast<uint8_t>((divisor >> 8) & 0xff);
+uint32_t g_lapic_timer_hz = 0;
 
-  IoOut8(kPitCommand, 0x36);
-  IoOut8(kPitChannel0, low);
-  IoOut8(kPitChannel0, high);
+uint32_t CalibrateLapicTimer() {
+  const FadtInfo& fadt = GetFadt();
+  if (!fadt.valid || fadt.pm_timer_port == 0) {
+    return 0;
+  }
+  const uint16_t port = static_cast<uint16_t>(fadt.pm_timer_port);
+  const uint32_t mask = fadt.pm_timer_32bit ? 0xffffffffu : 0x00ffffffu;
+  const uint32_t target = kPmTimerFrequency / 1000 * kCalibrationMs;
+
+  LocalApicTimerStartOneShot();
+  const uint32_t start = IoIn32(port);
+  while (((IoIn32(port) - start) & mask) < target) {
+  }
+  return LocalApicTimerElapsed() / kCalibrationMs * 1000;
 }
 
 }  // namespace
@@ -36,10 +43,17 @@ extern "C" void IntHandlerTimer_C() {
 }
 
 void InitializeTimer() {
-  ConfigurePIT();
-  if (!IoApicRouteIsaIrq(0, kInterruptVectorTimer)) {
-    printk("timer IRQ routing failed\n");
+  g_lapic_timer_hz = CalibrateLapicTimer();
+  if (g_lapic_timer_hz == 0) {
+    printk("LAPIC timer calibration failed\n");
+    return;
   }
+  LocalApicTimerStartPeriodic(g_lapic_timer_hz / kTimerFrequency,
+                              kInterruptVectorTimer);
+}
+
+uint32_t TimerLapicFrequency() {
+  return g_lapic_timer_hz;
 }
 
 void SetTimerConsole(Console* console) {

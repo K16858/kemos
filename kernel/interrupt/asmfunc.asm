@@ -178,6 +178,13 @@ IoIn8:
     in al, dx
     ret
 
+; uint32_t IoIn32(uint16_t addr);
+global IoIn32
+IoIn32:
+    mov dx, di
+    in eax, dx
+    ret
+
 ; void LoadCR3(uint64_t value);
 ; rdi = value
 global LoadCR3

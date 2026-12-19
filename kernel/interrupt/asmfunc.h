@@ -14,6 +14,7 @@ void IntHandlerKeyboard(void);
 void IntHandlerSpurious(void);
 void IoOut8(uint16_t addr, uint8_t data);
 uint8_t IoIn8(uint16_t addr);
+uint32_t IoIn32(uint16_t addr);
 void LoadCR3(uint64_t value);
 uint64_t GetCR3(void);
 uint64_t GetCR2(void);
