@@ -22,12 +22,12 @@ void PutString(const char* s) {
   g_log_console->PutString(s);
 }
 
-void PutUint(uint64_t value, unsigned base, bool uppercase) {
+void PutUint(uint64_t value, unsigned base, bool uppercase, int width = 0,
+             char pad = ' ') {
   char buf[32];
   int i = 0;
   if (value == 0) {
-    PutChar('0');
-    return;
+    buf[i++] = '0';
   }
   while (value > 0) {
     const uint64_t digit = value % base;
@@ -38,17 +38,20 @@ void PutUint(uint64_t value, unsigned base, bool uppercase) {
     }
     value /= base;
   }
+  for (int n = i; n < width; ++n) {
+    PutChar(pad);
+  }
   while (i > 0) {
     PutChar(buf[--i]);
   }
 }
 
-void PutInt(int64_t value) {
+void PutInt(int64_t value, int width, char pad) {
   if (value < 0) {
     PutChar('-');
-    PutUint(static_cast<uint64_t>(-value), 10, false);
+    PutUint(static_cast<uint64_t>(-value), 10, false, width - 1, pad);
   } else {
-    PutUint(static_cast<uint64_t>(value), 10, false);
+    PutUint(static_cast<uint64_t>(value), 10, false, width, pad);
   }
 }
 
@@ -77,6 +80,13 @@ int printk(const char* format, ...) {
     ++p;
     if (*p == '\0') {
       break;
+    }
+
+    const char pad = *p == '0' ? '0' : ' ';
+    int width = 0;
+    while (*p >= '0' && *p <= '9') {
+      width = width * 10 + (*p - '0');
+      ++p;
     }
 
     bool is_long = false;
@@ -111,19 +121,19 @@ int printk(const char* format, ...) {
         break;
       }
       case 'd':
-        PutInt(va_arg(args, int));
+        PutInt(va_arg(args, int), width, pad);
         ++written;
         break;
       case 'u':
         PutUint(is_long ? va_arg(args, unsigned long long)
                         : va_arg(args, unsigned int),
-                10, false);
+                10, false, width, pad);
         ++written;
         break;
       case 'x':
         PutUint(is_long ? va_arg(args, unsigned long long)
                         : va_arg(args, unsigned int),
-                16, false);
+                16, false, width, pad);
         ++written;
         break;
       case 'p': {
