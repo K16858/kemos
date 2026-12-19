@@ -41,8 +41,12 @@ Status CmdFbBench(const char* args, Output& out) {
   const uint64_t elapsed_us = (TimerGetTicks() - start) * 1000000 / TimerFrequency();
   const uint64_t us_per_fill = elapsed_us / passes;
   const uint64_t mib_per_s = passes * pixels * 4 * 1000000 / elapsed_us / (1024 * 1024);
-  out.Text("%lu fills of %u pixels in %lu us: %lu us/fill, %lu MiB/s\n", passes,
-           pixels, elapsed_us, us_per_fill, mib_per_s);
+  uint32_t pat_lo, pat_hi;
+  __asm__ volatile("rdmsr" : "=a"(pat_lo), "=d"(pat_hi) : "c"(0x277u));
+  const uint64_t pat = pat_lo | (static_cast<uint64_t>(pat_hi) << 32);
+  out.Text("%lu fills of %u pixels in %lu us: %lu us/fill, %lu MiB/s, PAT %lx\n",
+           passes, pixels, elapsed_us, us_per_fill, mib_per_s, pat);
+  out.Hex("pat", pat);
   out.Uint("fills", passes);
   out.Uint("pixels", pixels);
   out.Uint("elapsed_us", elapsed_us);
