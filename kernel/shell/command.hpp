@@ -1,0 +1,62 @@
+#pragma once
+
+#include <cstddef>
+
+#include "shell/output.hpp"
+
+enum class StatusCode { kOk, kUsage, kError };
+
+struct Status {
+  StatusCode code;
+  const char* message;
+};
+
+constexpr Status Ok() { return {StatusCode::kOk, nullptr}; }
+constexpr Status UsageError() { return {StatusCode::kUsage, nullptr}; }
+constexpr Status Failure(const char* message) {
+  return {StatusCode::kError, message};
+}
+
+// args has the --json flag already removed. A handler returning a non-ok
+// status must not have written any structured output yet.
+using CommandHandler = Status (*)(const char* args, Output& out);
+
+struct Command {
+  const char* name;
+  const char* description;
+  const char* usage;
+  CommandHandler handler;
+};
+
+struct CommandTable {
+  const Command* commands;
+  size_t count;
+};
+
+extern const CommandTable kSysCommands;
+extern const CommandTable kMemCommands;
+extern const CommandTable kDebugCommands;
+extern const CommandTable kAcpiCommands;
+
+size_t CommandCount();
+const Command& CommandAt(size_t index);
+void ShellClearScreen();
+
+inline bool StrEq(const char* a, const char* b) {
+  while (*a != '\0' && *a == *b) {
+    ++a;
+    ++b;
+  }
+  return *a == *b;
+}
+
+inline void PrintPadded(Output& out, const char* label, size_t width) {
+  out.Text("%s", label);
+  size_t n = 0;
+  while (label[n] != '\0') {
+    ++n;
+  }
+  for (; n < width; ++n) {
+    out.Text(" ");
+  }
+}
