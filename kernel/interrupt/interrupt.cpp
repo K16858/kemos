@@ -1,5 +1,6 @@
 #include "interrupt/interrupt.hpp"
 
+#include "cpu/segment.hpp"
 #include "interrupt/asmfunc.h"
 
 namespace {
@@ -48,12 +49,6 @@ InterruptDescriptorAttribute MakeAttr(uint16_t type, uint16_t dpl) {
   return attr;
 }
 
-uint16_t GetCS() {
-  uint16_t cs;
-  __asm__("mov %%cs, %0" : "=r"(cs));
-  return cs;
-}
-
 }  // namespace
 
 extern "C" void IntHandlerInt40_C() {
@@ -75,10 +70,10 @@ void SetupInterrupt(Console* console) {
   }
 
   SetIDTEntry(idt[kInterruptVectorNumber], MakeAttr(14, 0),
-              reinterpret_cast<uint64_t>(IntHandlerInt40), GetCS());
+              reinterpret_cast<uint64_t>(IntHandlerInt40), kKernelCS);
   SetIDTEntry(idt[kInterruptVectorIRQ0], MakeAttr(14, 0),
-              reinterpret_cast<uint64_t>(IntHandlerTimer), GetCS());
+              reinterpret_cast<uint64_t>(IntHandlerTimer), kKernelCS);
   SetIDTEntry(idt[kInterruptVectorIRQ1], MakeAttr(14, 0),
-              reinterpret_cast<uint64_t>(IntHandlerKeyboard), GetCS());
+              reinterpret_cast<uint64_t>(IntHandlerKeyboard), kKernelCS);
   LoadIDT(sizeof(idt) - 1, reinterpret_cast<void*>(idt));
 }
