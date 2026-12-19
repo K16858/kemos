@@ -426,3 +426,45 @@ bool JsonInteger(const JsonValue* value, int64_t* out) {
   *out = value->integer;
   return true;
 }
+
+bool JsonQuote(const char* s, char* out, size_t cap, size_t* pos) {
+  static const char kHex[] = "0123456789abcdef";
+  size_t n = *pos;
+  if (n >= cap) {
+    return false;
+  }
+  out[n++] = '"';
+  for (; *s != '\0'; ++s) {
+    const unsigned char c = static_cast<unsigned char>(*s);
+    char escaped[6];
+    size_t len = 0;
+    if (c == '"' || c == '\\') {
+      escaped[len++] = '\\';
+      escaped[len++] = static_cast<char>(c);
+    } else if (c == '\n' || c == '\r' || c == '\t') {
+      escaped[len++] = '\\';
+      escaped[len++] = c == '\n' ? 'n' : c == '\r' ? 'r' : 't';
+    } else if (c < 0x20) {
+      escaped[len++] = '\\';
+      escaped[len++] = 'u';
+      escaped[len++] = '0';
+      escaped[len++] = '0';
+      escaped[len++] = kHex[c >> 4];
+      escaped[len++] = kHex[c & 0xf];
+    } else {
+      escaped[len++] = static_cast<char>(c);
+    }
+    if (len > cap - n) {
+      return false;
+    }
+    for (size_t i = 0; i < len; ++i) {
+      out[n++] = escaped[i];
+    }
+  }
+  if (n >= cap) {
+    return false;
+  }
+  out[n++] = '"';
+  *pos = n;
+  return true;
+}

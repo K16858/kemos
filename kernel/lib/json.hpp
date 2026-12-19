@@ -56,3 +56,8 @@ const JsonValue* JsonGet(const JsonValue* doc, const char* path);
 // nullptr unless the value is a string / an integer number.
 const char* JsonString(const JsonValue* value);
 bool JsonInteger(const JsonValue* value, int64_t* out);
+
+// Appends `s` as a quoted JSON string (same escaping as Output) at out[*pos]
+// and advances *pos; the result is not NUL-terminated. False when it does not
+// fit in `cap`. UTF-8 bytes are passed through.
+bool JsonQuote(const char* s, char* out, size_t cap, size_t* pos);

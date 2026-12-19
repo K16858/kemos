@@ -161,6 +161,19 @@ const Check kChecks[] = {
        JsonError error;
        return JsonParse("[1,x]", 5, arena, error) == nullptr && error.offset == 3;
      }},
+    {"quote escaping",
+     [] {
+       char out[32];
+       size_t pos = 0;
+       return JsonQuote("a\"\\\n\x01\xc3\xa9", out, sizeof(out), &pos) &&
+              pos == 17 && memcmp(out, "\"a\\\"\\\\\\n\\u0001\xc3\xa9\"", 17) == 0;
+     }},
+    {"quote overflow",
+     [] {
+       char out[4];
+       size_t pos = 0;
+       return !JsonQuote("abc", out, sizeof(out), &pos) && pos == 0;
+     }},
     {"length bounds the input",
      [] {
        JsonArena arena = {g_storage, kArenaSize, 0};
