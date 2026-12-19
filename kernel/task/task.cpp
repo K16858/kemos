@@ -18,6 +18,8 @@ namespace {
 
 constexpr unsigned long long kStackPages = 4;
 constexpr uint64_t kInitialRflags = 0x2;
+constexpr int kMaxStackSlots = 256;
+constexpr uint64_t kSlotPages = kStackPages + 1;
 
 Task g_idle;
 Task* g_current = nullptr;
@@ -27,6 +29,48 @@ Task* g_zombies = nullptr;
 uint32_t g_next_id = 1;
 int g_slice = 0;
 uint64_t g_loaded_cr3 = 0;
+bool g_stack_slot_used[kMaxStackSlots];
+
+uint64_t SlotBase(int slot) {
+  return kStackRegionBase + static_cast<uint64_t>(slot) * kSlotPages * kPageSize;
+}
+
+void UnmapStack(int slot, unsigned long long pages) {
+  for (unsigned long long i = 0; i < pages; ++i) {
+    const uint64_t virt = SlotBase(slot) + (1 + i) * kPageSize;
+    uint64_t phys;
+    Translate(virt, &phys);
+    UnmapPage(virt);
+    FreePage(phys);
+  }
+  g_stack_slot_used[slot] = false;
+}
+
+// ガードページを残して4ページをフレームからマップする。スロットが尽きるかメモリ不足なら-1
+int AllocStack() {
+  InterruptGuard guard;
+  int slot = 0;
+  while (slot < kMaxStackSlots && g_stack_slot_used[slot]) {
+    ++slot;
+  }
+  if (slot == kMaxStackSlots) {
+    return -1;
+  }
+  g_stack_slot_used[slot] = true;
+  for (unsigned long long i = 0; i < kStackPages; ++i) {
+    const uint64_t frame = AllocPage();
+    if (frame == 0 ||
+        !MapPage(SlotBase(slot) + (1 + i) * kPageSize, frame,
+                 kPageWritable | kPageNoExecute)) {
+      if (frame != 0) {
+        FreePage(frame);
+      }
+      UnmapStack(slot, i);
+      return -1;
+    }
+  }
+  return slot;
+}
 
 void CopyName(char* dst, const char* src) {
   size_t i = 0;
@@ -108,9 +152,7 @@ void ReapZombies() {
       return;
     }
     g_zombies = task->next;
-    for (unsigned long long i = 0; i < kStackPages; ++i) {
-      FreePage(task->stack_phys + i * kPageSize);
-    }
+    UnmapStack(task->stack_slot, kStackPages);
     KFree(task);
   }
 }
@@ -226,20 +268,19 @@ Task* TaskCreate(const char* name, TaskEntry entry, void* arg) {
 Task* TaskCreateInSpace(const char* name, TaskEntry entry, void* arg,
                         uint64_t cr3, void* owner) {
   ReapZombies();
-  const unsigned long long stack_phys = AllocPages(kStackPages);
-  if (stack_phys == 0) {
+  const int stack_slot = AllocStack();
+  if (stack_slot < 0) {
     return nullptr;
   }
   void* mem = KMalloc(sizeof(Task));
   if (mem == nullptr) {
-    for (unsigned long long i = 0; i < kStackPages; ++i) {
-      FreePage(stack_phys + i * kPageSize);
-    }
+    InterruptGuard guard;
+    UnmapStack(stack_slot, kStackPages);
     return nullptr;
   }
   Task* task = new (mem) Task{};
-  task->stack = static_cast<uint8_t*>(PhysToVirt(stack_phys));
-  task->stack_phys = stack_phys;
+  task->stack = reinterpret_cast<uint8_t*>(SlotBase(stack_slot) + kPageSize);
+  task->stack_slot = stack_slot;
   CopyName(task->name, name);
   task->entry = entry;
   task->arg = arg;
@@ -266,6 +307,18 @@ Task* TaskCreateInSpace(const char* name, TaskEntry entry, void* arg,
   *link = task;
   MakeReady(task);
   return task;
+}
+
+const Task* TaskFindByStackGuard(uint64_t addr) {
+  for (const Task* t = g_all; t != nullptr; t = t->all_next) {
+    if (t->stack != nullptr) {
+      const uint64_t guard = reinterpret_cast<uint64_t>(t->stack) - kPageSize;
+      if (addr >= guard && addr < guard + kPageSize) {
+        return t;
+      }
+    }
+  }
+  return nullptr;
 }
 
 void TaskUseKernelSpace() {

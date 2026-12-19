@@ -17,7 +17,7 @@ constexpr int kTimeSliceTicks = 2;
 struct Task {
   uint64_t rsp;  // SwitchContext が先頭を直接参照する
   uint8_t* stack;
-  unsigned long long stack_phys;
+  int stack_slot;
   uint32_t id;
   char name[kTaskNameMax];
   TaskState state;
@@ -36,6 +36,9 @@ struct Task {
   void* owner;   // ユーザプロセスのタスクならそのProcess
   uint8_t fpu_raw[kFpuAreaSize + 16];  // fxsave用。16バイト境界はFpuArea()で揃える
 };
+
+// addrがいずれかのタスクのスタックガードページ内なら、そのタスクを返す
+const Task* TaskFindByStackGuard(uint64_t addr);
 
 inline uint8_t* FpuArea(Task* task) {
   return reinterpret_cast<uint8_t*>(

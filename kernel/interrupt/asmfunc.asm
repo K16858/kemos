@@ -244,6 +244,7 @@ ExceptionCommon:
     mov rdx, [rsp]
     mov rcx, [rsp + 8]
     mov r8, [rsp + 16]
+    mov r9, [rsp + 24]
     and rsp, -16
     call ExceptionHandler_C
 

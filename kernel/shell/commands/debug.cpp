@@ -4,8 +4,20 @@
 #include "pci/pci.hpp"
 #include "shell/command.hpp"
 #include "shell/printk.hpp"
+#include "task/task.hpp"
 
 namespace {
+
+uint64_t Recurse(uint64_t depth) {
+  volatile char pad[256];
+  pad[0] = static_cast<char>(depth);
+  if (depth == ~0ull) {
+    return 0;
+  }
+  return Recurse(depth + 1) + pad[0];
+}
+
+void StackOverflowTask(void* /*arg*/) { Recurse(0); }
 
 Status CmdFault(const char* args, Output& /*out*/) {
   if (StrEq(args, "pf")) {
@@ -16,6 +28,10 @@ Status CmdFault(const char* args, Output& /*out*/) {
     printk("%u\n", *reinterpret_cast<volatile unsigned*>(0x0000800000000000ull));
   } else if (StrEq(args, "df")) {
     __asm__ volatile("mov %0, %%rsp; int3" : : "r"(0xffff800000000000ull));
+  } else if (StrEq(args, "stack")) {
+    if (TaskCreate("stackfault", StackOverflowTask, nullptr) == nullptr) {
+      return Failure("out of memory", ErrorKind::kNoMemory);
+    }
   } else {
     return UsageError();
   }
@@ -117,7 +133,7 @@ Status CmdIrqTest(const char* args, Output& out) {
 const Command kCommands[] = {
     {"irqtest", "test MSI/MSI-X delivery with an Intel NIC",
      "irqtest [msi|msix]", CmdIrqTest},
-    {"fault", "trigger a CPU exception (halts)", "fault pf|ud|gp|df",
+    {"fault", "trigger a CPU exception (halts)", "fault pf|ud|gp|df|stack",
      CmdFault},
 };
 

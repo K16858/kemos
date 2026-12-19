@@ -13,7 +13,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-from kemos import Kemos, KemosError
+from kemos import Crash, Kemos, KemosError
 from vm import MACHINES, StartError
 
 ERROR_CODES = {"failed", "usage", "not_found", "io", "busy", "no_device",
@@ -320,6 +320,19 @@ def kill_checks(k, report, machine):
     report.run("output after capture ends", output_after_capture)
 
 
+def stack_overflow_check(report):
+    def overflow():
+        with Kemos("pc") as k:
+            check_doc(k.call("fault stack"), True)
+            try:
+                k.wait_event(lambda e: False, timeout=10)
+            except Crash as e:
+                assert "kernel stack overflow in task stackfault" in str(e), e
+                return "guard page hit reported"
+            raise AssertionError("no crash")
+    report.run("kernel stack overflow", overflow)
+
+
 def protocol_checks(k, report, machine):
     def bad_request():
         for line, request_id in [("garbage", None), ("7x ls", None),
@@ -396,6 +409,8 @@ def main():
             protocol_checks(k, report, args.machine)
     except (StartError, KemosError) as e:
         sys.exit("error: %s" % e)
+    if args.machine == "pc":
+        stack_overflow_check(report)
     if args.machine == "q35-fs":
         report.failed += not fsck_ok(image)
     sys.exit(1 if report.failed else 0)
