@@ -105,9 +105,9 @@ Status CmdRun(const char* args, Output& out) {
 
   const char* error = nullptr;
   const int pid =
-      from_file ? ProcessSpawnFile(path, argc, argv, background, sink, &error)
+      from_file ? ProcessSpawnFile(path, argc, argv, background, nullptr, sink, &error)
                 : ProcessSpawn(program->name, program->begin, program->size(),
-                               argc, argv, background, sink, &error);
+                               argc, argv, background, nullptr, sink, &error);
   if (pid < 0) {
     return Failure(error);
   }
@@ -118,6 +118,7 @@ Status CmdRun(const char* args, Output& out) {
   }
   ProcessResult result{};
   ProcessWait(static_cast<uint32_t>(pid), &result);
+  ProcessDetachCapture(&capture);
   out.Text("exit code: %d\n", result.exit_code);
   out.Uint("pid", static_cast<uint32_t>(pid));
   out.Uint("exit_code", static_cast<uint32_t>(result.exit_code));

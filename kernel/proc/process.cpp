@@ -43,6 +43,7 @@ Process* AllocSlot() {
       p.exited = false;
       p.detached = false;
       p.pid = 0;
+      p.parent = nullptr;
       p.exit_code = 0;
       p.faulted = false;
       p.capture = nullptr;
@@ -73,6 +74,19 @@ const char* BaseName(const char* path) {
     }
   }
   return base;
+}
+
+void OrphanChildren(Process* parent) {
+  for (Process& child : g_processes) {
+    if (!child.in_use || child.parent != parent) {
+      continue;
+    }
+    child.parent = nullptr;
+    child.detached = true;
+    if (child.exited) {
+      child.in_use = false;
+    }
+  }
 }
 
 void Finish(Process* p, int exit_code) {
@@ -151,8 +165,8 @@ void ProcessMain(void* arg) {
 }  // namespace
 
 int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
-                 const char* const* argv, bool detached, ProcessCapture* capture,
-                 const char** error) {
+                 const char* const* argv, bool detached, Process* parent,
+                 ProcessCapture* capture, const char** error) {
   Process* p = AllocSlot();
   if (p == nullptr) {
     *error = "too many processes";
@@ -174,9 +188,10 @@ int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
     return -1;
   }
   p->detached = detached;
-  p->capture = capture;
 
   InterruptGuard guard;
+  p->parent = parent;
+  p->capture = parent != nullptr ? parent->capture : capture;
   Task* task = TaskCreateInSpace(name, ProcessMain, p, p->as->pml4_phys, p);
   if (task == nullptr) {
     AddressSpaceDestroy(p->as);
@@ -189,7 +204,7 @@ int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
 }
 
 int ProcessSpawnFile(const char* path, int argc, const char* const* argv,
-                     bool detached, ProcessCapture* capture,
+                     bool detached, Process* parent, ProcessCapture* capture,
                      const char** error) {
   VfsStatInfo info;
   FsError err = VfsStat(path, &info);
@@ -210,12 +225,21 @@ int ProcessSpawnFile(const char* path, int argc, const char* const* argv,
   int pid = -1;
   if (err == FsError::kOk) {
     pid = ProcessSpawn(BaseName(path), image, size, argc, argv, detached,
-                       capture, error);
+                       parent, capture, error);
   } else {
     *error = FsErrorMessage(err);
   }
   KFree(image);
   return pid;
+}
+
+void ProcessDetachCapture(const ProcessCapture* capture) {
+  InterruptGuard guard;
+  for (Process& p : g_processes) {
+    if (p.in_use && p.capture == capture) {
+      p.capture = nullptr;
+    }
+  }
 }
 
 bool ProcessWait(uint32_t pid, ProcessResult* result) {
@@ -262,6 +286,7 @@ void ProcessExit(int exit_code) {
     AddressSpaceDestroy(p->as);
     p->as = nullptr;
     self->owner = nullptr;
+    OrphanChildren(p);
     Finish(p, exit_code);
   }
   TaskExit();

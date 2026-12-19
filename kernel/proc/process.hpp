@@ -32,6 +32,8 @@ struct Process {
   // 終了時にスロットを自動解放する。待つ人がいないバックグラウンド用
   bool detached;
   uint32_t pid;
+  // spawnしたプロセス。親が終了するとnullptrになり、子は終了時に自動解放される
+  Process* parent;
   int exit_code;
   bool faulted;
   ProcessCapture* capture;
@@ -43,14 +45,17 @@ struct Process {
   WaitQueue waiters;
 };
 
-// ELFイメージからプロセスを作って開始する。成功ならpid、失敗なら-1と*errorに理由
+// ELFイメージからプロセスを作って開始する。parentがあれば出力先(capture)は親のものを引き継ぐ。成功ならpid、失敗なら-1と*errorに理由
 int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
-                 const char* const* argv, bool detached, ProcessCapture* capture,
-                 const char** error);
+                 const char* const* argv, bool detached, Process* parent,
+                 ProcessCapture* capture, const char** error);
 // VFS上のELFファイルを読み込んで、ProcessSpawnと同様に開始する
 int ProcessSpawnFile(const char* path, int argc, const char* const* argv,
-                     bool detached, ProcessCapture* capture, const char** error);
+                     bool detached, Process* parent, ProcessCapture* capture,
+                     const char** error);
 // 終了を待って結果を返し、スロットを解放する。detachedや未知のpidはfalse
+// captureを指す全プロセスから外す。以後の出力はコンソールへ出る
+void ProcessDetachCapture(const ProcessCapture* capture);
 bool ProcessWait(uint32_t pid, ProcessResult* result);
 // 実行中のプロセス(ユーザタスク)。カーネルタスクならnullptr
 Process* ProcessCurrent();

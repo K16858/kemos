@@ -240,7 +240,7 @@ int64_t SysSpawn(Process* proc, uint64_t path_addr, uint64_t argv_addr) {
     used += n + 1;
   }
   const char* error;
-  return ProcessSpawnFile(path, argc, argv, false, proc->capture, &error);
+  return ProcessSpawnFile(path, argc, argv, false, proc, nullptr, &error);
 }
 
 int64_t SysWait(uint64_t pid) {
