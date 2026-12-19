@@ -13,6 +13,7 @@ DECLARE_PROGRAM(fpu);
 DECLARE_PROGRAM(cat);
 DECLARE_PROGRAM(ls);
 DECLARE_PROGRAM(writefile);
+DECLARE_PROGRAM(launch);
 
 #define PROGRAM_ENTRY(name) {#name, prog_##name##_start, prog_##name##_end}
 
@@ -22,7 +23,7 @@ const Program kPrograms[] = {
     PROGRAM_ENTRY(hello),   PROGRAM_ENTRY(fault), PROGRAM_ENTRY(sleeper),
     PROGRAM_ENTRY(spin),    PROGRAM_ENTRY(ask),
     PROGRAM_ENTRY(fpu),     PROGRAM_ENTRY(cat),   PROGRAM_ENTRY(ls),
-    PROGRAM_ENTRY(writefile),
+    PROGRAM_ENTRY(writefile), PROGRAM_ENTRY(launch),
 };
 
 bool Equal(const char* a, const char* b) {

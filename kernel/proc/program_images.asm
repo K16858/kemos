@@ -22,3 +22,4 @@ PROGRAM fpu
 PROGRAM cat
 PROGRAM ls
 PROGRAM writefile
+PROGRAM launch
