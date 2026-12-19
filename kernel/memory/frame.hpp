@@ -12,6 +12,8 @@ enum class FreeResult { kOk, kMisaligned, kNotManaged, kDoubleFree };
 
 // 物理アドレスを返す。失敗時は0
 unsigned long long AllocPage();
+// count個の物理連続ページの先頭を返す。失敗時は0
+unsigned long long AllocPages(unsigned long long count);
 FreeResult FreePage(unsigned long long phys);
 unsigned long long FrameFreePages();
 unsigned long long FrameUsedPages();

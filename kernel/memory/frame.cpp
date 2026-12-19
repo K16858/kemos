@@ -270,6 +270,22 @@ unsigned long long AllocPage() {
   return 0;
 }
 
+unsigned long long AllocPages(unsigned long long count) {
+  unsigned long long run = 0;
+  for (unsigned long long i = g_first_free; i < g_total_pages; ++i) {
+    run = TestBit(g_free, i) ? run + 1 : 0;
+    if (run == count) {
+      const unsigned long long first = i + 1 - count;
+      for (unsigned long long j = first; j <= i; ++j) {
+        ClearBit(g_free, j);
+      }
+      g_free_pages -= count;
+      return first * kPageSize;
+    }
+  }
+  return 0;
+}
+
 FreeResult FreePage(unsigned long long addr) {
   if ((addr & (kPageSize - 1)) != 0) {
     return FreeResult::kMisaligned;

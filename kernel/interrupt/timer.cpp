@@ -5,6 +5,7 @@
 #include "interrupt/apic.hpp"
 #include "interrupt/interrupt.hpp"
 #include "shell/printk.hpp"
+#include "task/task.hpp"
 
 namespace {
 
@@ -70,12 +71,7 @@ uint32_t TimerFrequency() {
 }
 
 void SleepMs(uint32_t ms) {
-  const uint64_t start = g_tick;
-  const uint64_t wait_ticks =
-      (static_cast<uint64_t>(ms) * kTimerFrequency + 999) / 1000;
-  while (g_tick - start < wait_ticks) {
-    __asm__("hlt");
-  }
+  SleepTicks((static_cast<uint64_t>(ms) * kTimerFrequency + 999) / 1000);
 }
 
 void TimerPoll() {

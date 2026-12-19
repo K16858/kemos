@@ -1,0 +1,81 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+enum class TaskState { kReady, kRunning, kSleeping, kBlocked, kDead };
+
+class WaitQueue;
+
+using TaskEntry = void (*)(void* arg);
+
+constexpr size_t kTaskNameMax = 16;
+constexpr int kTimeSliceTicks = 2;
+
+struct Task {
+  uint64_t rsp;  // SwitchContext が先頭を直接参照する
+  uint8_t* stack;
+  unsigned long long stack_phys;
+  uint32_t id;
+  char name[kTaskNameMax];
+  TaskState state;
+  uint64_t wake_tick;
+  uint64_t ticks_run;
+  uint64_t progress;
+  TaskEntry entry;
+  void* arg;
+  Task* next;  // 実行キュー / 待ちキュー / ゾンビ一覧のいずれか1つ
+  Task* all_next;
+  WaitQueue* waiting_on;
+};
+
+// 割り込み禁止下でのみ操作する単方向FIFO
+class TaskQueue {
+ public:
+  bool Empty() const { return head_ == nullptr; }
+  void Push(Task* task);
+  Task* Pop();
+  void Remove(Task* task);
+
+ private:
+  Task* head_ = nullptr;
+  Task* tail_ = nullptr;
+};
+
+class WaitQueue {
+ public:
+  // 呼び出し側が条件確認から続けて割り込み禁止のまま呼べば取りこぼさない
+  void Wait();
+  bool WakeOne();
+  void WakeAll();
+  void Remove(Task* task) { queue_.Remove(task); }
+
+ private:
+  TaskQueue queue_;
+};
+
+struct TaskInfo {
+  uint32_t id;
+  char name[kTaskNameMax];
+  TaskState state;
+  uint64_t ticks_run;
+  uint64_t progress;
+};
+
+void InitializeScheduler();
+Task* TaskCreate(const char* name, TaskEntry entry, void* arg);
+Task* TaskCurrent();
+void Yield();
+[[noreturn]] void TaskExit();
+// 0: ok, 1: 該当なし, 2: idle/実行中タスクは対象外
+int TaskKill(uint32_t id);
+void SleepTicks(uint64_t ticks);
+// 現在のタスクを Blocked にして切り替える。割り込み禁止で呼ぶこと
+void Block();
+// IRQハンドラからも呼べる。Sleeping/Blocked のタスクを実行可能にする
+void Wake(Task* task);
+// タイマ割り込みから呼ぶ。EOI後であること
+void SchedulerTick(uint64_t now);
+[[noreturn]] void IdleLoop();
+size_t TaskSnapshot(TaskInfo* out, size_t max);
+const char* TaskStateName(TaskState state);

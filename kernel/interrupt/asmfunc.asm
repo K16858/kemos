@@ -317,3 +317,25 @@ ExceptionStubs:
     dq ExceptionStub %+ i
 %assign i i+1
 %endrep
+
+; void SwitchContext(Task* from, Task* to);
+; rdi = from, rsi = to. Task::rsp must be the first member.
+global SwitchContext
+SwitchContext:
+    push rbp
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    pushfq
+    mov [rdi], rsp
+    mov rsp, [rsi]
+    popfq
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    pop rbp
+    ret

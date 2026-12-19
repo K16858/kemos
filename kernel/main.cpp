@@ -27,6 +27,7 @@
 #include "net/netif.hpp"
 #include "shell/printk.hpp"
 #include "shell/shell.hpp"
+#include "task/task.hpp"
 #include "usb/xhci.hpp"
 
 namespace {
@@ -77,6 +78,7 @@ BootInfo g_boot_info;
   if (!InitializeIoApic()) {
     printk("IO APIC init failed\n");
   }
+  InitializeScheduler();
   InitializeKeyboard();
   InitializeTimer();
   InitializeNet();
@@ -91,6 +93,7 @@ BootInfo g_boot_info;
 
   while (1) {
     __asm__("hlt");
+    Yield();
     TimerPoll();
     KeyboardPoll();
     NetIfPoll();
