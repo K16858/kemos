@@ -38,6 +38,8 @@ def main():
     ap.add_argument("-f", "--file", help="file with one command per line")
     ap.add_argument("-t", "--timeout", type=float, default=30,
                     help="seconds to wait for each prompt")
+    ap.add_argument("-q", "--qemu-arg", action="append", default=[],
+                    help="extra QEMU argument (repeatable), e.g. -q=-M -q=q35")
     ap.add_argument("commands", nargs="*")
     args = ap.parse_args()
 
@@ -57,18 +59,23 @@ def main():
         shutil.copy(kernel, os.path.join(tmp, "esp", "kernel.elf"))
         shutil.copy(os.path.join(ROOT, "scripts", "OVMF_VARS.fd"), tmp)
         sock_path = os.path.join(tmp, "serial.sock")
+        esp_drive = "file=fat:rw:" + os.path.join(tmp, "esp") + ",format=raw"
+        if "q35" in args.qemu_arg:
+            disk = ["-drive", esp_drive + ",if=none,id=esp",
+                    "-device", "ide-hd,drive=esp,bootindex=0"]
+        else:
+            disk = ["-drive", esp_drive + ",if=ide"]
         qemu = subprocess.Popen([
             "qemu-system-x86_64", "-m", "1G",
             "-drive", "if=pflash,format=raw,readonly=on,file="
             + os.path.join(ROOT, "scripts", "OVMF_CODE.fd"),
             "-drive", "if=pflash,format=raw,file="
             + os.path.join(tmp, "OVMF_VARS.fd"),
-            "-drive", "file=fat:rw:" + os.path.join(tmp, "esp")
-            + ",format=raw,if=ide",
+        ] + disk + [
             "-display", "none", "-no-reboot",
             "-d", "cpu_reset", "-D", os.path.join(tmp, "qemu.log"),
             "-serial", "unix:%s,server,nowait" % sock_path,
-        ])
+        ] + args.qemu_arg)
         deadline = time.monotonic() + 10
         while not os.path.exists(sock_path):
             if time.monotonic() > deadline or qemu.poll() is not None:
