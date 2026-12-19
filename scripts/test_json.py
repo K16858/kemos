@@ -1,16 +1,25 @@
 #!/usr/bin/env python3
-"""Runs every shell command with --json under QEMU and validates the output.
+"""Runs every shell command through the machine protocol under QEMU and
+validates the responses (see docs/machine-protocol.md).
 
 usage: test_json.py [--machine pc|q35|q35-full|q35-fs] [--internet]
 """
 import argparse
-import json
 import os
 import subprocess
 import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+from kemos import Kemos, KemosError
+from vm import MACHINES, StartError
+
+ERROR_CODES = {"failed", "usage", "not_found", "io", "busy", "no_device",
+               "timeout", "no_memory"}
+# commands the meta-check must not run, or runs with fixed arguments
+META_SKIP = {"fault", "mode", "clear"}
+META_ARGS = {"echo": "hello", "lspci": "", "memmap": ""}
 
 # (command, expected "ok"); NEEDS_MSI = ok only on machines whose NIC has MSI
 NEEDS_MSI = object()
@@ -155,68 +164,152 @@ def fsck_ok(image):
     return result.returncode == 0
 
 
+def expected_ok(want, machine):
+    if want is INTERNET:
+        return True
+    if want is NEEDS_MSI:
+        return machine != "pc"
+    if want in (NEEDS_XHCI, NEEDS_NVME):
+        return machine in ("q35-full", "q35-fs")
+    if want is NEEDS_FS:
+        return machine == "q35-fs"
+    if want is RUN_FS:
+        return True
+    return want
+
+
+def check_doc(doc, want_ok=None, expect=None):
+    if not isinstance(doc.get("ok"), bool):
+        raise ValueError("missing ok")
+    if want_ok is not None and doc["ok"] is not want_ok:
+        raise ValueError("ok != %s" % want_ok)
+    if not doc["ok"]:
+        if not isinstance(doc.get("error"), str):
+            raise ValueError("missing error")
+        if doc.get("code") not in ERROR_CODES:
+            raise ValueError("bad code %r" % doc.get("code"))
+    else:
+        for key, want in (expect or {}).items():
+            got = doc.get(key)
+            if (want not in got) if key == "output" else (got != want):
+                raise ValueError("%s: want %r, got %r" % (key, want, got))
+
+
+class Report:
+    def __init__(self):
+        self.failed = 0
+
+    def run(self, label, fn):
+        try:
+            detail = fn()
+            print("PASS %-28s %s" % (label, (detail or "")[:100]))
+        except (ValueError, AssertionError) as e:
+            self.failed += 1
+            print("FAIL %-28s %s" % (label, e))
+
+
+def case_runner(k, cmd, want_ok, expect=None):
+    def fn():
+        doc = k.call(cmd)
+        check_doc(doc, want_ok, expect)
+        return str(doc)
+    return fn
+
+
+def meta_check(k, report):
+    hello = k.call("hello")
+    check_doc(hello, True)
+    names = [c["name"] for c in hello["commands"]]
+    for c in hello["commands"]:
+        assert c["description"] and c["usage"], c
+    help_names = [c["name"] for c in k.call("help")["commands"]]
+    assert names == help_names, "hello and help differ"
+    for name in names:
+        if name in META_SKIP:
+            continue
+        cmd = (name + " " + META_ARGS[name]).strip() if name in META_ARGS \
+            else name
+        report.run("meta " + cmd, case_runner(k, cmd, None))
+
+
+def protocol_checks(k, report, machine):
+    def bad_request():
+        for line, request_id in [("garbage", None), ("7x ls", None),
+                                 ("", None), ("7", 7)]:
+            doc = k.call_raw(line, request_id)
+            check_doc(doc, False)
+            assert doc["code"] == "usage", doc
+        doc = k.call_raw("9 " + "x" * 400, 9)
+        check_doc(doc, False)
+        return str(doc)
+    report.run("bad requests", bad_request)
+
+    def events():
+        assert k.call("run -b sleeper")["ok"]
+        doc = k.call("sleep 2")
+        check_doc(doc, True)
+        texts = []
+        while len(texts) < 3:
+            texts.append(k.wait_event(
+                lambda e: e["event"] == "log" and "uptime" in e["text"])["text"])
+        return "; ".join(texts)
+    report.run("async log events", events)
+
+    def stress():
+        assert k.call("run -b sleeper")["ok"]
+        for _ in range(20):
+            doc = k.call("hello")
+            check_doc(doc, True)
+        return "20 hello with background output"
+    report.run("responses intact", stress)
+
+    def clean_channel():
+        assert not k.stray, bytes(k.stray)[:80]
+    report.run("no text outside frames", clean_channel)
+
+    def back_to_human():
+        doc = k.call("mode human")
+        check_doc(doc, True)
+        k.send(b"echo hi\r")
+        data = k.read_until(b"hi\r\n> ")
+        assert b"\x1e" not in data.split(b"hi\r\n> ")[-1]
+        return "human prompt returned"
+    report.run("mode human", back_to_human)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--internet", action="store_true",
                     help="also run cases that need host internet access")
-    ap.add_argument("-m", "--machine", default="pc",
-                    help="machine preset passed to test_qemu.py")
+    ap.add_argument("-m", "--machine", default="pc", choices=MACHINES,
+                    help="machine preset")
     args = ap.parse_args()
     cases = [(c + ({},))[:3] for c in CASES
              if args.internet or c[1] is not INTERNET]
-    cmds = [c[0] if "--json" in c[0] else c[0] + " --json" for c in cases]
+    report = Report()
     tmp = tempfile.TemporaryDirectory()
     image = os.path.join(tmp.name, "disk.img")
-    qemu_args = []
+    disk_image = None
     if args.machine == "q35-fs":
         subprocess.run([sys.executable,
                         os.path.join(ROOT, "scripts", "make_test_disk.py"), image],
                        check=True, capture_output=True)
-        qemu_args = ["--disk-image", image]
-    proc = subprocess.run(
-        [sys.executable, os.path.join(ROOT, "scripts", "test_qemu.py"),
-         "--machine", args.machine] + qemu_args + cmds,
-        capture_output=True, text=True)
-    if proc.returncode:
-        sys.exit("test_qemu.py exit %d: %s" % (proc.returncode, proc.stderr.strip()))
-    out = proc.stdout
-    failed = 0
-    for cmd, (_, want_ok, expect) in zip(cmds, cases):
-        if want_ok is INTERNET:
-            want_ok = True
-        elif want_ok is NEEDS_MSI:
-            want_ok = args.machine != "pc"
-        elif want_ok is NEEDS_XHCI:
-            want_ok = args.machine in ("q35-full", "q35-fs")
-        elif want_ok is NEEDS_NVME:
-            want_ok = args.machine in ("q35-full", "q35-fs")
-        elif want_ok is NEEDS_FS:
-            want_ok = args.machine == "q35-fs"
-        elif want_ok is RUN_FS:
-            want_ok = True
-            if args.machine != "q35-fs":
-                expect = {}
-        lines = out.split("> " + cmd + "\n", 1)[1].split("\n> ", 1)[0]
-        lines = lines.strip().split("\n")
-        try:
-            if len(lines) != 1:
-                raise ValueError("expected one line, got %d" % len(lines))
-            doc = json.loads(lines[0])
-            if doc.get("ok") is not want_ok:
-                raise ValueError("ok != %s" % want_ok)
-            if not want_ok and "error" not in doc:
-                raise ValueError("missing error")
-            for key, want in (expect if want_ok else {}).items():
-                got = doc.get(key)
-                if (want not in got) if key == "output" else (got != want):
-                    raise ValueError("%s: want %r, got %r" % (key, want, got))
-            print("PASS %-28s %s" % (cmd, lines[0][:100]))
-        except ValueError as e:
-            failed += 1
-            print("FAIL %-28s %s: %r" % (cmd, e, lines))
+        disk_image = image
+    try:
+        with Kemos(args.machine, disk_image) as k:
+            for cmd, want, expect in cases:
+                if want is RUN_FS and args.machine != "q35-fs":
+                    expect = {}
+                report.run(cmd, case_runner(k, cmd,
+                                            expected_ok(want, args.machine),
+                                            expect))
+            meta_check(k, report)
+            protocol_checks(k, report, args.machine)
+    except (StartError, KemosError) as e:
+        sys.exit("error: %s" % e)
     if args.machine == "q35-fs":
-        failed += not fsck_ok(image)
-    sys.exit(1 if failed else 0)
+        report.failed += not fsck_ok(image)
+    sys.exit(1 if report.failed else 0)
 
 
 if __name__ == "__main__":

@@ -28,7 +28,18 @@ EXCEPTION = re.compile(rb"(^|\n)EXCEPTION \d+")
 GRACE = 0.5
 
 
+def _no_duplicates(pairs):
+    keys = [k for k, _ in pairs]
+    if len(set(keys)) != len(keys):
+        raise ProtocolError("duplicate keys in %r" % (keys,))
+    return dict(pairs)
+
+
 class KemosError(Exception):
+    code = 1
+
+
+class ProtocolError(KemosError):
     code = 1
 
 
@@ -115,7 +126,8 @@ class Kemos:
                 if end >= 0:
                     self.stray += self._buf[:start]
                     self._check_crash(bytes(self.stray))
-                    record = json.loads(self._buf[start + 1:end])
+                    record = json.loads(self._buf[start + 1:end],
+                                        object_pairs_hook=_no_duplicates)
                     del self._buf[:end + 1]
                     return record
             self._buf += self._recv(deadline, what)
@@ -146,6 +158,9 @@ class Kemos:
             lambda r: "event" not in r and r.get("id") == request_id)
         self.responses.remove(record)
         return record
+
+    def send(self, data):
+        self._vm.sock.sendall(data)
 
     def read_until(self, marker, timeout=None):
         """Raw bytes up to marker (for checking human mode after 'mode human')."""
