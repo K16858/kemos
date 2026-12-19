@@ -252,7 +252,19 @@ void CmdFree(const char* args) {
     printk("usage: free <addr>\n");
     return;
   }
-  FreePage(reinterpret_cast<void*>(addr));
+  switch (FreePage(reinterpret_cast<void*>(addr))) {
+    case FreeResult::kOk:
+      break;
+    case FreeResult::kMisaligned:
+      printk("free failed: misaligned address\n");
+      break;
+    case FreeResult::kNotManaged:
+      printk("free failed: not an allocated page\n");
+      break;
+    case FreeResult::kDoubleFree:
+      printk("free failed: double free\n");
+      break;
+  }
 }
 
 void CmdPaging(const char* /*args*/) {
