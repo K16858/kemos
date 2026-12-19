@@ -162,6 +162,20 @@ void WaitQueue::WakeAll() {
   }
 }
 
+void Mutex::Lock() {
+  InterruptGuard guard;
+  while (locked_) {
+    waiters_.Wait();
+  }
+  locked_ = true;
+}
+
+void Mutex::Unlock() {
+  InterruptGuard guard;
+  locked_ = false;
+  waiters_.WakeOne();
+}
+
 void InitializeScheduler() {
   CopyName(g_idle.name, "idle");
   g_idle.id = 0;

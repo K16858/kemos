@@ -9,6 +9,7 @@
 #include "memory/paging.hpp"
 #include "pci/pci.hpp"
 #include "shell/printk.hpp"
+#include "task/task.hpp"
 
 namespace {
 
@@ -70,6 +71,8 @@ struct Controller {
 
 Controller g_nvme;
 BlockDevice g_device;
+// Execute とバウンスバッファは再入不可なので、転送全体を直列化する
+Mutex g_io_mutex;
 
 uint32_t Read32(uint32_t off) {
   return *reinterpret_cast<volatile uint32_t*>(g_nvme.regs + off);
@@ -223,10 +226,12 @@ bool Transfer(uint64_t lba, uint32_t count, uint8_t* buf, bool write) {
 }
 
 bool BlockRead(BlockDevice*, uint64_t lba, uint32_t count, void* buf) {
+  MutexLock lock(g_io_mutex);
   return Transfer(lba, count, static_cast<uint8_t*>(buf), false);
 }
 
 bool BlockWrite(BlockDevice*, uint64_t lba, uint32_t count, const void* buf) {
+  MutexLock lock(g_io_mutex);
   return Transfer(lba, count,
                   const_cast<uint8_t*>(static_cast<const uint8_t*>(buf)),
                   true);

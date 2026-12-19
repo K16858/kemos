@@ -54,6 +54,28 @@ class WaitQueue {
   TaskQueue queue_;
 };
 
+// タスクを眠らせる排他。IRQハンドラからは使えない
+class Mutex {
+ public:
+  void Lock();
+  void Unlock();
+
+ private:
+  bool locked_ = false;
+  WaitQueue waiters_;
+};
+
+class MutexLock {
+ public:
+  explicit MutexLock(Mutex& mutex) : mutex_(mutex) { mutex_.Lock(); }
+  ~MutexLock() { mutex_.Unlock(); }
+  MutexLock(const MutexLock&) = delete;
+  MutexLock& operator=(const MutexLock&) = delete;
+
+ private:
+  Mutex& mutex_;
+};
+
 struct TaskInfo {
   uint32_t id;
   char name[kTaskNameMax];
