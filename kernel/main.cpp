@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <new>
 
+#include "boot_info.hpp"
 #include "cpu/segment.hpp"
 #include "drivers/serial.hpp"
 #include "graphics/console.hpp"
@@ -18,10 +19,11 @@
 #include "shell/printk.hpp"
 #include "shell/shell.hpp"
 
-extern "C" void KernelMain(const FrameBufferConfig& frame_buffer_config,
-                           const MemoryMap& memory_map,
-                           unsigned long long kernel_first,
-                           unsigned long long kernel_last) {
+extern "C" void KernelMain(const BootInfo* boot_info) {
+  const FrameBufferConfig& frame_buffer_config = boot_info->frame_buffer_config;
+  const MemoryMap& memory_map = boot_info->memory_map;
+  const unsigned long long kernel_first = boot_info->kernel_first;
+  const unsigned long long kernel_last = boot_info->kernel_last;
   __asm__("cli");
   SetupSegments();
   InitializeMemoryMap(memory_map);

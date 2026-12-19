@@ -24,6 +24,7 @@
   UefiApplicationEntryPoint
 
 [Guids]
+  gEfiAcpi20TableGuid
   gEfiFileInfoGuid
 
 [Protocols]

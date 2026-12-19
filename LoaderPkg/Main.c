@@ -1,9 +1,12 @@
 #include "Elf.h"
 #include "Graphics.h"
 #include "MemoryMap.h"
+#include "boot_info.hpp"
 #include "frame_buffer_config.hpp"
 
+#include <Guid/Acpi.h>
 #include <Guid/FileInfo.h>
+#include <Library/BaseMemoryLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
@@ -38,6 +41,16 @@ EFI_STATUS OpenRootDir(EFI_HANDLE image_handle, EFI_FILE_PROTOCOL **root) {
   return fs->OpenVolume(fs, root);
 }
 
+UINT64 FindAcpiRsdp(EFI_SYSTEM_TABLE *system_table) {
+  for (UINTN i = 0; i < system_table->NumberOfTableEntries; ++i) {
+    EFI_CONFIGURATION_TABLE *entry = &system_table->ConfigurationTable[i];
+    if (CompareGuid(&entry->VendorGuid, &gEfiAcpi20TableGuid)) {
+      return (UINT64)entry->VendorTable;
+    }
+  }
+  return 0;
+}
+
 EFI_STATUS EFIAPI UefiMain(EFI_HANDLE image_handle,
                            EFI_SYSTEM_TABLE *system_table) {
   EFI_STATUS status;
@@ -49,6 +62,12 @@ EFI_STATUS EFIAPI UefiMain(EFI_HANDLE image_handle,
   status = GetMemoryMap(&memmap);
   if (EFI_ERROR(status)) {
     Print(L"failed to get memory map: %r\n", status);
+    Halt();
+  }
+
+  UINT64 acpi_rsdp = FindAcpiRsdp(system_table);
+  if (acpi_rsdp == 0) {
+    Print(L"ACPI 2.0 RSDP not found\n");
     Halt();
   }
 
@@ -203,10 +222,11 @@ EFI_STATUS EFIAPI UefiMain(EFI_HANDLE image_handle,
     Halt();
   }
 
-  typedef void EntryPointType(const struct FrameBufferConfig *,
-                              const struct MemoryMap *, UINT64, UINT64);
+  struct BootInfo boot_info = {config, memmap, kernel_first_addr,
+                               kernel_last_addr, acpi_rsdp};
+  typedef void EntryPointType(const struct BootInfo *);
   EntryPointType *entry_point = (EntryPointType *)entry_addr;
-  entry_point(&config, &memmap, kernel_first_addr, kernel_last_addr);
+  entry_point(&boot_info);
   // #@@range_end(pass_frame_buffer_config)
 
   Print(L"All done\n");
