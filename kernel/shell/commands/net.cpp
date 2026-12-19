@@ -78,7 +78,7 @@ Status CmdIfconfig(const char* args, Output& out) {
     return UsageError();
   }
   if (NetIfCount() == 0) {
-    return Failure("no network interface");
+    return Failure("no network interface", ErrorKind::kNoDevice);
   }
   out.BeginArray("interfaces");
   for (int i = 0; i < NetIfCount(); ++i) {
@@ -140,7 +140,7 @@ Status CmdArping(const char* args, Output& out) {
     return UsageError();
   }
   if (NetIfCount() == 0) {
-    return Failure("no network interface");
+    return Failure("no network interface", ErrorKind::kNoDevice);
   }
   NetIf& n = NetIfAt(0);
   if (!ArpRequest(n, ip)) {
@@ -154,7 +154,7 @@ Status CmdArping(const char* args, Output& out) {
     found = ArpLookup(ip, mac);
   }
   if (!found) {
-    return Failure("no reply");
+    return Failure("no reply", ErrorKind::kTimeout);
   }
   char ip_text[16];
   char mac_text[18];
@@ -196,7 +196,7 @@ Status CmdPing(const char* args, Output& out) {
     }
   }
   if (NetIfCount() == 0) {
-    return Failure("no network interface");
+    return Failure("no network interface", ErrorKind::kNoDevice);
   }
   int32_t rtt[kPingMaxCount];
   uint32_t received = 0;
@@ -226,7 +226,7 @@ Status CmdPing(const char* args, Output& out) {
   out.Text("%u sent, %u received (rtt has 10 ms resolution)\n", count,
            received);
   if (received == 0) {
-    return Failure("no reply");
+    return Failure("no reply", ErrorKind::kTimeout);
   }
   out.Str("host", ip_text);
   out.Uint("sent", count);

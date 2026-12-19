@@ -110,7 +110,7 @@ Status CmdDread(const char* args, Output& out) {
   const uint32_t bytes = static_cast<uint32_t>(a.count) * a.dev->sector_size;
   uint8_t* buf = g_scratch;
   if (!a.dev->read(a.dev, a.lba, static_cast<uint32_t>(a.count), buf)) {
-    return Failure("read failed");
+    return Failure("read failed", ErrorKind::kIo);
   }
   const uint32_t dump = bytes < kDumpBytes ? bytes : kDumpBytes;
   static const char kHex[] = "0123456789abcdef";

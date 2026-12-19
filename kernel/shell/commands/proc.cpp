@@ -94,7 +94,7 @@ Status CmdRun(const char* args, Output& out) {
     } else if (err != FsError::kNotFound) {
       return Failure(FsErrorMessage(err));
     } else if ((program = FindProgram(argv[0])) == nullptr) {
-      return Failure("no such program");
+      return Failure("no such program", ErrorKind::kNotFound);
     }
   }
 

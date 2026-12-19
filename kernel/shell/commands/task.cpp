@@ -74,7 +74,7 @@ Status CmdSpawn(const char* args, Output& out) {
     }
     Task* task = TaskCreate(demo.name, demo.entry, nullptr);
     if (task == nullptr) {
-      return Failure("out of memory");
+      return Failure("out of memory", ErrorKind::kNoMemory);
     }
     out.Text("spawned %u\n", task->id);
     out.Uint("id", task->id);
@@ -90,7 +90,7 @@ Status CmdKill(const char* args, Output& out) {
   }
   switch (TaskKill(id)) {
     case 1:
-      return Failure("no such task");
+      return Failure("no such task", ErrorKind::kNotFound);
     case 2:
       return Failure("cannot kill idle or the running task");
   }

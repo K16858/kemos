@@ -63,7 +63,20 @@ void PrintTime(Output& out, uint64_t mtime) {
            t.minute);
 }
 
-Status Fail(FsError e) { return Failure(FsErrorMessage(e)); }
+ErrorKind FsErrorKind(FsError e) {
+  switch (e) {
+    case FsError::kNotFound:
+      return ErrorKind::kNotFound;
+    case FsError::kBusy:
+      return ErrorKind::kBusy;
+    case FsError::kIo:
+      return ErrorKind::kIo;
+    default:
+      return ErrorKind::kFailed;
+  }
+}
+
+Status Fail(FsError e) { return Failure(FsErrorMessage(e), FsErrorKind(e)); }
 
 Status CmdLs(const char* args, Output& out) {
   char path[kVfsPathMax];

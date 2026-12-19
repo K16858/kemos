@@ -9,7 +9,7 @@ Status CmdUsb(const char* args, Output& out) {
   }
   XhciInfo info;
   if (!XhciGetInfo(&info)) {
-    return Failure("no xHCI controller");
+    return Failure("no xHCI controller", ErrorKind::kNoDevice);
   }
 
   out.Text("xHCI %02x:%02x.%u version %x.%02x slots %u ports %u ctx %u scratch %u%s\n",
