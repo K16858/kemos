@@ -3,6 +3,7 @@
 #include "cpu/interrupt_guard.hpp"
 #include "gui/clock.hpp"
 #include "gui/compositor.hpp"
+#include "graphics/screen.hpp"
 #include "gui/terminal.hpp"
 #include "input/keyboard.hpp"
 #include "input/mouse.hpp"
@@ -162,6 +163,7 @@ void GuiStop() {
   g_compositor->Shutdown();
   delete g_compositor;
   g_compositor = nullptr;
+  ScreenFill(0);
   g_text_console->Repaint();
   g_running = false;
 }
