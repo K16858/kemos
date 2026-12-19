@@ -31,6 +31,7 @@ constexpr size_t kRxSize = 1024;
 uint8_t g_rx[kRxSize];
 volatile size_t g_rx_head = 0;
 volatile size_t g_rx_tail = 0;
+volatile bool g_console_mirror = true;
 
 void DrainFifo() {
   while (IoIn8(kLineStatus) & kLsrDataReady) {
@@ -60,10 +61,26 @@ void SerialInit() {
   IoOut8(kModemCtrl, 0x03);  // DTR | RTS
 }
 
-void SerialPutChar(char c) {
+void SerialPutRaw(char c) {
   while ((IoIn8(kLineStatus) & kLsrTxEmpty) == 0) {
   }
   IoOut8(kData, static_cast<uint8_t>(c));
+}
+
+void SerialWriteRaw(const char* s) {
+  for (; *s != '\0'; ++s) {
+    SerialPutRaw(*s);
+  }
+}
+
+void SerialSetConsoleMirror(bool enabled) {
+  g_console_mirror = enabled;
+}
+
+void SerialPutChar(char c) {
+  if (g_console_mirror) {
+    SerialPutRaw(c);
+  }
 }
 
 void SerialEnableRx() {
