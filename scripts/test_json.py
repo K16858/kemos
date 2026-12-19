@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs every shell command with --json under QEMU and validates the output.
 
-usage: test_json.py [--machine pc|q35|q35-full]
+usage: test_json.py [--machine pc|q35|q35-full] [--internet]
 """
 import argparse
 import json
@@ -15,6 +15,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NEEDS_MSI = object()
 NEEDS_XHCI = object()
 NEEDS_NVME = object()
+# needs host internet (SLIRP forwards DNS); only run with --internet
+INTERNET = object()
 CASES = [
     ("help", True),
     ("echo hi \"q\" --json", True),
@@ -39,8 +41,20 @@ CASES = [
     ("lspci", True),
     ("lspci -v", True),
     ("lspci -x", False),
+    ("dhcp", True),
+    ("dhcp x", False),
     ("ifconfig", True),
     ("ifconfig x", False),
+    ("ping 10.0.2.2 1", True),
+    ("ping 10.0.2", False),
+    ("ping 10.0.2.2 0", False),
+    ("ping 10.0.2.2 99", False),
+    ("ping", False),
+    ("resolve", False),
+    ("resolve a..b", False),
+    ("resolve a b", False),
+    ("resolve example.com", INTERNET),
+    ("resolve api.anthropic.com", INTERNET),
     ("arping 10.0.2.2", True),
     ("arping 10.0.2", False),
     ("arping", False),
@@ -70,10 +84,13 @@ CASES = [
 
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--internet", action="store_true",
+                    help="also run cases that need host internet access")
     ap.add_argument("-m", "--machine", default="pc",
                     help="machine preset passed to test_qemu.py")
     args = ap.parse_args()
-    cmds = [c if "--json" in c else c + " --json" for c, _ in CASES]
+    cases = [c for c in CASES if args.internet or c[1] is not INTERNET]
+    cmds = [c if "--json" in c else c + " --json" for c, _ in cases]
     proc = subprocess.run(
         [sys.executable, os.path.join(ROOT, "scripts", "test_qemu.py"),
          "--machine", args.machine] + cmds,
@@ -82,8 +99,10 @@ def main():
         sys.exit("test_qemu.py exit %d: %s" % (proc.returncode, proc.stderr.strip()))
     out = proc.stdout
     failed = 0
-    for cmd, (_, want_ok) in zip(cmds, CASES):
-        if want_ok is NEEDS_MSI:
+    for cmd, (_, want_ok) in zip(cmds, cases):
+        if want_ok is INTERNET:
+            want_ok = True
+        elif want_ok is NEEDS_MSI:
             want_ok = args.machine != "pc"
         elif want_ok is NEEDS_XHCI or want_ok is NEEDS_NVME:
             want_ok = args.machine == "q35-full"
