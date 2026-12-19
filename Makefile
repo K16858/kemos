@@ -1,7 +1,7 @@
 # KEMOS Makefile
 # ビルドからQEMU起動テストまでを一貫して実行
 
-.PHONY: all build loader kernel disk run clean help test test-qemu
+.PHONY: all build loader kernel disk run clean help test test-qemu test-all
 
 # === 設定 ===
 PROJECT_ROOT := $(shell pwd)
@@ -47,6 +47,7 @@ help:
 	@echo "  make disk       - Create disk image"
 	@echo "  make run        - Run on QEMU"
 	@echo "  make test-qemu  - Headless QEMU test over serial (CMDS=\"echo hi\")"
+	@echo "  make test-all   - JSON test suite on pc and q35-full"
 	@echo "  make test       - Full test (clean -> build -> disk -> QEMU)"
 	@echo "  make clean      - Remove build artifacts"
 	@echo "  make help       - Show this help"
@@ -140,6 +141,12 @@ test: clean build disk
 # === ヘッドレステスト（シリアル経由） ===
 test-qemu: kernel
 	@python3 $(SCRIPTS_DIR)/test_qemu.py $(CMDS)
+
+test-all: kernel
+	@for m in pc q35-full; do \
+		echo "== $$m =="; \
+		python3 $(SCRIPTS_DIR)/test_json.py --machine $$m || exit 1; \
+	done
 
 # === クリーンアップ ===
 clean:

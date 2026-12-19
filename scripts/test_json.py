@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Runs every shell command with --json under QEMU and validates the output.
 
-usage: test_json.py
+usage: test_json.py [--machine pc|q35|q35-full]
 """
+import argparse
 import json
 import os
 import subprocess
@@ -40,10 +41,18 @@ CASES = [
 
 
 def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("-m", "--machine", default="pc",
+                    help="machine preset passed to test_qemu.py")
+    args = ap.parse_args()
     cmds = [c if "--json" in c else c + " --json" for c, _ in CASES]
-    out = subprocess.run(
-        [sys.executable, os.path.join(ROOT, "scripts", "test_qemu.py")] + cmds,
-        capture_output=True, text=True, check=True).stdout
+    proc = subprocess.run(
+        [sys.executable, os.path.join(ROOT, "scripts", "test_qemu.py"),
+         "--machine", args.machine] + cmds,
+        capture_output=True, text=True)
+    if proc.returncode:
+        sys.exit("test_qemu.py exit %d: %s" % (proc.returncode, proc.stderr.strip()))
+    out = proc.stdout
     failed = 0
     for cmd, (_, want_ok) in zip(cmds, CASES):
         lines = out.split("> " + cmd + "\n", 1)[1].split("\n> ", 1)[0]
