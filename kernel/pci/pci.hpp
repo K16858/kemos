@@ -13,6 +13,7 @@ constexpr uint16_t kPciCommand = 0x04;
 constexpr uint16_t kPciCommandIo = 1u << 0;
 constexpr uint16_t kPciCommandMemory = 1u << 1;
 constexpr uint16_t kPciCommandBusMaster = 1u << 2;
+constexpr uint16_t kPciCommandIntxDisable = 1u << 10;
 
 enum class PciBarType : uint8_t { kNone, kMemory, kIo };
 
@@ -77,3 +78,14 @@ const PciDevice* PciFindByClass(uint8_t class_code, uint8_t subclass,
 
 // Enables memory space decoding and bus mastering.
 void PciEnableMemoryAndBusMaster(const PciDevice& dev);
+
+// Routes a single MSI message (fixed delivery, edge) to `vector` on the BSP,
+// enables MSI and disables INTx. Returns false if the device has no MSI
+// capability.
+bool PciEnableMsi(const PciDevice& dev, uint8_t vector);
+
+// Programs MSI-X table entry `entry` to deliver `vector` to the BSP, unmasks
+// it, enables MSI-X (function mask cleared) and disables INTx. May be called
+// once per entry. Returns false if the device has no MSI-X capability, the
+// entry is out of range or the table cannot be mapped.
+bool PciEnableMsix(const PciDevice& dev, int entry, uint8_t vector);

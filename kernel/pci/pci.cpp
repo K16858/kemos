@@ -1,6 +1,7 @@
 #include "pci/pci.hpp"
 
 #include "acpi/acpi.hpp"
+#include "interrupt/apic.hpp"
 #include "interrupt/asmfunc.h"
 #include "memory/paging.hpp"
 #include "shell/printk.hpp"
@@ -50,6 +51,20 @@ volatile uint8_t* EcamPointer(uint16_t seg, uint8_t bus, uint8_t dev,
 PciDevice g_devices[kMaxPciDevices];
 int g_device_count = 0;
 bool g_table_full_reported = false;
+
+constexpr uint32_t kMsiAddressBase = 0xfee00000u;
+constexpr uint16_t kMsiControlEnable = 1u << 0;
+constexpr uint16_t kMsiControl64Bit = 1u << 7;
+constexpr uint16_t kMsiControlPerVectorMask = 1u << 8;
+constexpr uint16_t kMsiControlMultiMessageEnable = 7u << 4;
+constexpr uint16_t kMsixControlTableSizeMask = 0x7ff;
+constexpr uint16_t kMsixControlFunctionMask = 1u << 14;
+constexpr uint16_t kMsixControlEnable = 1u << 15;
+constexpr uint32_t kMsixBirMask = 7;
+constexpr uint32_t kMsixEntrySize = 16;
+constexpr uint32_t kMsixVectorControlMask = 1u << 0;
+
+uint32_t MsiAddress() { return kMsiAddressBase | (LocalApicId() << 12); }
 
 uint8_t Read8(const PciDevice& d, uint16_t off) {
   return PciRead8(d.segment, d.bus, d.device, d.function, off);
@@ -122,6 +137,15 @@ void DecodeBars(PciDevice* d) {
     i += used;
   }
   PciWrite16(d->segment, d->bus, d->device, d->function, kPciCommand, command);
+}
+
+uint16_t Read16(const PciDevice& d, uint16_t off) {
+  return PciRead16(d.segment, d.bus, d.device, d.function, off);
+}
+
+void DisableIntx(const PciDevice& d) {
+  PciWrite16(d.segment, d.bus, d.device, d.function, kPciCommand,
+             Read16(d, kPciCommand) | kPciCommandIntxDisable);
 }
 
 void ScanBus(uint16_t seg, uint8_t bus);
@@ -308,4 +332,64 @@ void PciEnableMemoryAndBusMaster(const PciDevice& dev) {
       PciRead16(dev.segment, dev.bus, dev.device, dev.function, kPciCommand);
   PciWrite16(dev.segment, dev.bus, dev.device, dev.function, kPciCommand,
              command | kPciCommandMemory | kPciCommandBusMaster);
+}
+
+bool PciEnableMsi(const PciDevice& dev, uint8_t vector) {
+  if (dev.msi_offset == 0) {
+    return false;
+  }
+  const uint16_t cap = dev.msi_offset;
+  const uint16_t control = Read16(dev, cap + 2);
+  const bool is_64bit = (control & kMsiControl64Bit) != 0;
+  uint16_t data_offset = cap + 8;
+  Write32(dev, cap + 4, MsiAddress());
+  if (is_64bit) {
+    Write32(dev, cap + 8, 0);
+    data_offset = cap + 12;
+  }
+  PciWrite16(dev.segment, dev.bus, dev.device, dev.function, data_offset,
+             vector);
+  if ((control & kMsiControlPerVectorMask) != 0) {
+    Write32(dev, data_offset + 4, 0);
+  }
+  PciWrite16(dev.segment, dev.bus, dev.device, dev.function, cap + 2,
+             (control & ~kMsiControlMultiMessageEnable) | kMsiControlEnable);
+  DisableIntx(dev);
+  return true;
+}
+
+bool PciEnableMsix(const PciDevice& dev, int entry, uint8_t vector) {
+  if (dev.msix_offset == 0) {
+    return false;
+  }
+  const uint16_t cap = dev.msix_offset;
+  const uint16_t control = Read16(dev, cap + 2);
+  const uint32_t count = (control & kMsixControlTableSizeMask) + 1u;
+  if (entry < 0 || static_cast<uint32_t>(entry) >= count) {
+    return false;
+  }
+  const uint32_t table = Read32(dev, cap + 4);
+  const PciBar& bar = dev.bars[table & kMsixBirMask];
+  if (bar.type != PciBarType::kMemory) {
+    return false;
+  }
+  const uint32_t table_offset = table & ~kMsixBirMask;
+  volatile uint32_t* regs = static_cast<volatile uint32_t*>(
+      MapMmio(bar.base + table_offset, count * kMsixEntrySize));
+  if (regs == nullptr) {
+    return false;
+  }
+
+  PciWrite16(dev.segment, dev.bus, dev.device, dev.function, cap + 2,
+             control | kMsixControlEnable | kMsixControlFunctionMask);
+  volatile uint32_t* e = regs + entry * (kMsixEntrySize / 4);
+  e[3] = kMsixVectorControlMask;
+  e[0] = MsiAddress();
+  e[1] = 0;
+  e[2] = vector;
+  e[3] = 0;
+  PciWrite16(dev.segment, dev.bus, dev.device, dev.function, cap + 2,
+             (control | kMsixControlEnable) & ~kMsixControlFunctionMask);
+  DisableIntx(dev);
+  return true;
 }
