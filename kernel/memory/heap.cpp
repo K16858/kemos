@@ -80,9 +80,11 @@ Block* AllocContiguous(size_t total) {
   for (size_t i = 1; i < pages; ++i) {
     void* page = AllocPage();
     if (page != first + i * kPageSize) {
-      FreePage(page);
-      for (size_t j = i; j > 0; --j) {
-        FreePage(first + (j - 1) * kPageSize);
+      if (page != nullptr) {
+        FreePage(page);
+      }
+      for (size_t j = 0; j < i; ++j) {
+        FreePage(first + j * kPageSize);
       }
       return nullptr;
     }
@@ -123,8 +125,8 @@ void ReleasePages(Block* b) {
     tail->size = end - hi - sizeof(Block);
     InsertFree(tail);
   }
-  for (uintptr_t page = hi; page > lo; page -= kPageSize) {
-    FreePage(reinterpret_cast<void*>(page - kPageSize));
+  for (uintptr_t page = lo; page < hi; page += kPageSize) {
+    FreePage(reinterpret_cast<void*>(page));
   }
 }
 
