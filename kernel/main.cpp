@@ -6,6 +6,7 @@
 #include "boot_info.hpp"
 #include "cpu/segment.hpp"
 #include "drivers/e1000.hpp"
+#include "fs/vfs.hpp"
 #include "block/partition.hpp"
 #include "drivers/nvme.hpp"
 #include "drivers/rtc.hpp"
@@ -102,6 +103,7 @@ void DevicePollMain(void* /*arg*/) {
   InitializeXhci();
   InitializeNvme();
   InitializePartitions();
+  InitializeVfs();
   InitializeShell(&console);
 
   TaskCreate("devpoll", DevicePollMain, nullptr);

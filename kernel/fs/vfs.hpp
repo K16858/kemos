@@ -1,0 +1,70 @@
+#pragma once
+
+#include <cstdint>
+
+#include "fs/fat.hpp"
+#include "fs/fs_error.hpp"
+
+// Path-based file API over the mounted file systems. All functions are
+// thread safe (one global lock) and must be called from task context.
+// Paths are absolute; "." and ".." are resolved lexically and a path without
+// a leading '/' is taken relative to the root.
+
+constexpr uint32_t kVfsPathMax = 256;
+constexpr uint32_t kVfsNameMax = kFatNameMax;
+
+constexpr uint32_t kVfsRead = 1;
+constexpr uint32_t kVfsWrite = 2;
+constexpr uint32_t kVfsCreate = 4;    // create the file if it does not exist
+constexpr uint32_t kVfsTruncate = 8;  // empty the file (needs kVfsWrite)
+constexpr uint32_t kVfsAppend = 16;   // every write goes to the end
+
+struct VfsStatInfo {
+  bool is_dir;
+  uint32_t size;
+  uint64_t mtime;  // Unix seconds, 0 if unknown
+};
+
+struct VfsDirEntry {
+  char name[kVfsNameMax + 1];
+  bool is_dir;
+  uint32_t size;
+  uint64_t mtime;
+};
+
+struct VfsMountInfo {
+  char path[kVfsPathMax];
+  const char* device;
+  char label[12];
+  uint32_t cluster_bytes;
+  uint32_t total_clusters;
+  uint32_t free_clusters;
+};
+
+// Mounts the first FAT32 volume found on a block device at "/".
+void InitializeVfs();
+
+FsError VfsMount(const char* device, const char* path);
+int VfsMountCount();
+bool VfsMountAt(int index, VfsMountInfo* out);
+
+FsError VfsStat(const char* path, VfsStatInfo* out);
+FsError VfsMkdir(const char* path);
+// Removes a file or an empty directory. Fails with kBusy if it is open.
+FsError VfsRemove(const char* path);
+
+// Files and directories are opened into a handle. Directory handles accept
+// only VfsReadDir (flags must be exactly kVfsRead).
+FsError VfsOpen(const char* path, uint32_t flags, int* fd);
+FsError VfsClose(int fd);
+FsError VfsRead(int fd, void* buf, uint32_t n, uint32_t* done);
+FsError VfsWrite(int fd, const void* buf, uint32_t n, uint32_t* done);
+// Sets the absolute offset of the next read or write.
+FsError VfsSeek(int fd, uint64_t offset);
+// Sets *got to false at the end of the directory.
+FsError VfsReadDir(int fd, VfsDirEntry* out, bool* got);
+
+// Whole-file helpers. VfsReadFile fails with kNoSpace if the file does not
+// fit in max bytes; VfsWriteFile creates or replaces the file.
+FsError VfsReadFile(const char* path, void* buf, uint32_t max, uint32_t* size);
+FsError VfsWriteFile(const char* path, const void* buf, uint32_t n);

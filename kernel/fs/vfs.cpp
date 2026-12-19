@@ -1,0 +1,462 @@
+#include "fs/vfs.hpp"
+
+#include <cstring>
+
+#include "block/block.hpp"
+#include "drivers/rtc.hpp"
+#include "shell/printk.hpp"
+#include "task/task.hpp"
+
+namespace {
+
+constexpr int kMaxMounts = 4;
+constexpr int kMaxFiles = 16;
+
+struct Mount {
+  bool used;
+  char path[kVfsPathMax];  // normalized, "/" for the root
+  size_t path_len;
+  FatVolume* vol;
+};
+
+struct File {
+  bool used;
+  Mount* mount;
+  uint32_t flags;
+  FatEntry entry;
+  uint64_t pos;
+  FatDirLoc cursor;  // directory handles
+};
+
+Mutex g_lock;
+Mount g_mounts[kMaxMounts];
+File g_files[kMaxFiles];
+
+// Writes the normalized form of `path` into out (never empty, starts with
+// '/', no trailing '/' except for the root).
+FsError Normalize(const char* path, char* out) {
+  size_t len = 0;
+  out[0] = '\0';
+  const char* p = path;
+  while (*p != '\0') {
+    while (*p == '/') {
+      ++p;
+    }
+    const char* start = p;
+    while (*p != '\0' && *p != '/') {
+      ++p;
+    }
+    const size_t n = static_cast<size_t>(p - start);
+    if (n == 0 || (n == 1 && start[0] == '.')) {
+      continue;
+    }
+    if (n == 2 && start[0] == '.' && start[1] == '.') {
+      while (len > 0 && out[len - 1] != '/') {
+        --len;
+      }
+      if (len > 0) {
+        --len;
+      }
+      out[len] = '\0';
+      continue;
+    }
+    if (len + 1 + n >= kVfsPathMax) {
+      return FsError::kInvalid;
+    }
+    out[len++] = '/';
+    memcpy(out + len, start, n);
+    len += n;
+    out[len] = '\0';
+  }
+  if (len == 0) {
+    out[0] = '/';
+    out[1] = '\0';
+  }
+  return FsError::kOk;
+}
+
+struct Resolved {
+  Mount* mount;
+  const char* rel;  // path inside the mounted volume, starts with '/'
+  char norm[kVfsPathMax];
+};
+
+FsError Resolve(const char* path, Resolved* r) {
+  const FsError e = Normalize(path, r->norm);
+  if (e != FsError::kOk) {
+    return e;
+  }
+  const size_t len = strlen(r->norm);
+  Mount* best = nullptr;
+  for (Mount& m : g_mounts) {
+    if (!m.used) {
+      continue;
+    }
+    const bool root = m.path_len == 1;
+    const bool match =
+        root ||
+        (len >= m.path_len && memcmp(r->norm, m.path, m.path_len) == 0 &&
+         (r->norm[m.path_len] == '/' || r->norm[m.path_len] == '\0'));
+    if (match && (best == nullptr || m.path_len > best->path_len)) {
+      best = &m;
+    }
+  }
+  if (best == nullptr) {
+    return FsError::kNotFound;
+  }
+  r->mount = best;
+  r->rel = best->path_len == 1 ? r->norm : r->norm + best->path_len;
+  if (*r->rel == '\0') {
+    r->rel = "/";
+  }
+  return FsError::kOk;
+}
+
+uint64_t FatTimeToUnix(uint16_t date, uint16_t time) {
+  const unsigned month = (date >> 5) & 0xf;
+  const unsigned day = date & 0x1f;
+  if (month == 0 || day == 0) {
+    return 0;
+  }
+  DateTime dt;
+  dt.year = static_cast<uint16_t>(1980 + (date >> 9));
+  dt.month = static_cast<uint8_t>(month);
+  dt.day = static_cast<uint8_t>(day);
+  dt.hour = static_cast<uint8_t>(time >> 11);
+  dt.minute = static_cast<uint8_t>((time >> 5) & 0x3f);
+  dt.second = static_cast<uint8_t>((time & 0x1f) * 2);
+  return DateTimeToUnix(dt);
+}
+
+bool SameFile(const File& f, const Mount* m, const FatEntry& e) {
+  return f.used && f.mount == m && f.entry.loc.cluster == e.loc.cluster &&
+         f.entry.loc.pos == e.loc.pos;
+}
+
+File* GetFile(int fd) {
+  if (fd < 0 || fd >= kMaxFiles || !g_files[fd].used) {
+    return nullptr;
+  }
+  return &g_files[fd];
+}
+
+FsError MountLocked(const char* device, const char* path) {
+  BlockDevice* dev = FindBlockDevice(device);
+  if (dev == nullptr) {
+    return FsError::kNotFound;
+  }
+  char norm[kVfsPathMax];
+  FsError e = Normalize(path, norm);
+  if (e != FsError::kOk) {
+    return e;
+  }
+  Mount* slot = nullptr;
+  bool any = false;
+  for (Mount& m : g_mounts) {
+    if (!m.used) {
+      slot = &m;
+      continue;
+    }
+    any = true;
+    if (strcmp(m.path, norm) == 0 || FatDevice(m.vol) == dev) {
+      return FsError::kExists;
+    }
+  }
+  if (slot == nullptr) {
+    return FsError::kNoSpace;
+  }
+  if (any || norm[1] != '\0') {
+    FatEntry dir;
+    Resolved r;
+    e = Resolve(norm, &r);
+    if (e == FsError::kOk) {
+      e = FatLookup(r.mount->vol, r.rel, &dir);
+    }
+    if (e != FsError::kOk) {
+      return e;
+    }
+    if (!FatIsDir(dir)) {
+      return FsError::kNotDir;
+    }
+  }
+  FatVolume* vol = FatMount(dev);
+  if (vol == nullptr) {
+    return FsError::kInvalid;
+  }
+  slot->used = true;
+  memcpy(slot->path, norm, strlen(norm) + 1);
+  slot->path_len = strlen(norm);
+  slot->vol = vol;
+  return FsError::kOk;
+}
+
+FsError OpenLocked(const char* path, uint32_t flags, int* fd) {
+  const bool writing = (flags & kVfsWrite) != 0;
+  if ((flags & (kVfsRead | kVfsWrite)) == 0 ||
+      ((flags & (kVfsCreate | kVfsTruncate | kVfsAppend)) != 0 &&
+       (flags & kVfsWrite) == 0)) {
+    return FsError::kInvalid;
+  }
+  Resolved r;
+  FsError e = Resolve(path, &r);
+  if (e != FsError::kOk) {
+    return e;
+  }
+  File* f = nullptr;
+  for (File& c : g_files) {
+    if (!c.used) {
+      f = &c;
+      break;
+    }
+  }
+  if (f == nullptr) {
+    return FsError::kNoSpace;
+  }
+  e = FatLookup(r.mount->vol, r.rel, &f->entry);
+  if (e == FsError::kNotFound && (flags & kVfsCreate) != 0) {
+    e = FatCreate(r.mount->vol, r.rel, false, &f->entry);
+  } else if (e == FsError::kOk && FatIsDir(f->entry)) {
+    if (flags != kVfsRead) {
+      return FsError::kIsDir;
+    }
+  }
+  if (e != FsError::kOk) {
+    return e;
+  }
+  const bool is_dir = FatIsDir(f->entry);
+  if (!is_dir) {
+    for (const File& c : g_files) {
+      if (SameFile(c, r.mount, f->entry) &&
+          (writing || (c.flags & kVfsWrite) != 0)) {
+        return FsError::kBusy;
+      }
+    }
+  }
+  if ((flags & kVfsTruncate) != 0) {
+    e = FatTruncate(r.mount->vol, &f->entry, 0);
+    if (e != FsError::kOk) {
+      return e;
+    }
+  }
+  f->used = true;
+  f->mount = r.mount;
+  f->flags = flags;
+  f->pos = 0;
+  f->cursor = FatDirBegin(f->entry);
+  *fd = static_cast<int>(f - g_files);
+  return FsError::kOk;
+}
+
+}  // namespace
+
+void InitializeVfs() {
+  MutexLock lock(g_lock);
+  for (int i = 0; i < BlockDeviceCount(); ++i) {
+    BlockDevice* dev = BlockDeviceAt(i);
+    FatVolume* vol = FatMount(dev);
+    if (vol != nullptr) {
+      g_mounts[0] = {true, "/", 1, vol};
+      printk("vfs: mounted %s at /\n", dev->name);
+      return;
+    }
+  }
+}
+
+FsError VfsMount(const char* device, const char* path) {
+  MutexLock lock(g_lock);
+  return MountLocked(device, path);
+}
+
+int VfsMountCount() {
+  MutexLock lock(g_lock);
+  int n = 0;
+  for (const Mount& m : g_mounts) {
+    n += m.used ? 1 : 0;
+  }
+  return n;
+}
+
+bool VfsMountAt(int index, VfsMountInfo* out) {
+  MutexLock lock(g_lock);
+  for (const Mount& m : g_mounts) {
+    if (!m.used || index-- != 0) {
+      continue;
+    }
+    FatInfo info;
+    FatGetInfo(m.vol, &info);
+    memcpy(out->path, m.path, m.path_len + 1);
+    out->device = FatDevice(m.vol)->name;
+    memcpy(out->label, info.label, sizeof(out->label));
+    out->cluster_bytes = info.cluster_bytes;
+    out->total_clusters = info.total_clusters;
+    out->free_clusters = info.free_clusters;
+    return true;
+  }
+  return false;
+}
+
+FsError VfsStat(const char* path, VfsStatInfo* out) {
+  MutexLock lock(g_lock);
+  Resolved r;
+  FsError e = Resolve(path, &r);
+  if (e != FsError::kOk) {
+    return e;
+  }
+  FatEntry entry;
+  e = FatLookup(r.mount->vol, r.rel, &entry);
+  if (e != FsError::kOk) {
+    return e;
+  }
+  out->is_dir = FatIsDir(entry);
+  out->size = entry.size;
+  out->mtime = FatTimeToUnix(entry.wdate, entry.wtime);
+  return FsError::kOk;
+}
+
+FsError VfsMkdir(const char* path) {
+  MutexLock lock(g_lock);
+  Resolved r;
+  const FsError e = Resolve(path, &r);
+  if (e != FsError::kOk) {
+    return e;
+  }
+  FatEntry entry;
+  return FatCreate(r.mount->vol, r.rel, true, &entry);
+}
+
+FsError VfsRemove(const char* path) {
+  MutexLock lock(g_lock);
+  Resolved r;
+  FsError e = Resolve(path, &r);
+  if (e != FsError::kOk) {
+    return e;
+  }
+  FatEntry entry;
+  e = FatLookup(r.mount->vol, r.rel, &entry);
+  if (e != FsError::kOk) {
+    return e;
+  }
+  if (entry.slots == 0) {
+    return FsError::kInvalid;
+  }
+  for (const Mount& m : g_mounts) {
+    if (m.used && m.path_len > 1 && strcmp(m.path, r.norm) == 0) {
+      return FsError::kBusy;
+    }
+  }
+  for (const File& f : g_files) {
+    if (SameFile(f, r.mount, entry)) {
+      return FsError::kBusy;
+    }
+  }
+  return FatRemove(r.mount->vol, r.rel);
+}
+
+FsError VfsOpen(const char* path, uint32_t flags, int* fd) {
+  MutexLock lock(g_lock);
+  return OpenLocked(path, flags, fd);
+}
+
+FsError VfsClose(int fd) {
+  MutexLock lock(g_lock);
+  File* f = GetFile(fd);
+  if (f == nullptr) {
+    return FsError::kInvalid;
+  }
+  f->used = false;
+  return FsError::kOk;
+}
+
+FsError VfsRead(int fd, void* buf, uint32_t n, uint32_t* done) {
+  MutexLock lock(g_lock);
+  File* f = GetFile(fd);
+  *done = 0;
+  if (f == nullptr || (f->flags & kVfsRead) == 0) {
+    return FsError::kInvalid;
+  }
+  const FsError e = FatRead(f->mount->vol, f->entry, f->pos, buf, n, done);
+  f->pos += *done;
+  return e;
+}
+
+FsError VfsWrite(int fd, const void* buf, uint32_t n, uint32_t* done) {
+  MutexLock lock(g_lock);
+  File* f = GetFile(fd);
+  *done = 0;
+  if (f == nullptr || (f->flags & kVfsWrite) == 0) {
+    return FsError::kInvalid;
+  }
+  if ((f->flags & kVfsAppend) != 0) {
+    f->pos = f->entry.size;
+  }
+  const FsError e = FatWrite(f->mount->vol, &f->entry, f->pos, buf, n, done);
+  f->pos += *done;
+  return e;
+}
+
+FsError VfsSeek(int fd, uint64_t offset) {
+  MutexLock lock(g_lock);
+  File* f = GetFile(fd);
+  if (f == nullptr || FatIsDir(f->entry)) {
+    return FsError::kInvalid;
+  }
+  f->pos = offset;
+  return FsError::kOk;
+}
+
+FsError VfsReadDir(int fd, VfsDirEntry* out, bool* got) {
+  MutexLock lock(g_lock);
+  File* f = GetFile(fd);
+  *got = false;
+  if (f == nullptr) {
+    return FsError::kInvalid;
+  }
+  if (!FatIsDir(f->entry)) {
+    return FsError::kNotDir;
+  }
+  FatEntry entry;
+  const int r = FatReadDir(f->mount->vol, &f->cursor, &entry);
+  if (r < 0) {
+    return FsError::kIo;
+  }
+  if (r > 0) {
+    memcpy(out->name, entry.name, sizeof(out->name));
+    out->is_dir = FatIsDir(entry);
+    out->size = entry.size;
+    out->mtime = FatTimeToUnix(entry.wdate, entry.wtime);
+    *got = true;
+  }
+  return FsError::kOk;
+}
+
+FsError VfsReadFile(const char* path, void* buf, uint32_t max,
+                    uint32_t* size) {
+  int fd;
+  FsError e = VfsOpen(path, kVfsRead, &fd);
+  if (e != FsError::kOk) {
+    return e;
+  }
+  e = VfsRead(fd, buf, max, size);
+  if (e == FsError::kOk && *size == max) {
+    uint8_t extra;
+    uint32_t more;
+    e = VfsRead(fd, &extra, 1, &more);
+    if (e == FsError::kOk && more != 0) {
+      e = FsError::kNoSpace;
+    }
+  }
+  VfsClose(fd);
+  return e;
+}
+
+FsError VfsWriteFile(const char* path, const void* buf, uint32_t n) {
+  int fd;
+  FsError e = VfsOpen(path, kVfsWrite | kVfsCreate | kVfsTruncate, &fd);
+  if (e != FsError::kOk) {
+    return e;
+  }
+  uint32_t done;
+  e = VfsWrite(fd, buf, n, &done);
+  VfsClose(fd);
+  return e;
+}
