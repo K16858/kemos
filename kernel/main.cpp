@@ -88,7 +88,7 @@ void DevicePollMain(void* /*arg*/) {
   }
   InitializeScheduler();
   InitializeKeyboard();
-  InitializeTimer();
+  InitializeTimer();
   InitializeNet();
   InitializeE1000();
   InitializeWallClock();
