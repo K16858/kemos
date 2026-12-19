@@ -53,6 +53,8 @@ CASES = [
     ("date", True),
     ("ntp x", False),
     ("ntp", INTERNET),
+    ("jsontest", True, {"failed": 0}),
+    ("jsontest x", False),
     ("random", True),
     ("random 64", True),
     ("random 0", False),
