@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <new>
 
+#include "acpi/acpi.hpp"
 #include "boot_info.hpp"
 #include "cpu/segment.hpp"
 #include "drivers/serial.hpp"
@@ -69,6 +70,8 @@ extern "C" void KernelMain(const BootInfo* boot_info) {
   Console console{*writer, white, black};
   SetLogConsole(&console);
   printk("Hello, KEMOS!\n");
+
+  InitializeAcpi(boot_info->acpi_rsdp);
 
   SetupInterrupt(&console);
 
