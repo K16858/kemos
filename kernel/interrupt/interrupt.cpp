@@ -71,9 +71,9 @@ void SetupInterrupt(Console* console) {
   }
 
   for (int i = 0; i < 32; ++i) {
-    SetIDTEntry(idt[i], MakeAttr(14, 0), ExceptionStubs[i], kKernelCS);
+    SetIDTEntry(idt[i], MakeAttr(14, 0, i == 8 ? 1 : 0), ExceptionStubs[i],
+                kKernelCS);
   }
-  SetIDTEntry(idt[8], MakeAttr(14, 0, 1), ExceptionStubs[8], kKernelCS);
   SetIDTEntry(idt[kInterruptVectorNumber], MakeAttr(14, 0),
               reinterpret_cast<uint64_t>(IntHandlerInt40), kKernelCS);
   SetIDTEntry(idt[kInterruptVectorIRQ0], MakeAttr(14, 0),
