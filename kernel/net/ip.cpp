@@ -20,8 +20,7 @@ struct Protocol {
   IpProtocolHandler handler;
 };
 
-Ipv4Config g_config = {{10, 0, 2, 15}, {255, 255, 255, 0}, {10, 0, 2, 2},
-                       {10, 0, 2, 3}, 0};
+Ipv4Config g_config;
 IpStats g_stats;
 Protocol g_protocols[kMaxProtocols];
 int g_protocol_count = 0;

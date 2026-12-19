@@ -23,6 +23,7 @@
 #include "memory/memory.hpp"
 #include "memory/paging.hpp"
 #include "pci/pci.hpp"
+#include "net/dhcp.hpp"
 #include "net/net.hpp"
 #include "net/netif.hpp"
 #include "shell/printk.hpp"
@@ -100,6 +101,7 @@ void DevicePollMain(void* /*arg*/) {
   InitializeShell(&console);
 
   TaskCreate("devpoll", DevicePollMain, nullptr);
+  StartDhcp();
   IdleLoop();
 }
 

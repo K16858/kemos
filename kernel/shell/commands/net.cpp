@@ -1,6 +1,7 @@
 #include "drivers/e1000.hpp"
 #include "interrupt/timer.hpp"
 #include "net/arp.hpp"
+#include "net/dhcp.hpp"
 #include "net/icmp.hpp"
 #include "net/ip.hpp"
 #include "net/netif.hpp"
@@ -238,8 +239,36 @@ Status CmdPing(const char* args, Output& out) {
   return Ok();
 }
 
+Status CmdDhcp(const char* args, Output& out) {
+  if (args[0] != '\0') {
+    return UsageError();
+  }
+  const char* err = DhcpAcquire();
+  if (err != nullptr) {
+    return Failure(err);
+  }
+  const Ipv4Config c = IpConfig();
+  char ip[16];
+  char mask[16];
+  char gateway[16];
+  char dns[16];
+  FormatIp(c.ip, ip);
+  FormatIp(c.mask, mask);
+  FormatIp(c.gateway, gateway);
+  FormatIp(c.dns, dns);
+  out.Text("ip %s mask %s gateway %s dns %s lease %us\n", ip, mask, gateway,
+           dns, c.lease_secs);
+  out.Str("ip", ip);
+  out.Str("netmask", mask);
+  out.Str("gateway", gateway);
+  out.Str("dns", dns);
+  out.Uint("lease_secs", c.lease_secs);
+  return Ok();
+}
+
 const Command kCommands[] = {
     {"ifconfig", "show network interfaces", "ifconfig", CmdIfconfig},
+    {"dhcp", "obtain the IPv4 configuration with DHCP", "dhcp", CmdDhcp},
     {"ping", "send ICMP echo requests", "ping <a.b.c.d> [count]", CmdPing},
     {"arping", "resolve an IPv4 address with ARP", "arping <a.b.c.d>",
      CmdArping},
