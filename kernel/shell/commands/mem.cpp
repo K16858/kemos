@@ -170,14 +170,20 @@ Status CmdFree(const char* args, Output& out) {
 
 Status CmdPaging(const char* /*args*/, Output& out) {
   out.Text("cr3: 0x%lx\n", PagingCR3());
-  out.Text("map: 0x0 - 0x%lx (identity, 4KiB)\n", PagingMapEnd());
+  out.Text("hhdm: 0x%lx (phys 0x0 - 0x%lx, 2MiB)\n", kPhysMapBase,
+           PagingMapEnd());
+  out.Text("kernel: 0x%lx (phys 0x%lx - 0x%lx)\n",
+           kKernelBase + KernelFirstAddr(), KernelFirstAddr(),
+           KernelLastAddr());
   out.Hex("cr3", PagingCR3());
+  out.Hex("hhdm_base", kPhysMapBase);
   out.Hex("map_end", PagingMapEnd());
+  out.Hex("kernel_base", kKernelBase);
   return Ok();
 }
 
 Status MapTest(Output& out) {
-  constexpr unsigned long long kTestVirt = 0xffff900000000000ull;
+  constexpr unsigned long long kTestVirt = 0xffffc00000000000ull;
   const unsigned long long phys = AllocPage();
   if (phys == 0) {
     return Failure("map test: alloc failed");

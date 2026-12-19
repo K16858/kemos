@@ -26,7 +26,7 @@ CASES = [
     ("paging", True),
     ("map test", True),
     ("map 1000", True),
-    ("map ffff900000000000", True),
+    ("map ffffc00000000000", True),
     ("memmap x", False),
     ("fault xx", False),
     ("acpi", True),

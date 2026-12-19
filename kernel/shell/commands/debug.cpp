@@ -5,7 +5,7 @@ namespace {
 
 Status CmdFault(const char* args, Output& /*out*/) {
   if (StrEq(args, "pf")) {
-    printk("%u\n", *reinterpret_cast<volatile unsigned*>(0xffff800000000000ull));
+    printk("%u\n", *reinterpret_cast<volatile unsigned*>(0));
   } else if (StrEq(args, "ud")) {
     __asm__ volatile("ud2");
   } else if (StrEq(args, "gp")) {
