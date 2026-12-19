@@ -29,6 +29,9 @@ alignas(16) uint8_t ist1_stack[8192];
 
 }  // namespace
 
+// syscall入口が参照する現在タスクのカーネルスタック先頭(TSS.RSP0と同じ値)
+extern "C" uint64_t g_kernel_stack_top = 0;
+
 void SetupSegments() {
   gdt[0] = 0;
   gdt[1] = kDescPresent | kDescSystem | kDescExecutable | kDescReadWrite |
@@ -54,4 +57,5 @@ void SetupSegments() {
 
 void SetKernelStack(uint64_t top) {
   tss.rsp[0] = top;
+  g_kernel_stack_top = top;
 }

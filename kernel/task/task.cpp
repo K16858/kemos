@@ -9,6 +9,7 @@
 #include "memory/heap.hpp"
 #include "memory/memory.hpp"
 #include "memory/paging.hpp"
+#include "proc/process.hpp"
 #include "interrupt/asmfunc.h"
 
 extern "C" void SwitchContext(Task* from, Task* to);
@@ -287,6 +288,9 @@ int TaskKill(uint32_t id) {
   } else if (task->waiting_on != nullptr) {
     task->waiting_on->Remove(task);
     task->waiting_on = nullptr;
+  }
+  if (task->owner != nullptr) {
+    ProcessOnKill(task);
   }
   Retire(task);
   return 0;

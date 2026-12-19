@@ -28,6 +28,7 @@ const CommandTable* const kTables[] = {
     &kUsbCommands,
     &kDiskCommands,
     &kTaskCommands,
+    &kProcCommands,
 };
 
 char* SplitLine(char* line, char* cmd, size_t cmd_max) {
@@ -156,19 +157,10 @@ void Execute(const char* line) {
 
 void ShellMain(void* /*arg*/) {
   for (;;) {
-    KeyboardPoll();
-    SerialPoll();
-    TimerPoll();
     char line[128];
-    if (ReadLineTryGetLine(line, sizeof(line))) {
-      Execute(line);
-      PrintPrompt();
-      continue;
-    }
-    InterruptGuard guard;
-    if (!ReadLineReady() && KeyboardQueueEmpty() && !SerialDataReady() && !TimerBlinkDue()) {
-      g_input_wait.Wait();
-    }
+    ShellReadLine(line, sizeof(line));
+    Execute(line);
+    PrintPrompt();
   }
 }
 
@@ -203,6 +195,21 @@ void InitializeShell(Console* console) {
   InitializeReadLine(console);
   PrintPrompt();
   TaskCreate("shell", ShellMain, nullptr);
+}
+
+void ShellReadLine(char* line, size_t max) {
+  for (;;) {
+    KeyboardPoll();
+    SerialPoll();
+    TimerPoll();
+    if (ReadLineTryGetLine(line, max)) {
+      return;
+    }
+    InterruptGuard guard;
+    if (!ReadLineReady() && KeyboardQueueEmpty() && !SerialDataReady() && !TimerBlinkDue()) {
+      g_input_wait.Wait();
+    }
+  }
 }
 
 void ShellWake() {

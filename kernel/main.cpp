@@ -25,6 +25,7 @@
 #include "pci/pci.hpp"
 #include "net/dhcp.hpp"
 #include "net/net.hpp"
+#include "proc/syscall.hpp"
 #include "net/netif.hpp"
 #include "shell/printk.hpp"
 #include "shell/shell.hpp"
@@ -88,6 +89,7 @@ void DevicePollMain(void* /*arg*/) {
     printk("IO APIC init failed\n");
   }
   InitializeScheduler();
+  SyscallInit();
   InitializeKeyboard();
   InitializeTimer();
   InitializeNet();
