@@ -3,8 +3,9 @@
 int main(int argc, char** argv) {
   const char* path = argc > 1 ? argv[1] : "/";
   struct UserStat st;
-  if (stat(path, &st) < 0) {
-    printf("ls: cannot stat %s\n", path);
+  long err = stat(path, &st);
+  if (err < 0) {
+    printf("ls: cannot stat %s: %s\n", path, strerror(err));
     return 1;
   }
   if (!st.is_dir) {
@@ -13,7 +14,7 @@ int main(int argc, char** argv) {
   }
   long fd = open(path, O_READ);
   if (fd < 0) {
-    printf("ls: cannot open %s\n", path);
+    printf("ls: cannot open %s: %s\n", path, strerror(fd));
     return 1;
   }
   struct UserDirent entry;
@@ -26,5 +27,9 @@ int main(int argc, char** argv) {
     }
   }
   close((int)fd);
-  return got < 0 ? 1 : 0;
+  if (got < 0) {
+    printf("ls: read error %s: %s\n", path, strerror(got));
+    return 1;
+  }
+  return 0;
 }

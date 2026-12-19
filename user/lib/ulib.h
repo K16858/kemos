@@ -30,6 +30,7 @@ long unlink(const char* path);
 long spawn(const char* path, const char* const* argv);
 long wait(long pid);
 
+const char* strerror(long err);
 size_t strlen(const char* s);
 int strcmp(const char* a, const char* b);
 void* memset(void* dst, int c, size_t n);

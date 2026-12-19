@@ -14,8 +14,9 @@ int main(int argc, char** argv) {
     return 2;
   }
   long fd = open(argv[1], O_READ);
-  if (fd < 0 || lseek((int)fd, Parse(argv[2])) < 0) {
-    printf("tail: cannot read %s\n", argv[1]);
+  long err = fd < 0 ? fd : lseek((int)fd, Parse(argv[2]));
+  if (err < 0) {
+    printf("tail: cannot read %s: %s\n", argv[1], strerror(err));
     return 1;
   }
   char buf[256];
@@ -24,5 +25,9 @@ int main(int argc, char** argv) {
     write(1, buf, (size_t)n);
   }
   close((int)fd);
-  return n < 0 ? 1 : 0;
+  if (n < 0) {
+    printf("tail: read error %s: %s\n", argv[1], strerror(n));
+    return 1;
+  }
+  return 0;
 }

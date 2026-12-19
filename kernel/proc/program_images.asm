@@ -27,3 +27,4 @@ PROGRAM mkdir
 PROGRAM rm
 PROGRAM tail
 PROGRAM fsloop
+PROGRAM errtest

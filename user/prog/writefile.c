@@ -7,14 +7,14 @@ int main(int argc, char** argv) {
   }
   long fd = open(argv[1], O_WRITE | O_CREATE | O_TRUNC);
   if (fd < 0) {
-    printf("writefile: cannot open %s\n", argv[1]);
+    printf("writefile: cannot open %s: %s\n", argv[1], strerror(fd));
     return 1;
   }
   size_t len = strlen(argv[2]);
   long n = write((int)fd, argv[2], len);
   close((int)fd);
   if (n != (long)len) {
-    printf("writefile: write error\n");
+    printf("writefile: write error: %s\n", strerror(n));
     return 1;
   }
   return 0;

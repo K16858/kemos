@@ -54,6 +54,50 @@ long spawn(const char* path, const char* const* argv) {
 
 long wait(long pid) { return syscall3(SYS_WAIT, pid, 0, 0); }
 
+const char* strerror(long err) {
+  switch (err < 0 ? -err : err) {
+    case 0:
+      return "ok";
+    case EPERM:
+      return "operation not permitted";
+    case ENOENT:
+      return "no such file or directory";
+    case EINTR:
+      return "interrupted";
+    case EIO:
+      return "i/o error";
+    case EBADF:
+      return "bad file descriptor";
+    case ECHILD:
+      return "no such child process";
+    case EAGAIN:
+      return "resource temporarily unavailable";
+    case ENOMEM:
+      return "out of memory";
+    case EFAULT:
+      return "bad address";
+    case EBUSY:
+      return "busy";
+    case EEXIST:
+      return "already exists";
+    case ENOTDIR:
+      return "not a directory";
+    case EISDIR:
+      return "is a directory";
+    case EINVAL:
+      return "invalid argument";
+    case EMFILE:
+      return "too many open files";
+    case ENOSPC:
+      return "no space left";
+    case ENOSYS:
+      return "no such system call";
+    case ENOTEMPTY:
+      return "directory not empty";
+  }
+  return "unknown error";
+}
+
 size_t strlen(const char* s) {
   size_t n = 0;
   while (s[n] != '\0') {

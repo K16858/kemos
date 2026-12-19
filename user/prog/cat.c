@@ -8,7 +8,7 @@ int main(int argc, char** argv) {
   for (int i = 1; i < argc; ++i) {
     long fd = open(argv[i], O_READ);
     if (fd < 0) {
-      printf("cat: cannot open %s\n", argv[i]);
+      printf("cat: cannot open %s: %s\n", argv[i], strerror(fd));
       return 1;
     }
     char buf[256];
@@ -18,7 +18,7 @@ int main(int argc, char** argv) {
     }
     close((int)fd);
     if (n < 0) {
-      printf("cat: read error %s\n", argv[i]);
+      printf("cat: read error %s: %s\n", argv[i], strerror(n));
       return 1;
     }
   }

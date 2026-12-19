@@ -9,7 +9,7 @@ int main(int argc, char** argv) {
   char** child = &argv[2 - wait_child];
   long pid = spawn(child[0], (const char* const*)child);
   if (pid < 0) {
-    printf("launch: cannot spawn %s\n", child[0]);
+    printf("launch: cannot spawn %s: %s\n", child[0], strerror(pid));
     return 1;
   }
   if (!wait_child) {
