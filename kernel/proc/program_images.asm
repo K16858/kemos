@@ -33,4 +33,6 @@ PROGRAM httpget
 PROGRAM svcdemo
 PROGRAM libctest
 PROGRAM shellrun
+PROGRAM cfgtest
+PROGRAM sockfault
 PROGRAM agent
