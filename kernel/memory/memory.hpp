@@ -21,7 +21,8 @@ inline unsigned long long VirtToPhys(const void* virt) {
 }
 
 // total_ram = usable + acpi + runtime. reserved is address space that is not
-// RAM (reserved/unusable/pal descriptors) and is excluded from total_ram.
+// RAM (reserved/unusable/pal descriptors below the end of RAM) and is
+// excluded from total_ram.
 struct MemoryMapSummary {
   unsigned long long total_ram;
   unsigned long long usable;

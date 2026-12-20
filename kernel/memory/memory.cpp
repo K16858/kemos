@@ -103,6 +103,7 @@ bool SummarizeMemoryMap(MemoryMapSummary* out) {
     return false;
   }
 
+  const unsigned long long ram_end = PhysicalRamEnd();
   const uint8_t* p = static_cast<const uint8_t*>(map->buffer);
   unsigned i = 0;
   for (unsigned long long off = 0;
@@ -125,7 +126,9 @@ bool SummarizeMemoryMap(MemoryMapSummary* out) {
       case kEfiReserved:
       case kEfiUnusableMemory:
       case kEfiPalCode:
-        out->reserved += bytes;
+        if (desc->physical_start < ram_end) {
+          out->reserved += bytes;
+        }
         break;
       case kEfiMemoryMappedIO:
       case kEfiMemoryMappedIOPortSpace:
