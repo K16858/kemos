@@ -30,7 +30,7 @@ def qemu_args(machine, tmp, esp_drive, disk_image=None):
             image = disk_image
         elif machine == "q35-fs":
             subprocess.run([sys.executable,
-                            os.path.join(ROOT, "scripts", "make_test_disk.py"),
+                            os.path.join(ROOT, "scripts", "make_disk.py"),
                             image], check=True, stderr=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL)
         else:

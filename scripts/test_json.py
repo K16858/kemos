@@ -345,7 +345,7 @@ def kill_checks(k, report, machine):
 
 def make_disk(path, config):
     subprocess.run([sys.executable,
-                    os.path.join(ROOT, "scripts", "make_test_disk.py"), path]
+                    os.path.join(ROOT, "scripts", "make_disk.py"), path]
                    + ["--config=" + line for line in config],
                    check=True, capture_output=True)
 

@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Builds a reproducible test disk image with one FAT32 partition.
 
-usage: make_test_disk.py IMAGE [--size-mib N] [--mbr] [--bin-dir DIR]
-                         [--config KEY=VALUE ...]
+usage: make_disk.py IMAGE [--size-mib N] [--mbr] [--bin-dir DIR]
+                         [--file DEST=SRC ...] [--config KEY=VALUE ...]
 
 The image has a protective MBR + GPT (primary and backup) by default, or a
 plain MBR with --mbr. The single partition starts at LBA 2048 and is formatted
 with mkfs.fat (no root needed). Check it from the host by extracting the
 partition (dd bs=512 skip=2048 count=SECTORS) and running fsck.fat -n on it.
+
+--file DEST=SRC stores a host file at a root or nested path, for example
+kernel.elf or EFI/BOOT/BOOTX64.EFI.
 
 Every *.elf in --bin-dir (default user/build) is stored as /bin/<name without
 .elf>. There is no mtools here, so the FAT32 structures are written directly:
@@ -184,37 +187,57 @@ def bin_files(bin_dir):
     files = {}
     for path in sorted(glob.glob(os.path.join(bin_dir, "*.elf"))):
         with open(path, "rb") as g:
-            files[os.path.basename(path)[:-len(".elf")]] = g.read()
+            files["bin/" + os.path.basename(path)[:-len(".elf")]] = g.read()
     return files
 
 
-def populate(f, offset, dirs):
-    """dirs maps a root directory name to {file name: contents}."""
-    fat = Fat32(f, offset)
-    for dir_name, files in dirs.items():
-        used = set()
-        entries = []
-        for name, data in files.items():
-            chain = fat.alloc(len(data))
-            fat.write_chain(chain, data)
-            entries += dir_entries(name, short_name(name, used), 0x20, chain[0], len(data))
-        dir_chain = fat.alloc((len(entries) + 2) * 32)
-        dots = [short_entry(b".".ljust(11), ATTR_DIR, dir_chain[0], 0),
-                short_entry(b"..".ljust(11), ATTR_DIR, 0, 0)]
-        fat.write_chain(dir_chain, b"".join(dots + entries))
+def build_tree(files):
+    tree = {}
+    for path, data in files.items():
+        *dirs, name = path.split("/")
+        node = tree
+        for d in dirs:
+            node = node.setdefault(d, {})
+        node[name] = data
+    return tree
 
-        root_chain = fat.chain_of(fat.root)
-        root = bytearray()
-        for c in root_chain:
-            f.seek(offset + (fat.data_start + (c - 2) * fat.spc) * fat.bps)
-            root += f.read(fat.cluster_bytes)
-        slot = 0
-        while root[slot * 32] != 0:
-            slot += 1
-        new = dir_entries(dir_name, short_name(dir_name, set()), ATTR_DIR, dir_chain[0], 0)
-        assert (slot + len(new)) * 32 <= len(root), "root directory full"
-        root[slot * 32:(slot + len(new)) * 32] = b"".join(new)
-        fat.write_chain(root_chain, bytes(root))
+
+def write_dir(fat, tree, parent):
+    """Writes the items of tree, returns their directory entries."""
+    used = set()
+    entries = []
+    for name, item in tree.items():
+        short = short_name(name, used)
+        if isinstance(item, dict):
+            bound = sum(len(n) // 13 + 2 for n in item) + 2
+            chain = fat.alloc(bound * 32)
+            body = [short_entry(b".".ljust(11), ATTR_DIR, chain[0], 0),
+                    short_entry(b"..".ljust(11), ATTR_DIR, parent, 0)]
+            body += write_dir(fat, item, chain[0])
+            fat.write_chain(chain, b"".join(body))
+            entries += dir_entries(name, short, ATTR_DIR, chain[0], 0)
+        else:
+            chain = fat.alloc(len(item))
+            fat.write_chain(chain, item)
+            entries += dir_entries(name, short, 0x20, chain[0], len(item))
+    return entries
+
+
+def populate(f, offset, files):
+    """files maps a slash-separated path to its contents."""
+    fat = Fat32(f, offset)
+    root_chain = fat.chain_of(fat.root)
+    root = bytearray()
+    for c in root_chain:
+        f.seek(offset + (fat.data_start + (c - 2) * fat.spc) * fat.bps)
+        root += f.read(fat.cluster_bytes)
+    slot = 0
+    while root[slot * 32] != 0:
+        slot += 1
+    new = b"".join(write_dir(fat, build_tree(files), 0))
+    assert slot * 32 + len(new) <= len(root), "root directory full"
+    root[slot * 32:slot * 32 + len(new)] = new
+    fat.write_chain(root_chain, bytes(root))
     fat.finish()
 
 
@@ -224,6 +247,8 @@ def main():
     ap.add_argument("--size-mib", type=int, default=64)
     ap.add_argument("--bin-dir", default=os.path.join(ROOT, "user", "build"))
     ap.add_argument("--mbr", action="store_true", help="plain MBR instead of GPT")
+    ap.add_argument("--file", action="append", default=[], metavar="DEST=SRC",
+                    help="store the host file SRC at DEST (slash-separated path)")
     ap.add_argument("--config", action="append", default=[], metavar="KEY=VALUE",
                     help="write /etc/kemos.conf with these lines (test values "
                          "only, never a real key)")
@@ -241,10 +266,14 @@ def main():
                     "--offset", str(FIRST_LBA), args.image,
                     str(part_sectors // 2)], check=True)
     with open(args.image, "r+b") as f:
-        dirs = {"bin": bin_files(args.bin_dir)}
+        files = bin_files(args.bin_dir)
+        for item in args.file:
+            dest, src = item.split("=", 1)
+            with open(src, "rb") as g:
+                files[dest] = g.read()
         if args.config:
-            dirs["etc"] = {"kemos.conf": "".join(l + "\n" for l in args.config).encode()}
-        populate(f, FIRST_LBA * SECTOR, {d: files for d, files in dirs.items() if files})
+            files["etc/kemos.conf"] = "".join(l + "\n" for l in args.config).encode()
+        populate(f, FIRST_LBA * SECTOR, files)
 
 
 if __name__ == "__main__":

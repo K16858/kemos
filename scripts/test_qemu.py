@@ -9,7 +9,7 @@ Machines:
   q35       q35 machine, ESP as ide-hd (q35 has no legacy IDE controller)
   q35-full  q35 + 64 MiB NVMe disk + qemu-xhci + e1000e
   q35-fs    q35-full with the NVMe disk replaced by a FAT32 GPT image
-            (scripts/make_test_disk.py);
+            (scripts/make_disk.py);
             --disk-image IMAGE uses that file in place (writes persist, so it
             can be checked with fsck.fat afterwards), otherwise a throwaway
             image is built
