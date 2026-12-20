@@ -26,6 +26,7 @@ DECLARE_PROGRAM(svcdemo);
 DECLARE_PROGRAM(shellrun);
 DECLARE_PROGRAM(cfgtest);
 DECLARE_PROGRAM(sockfault);
+DECLARE_PROGRAM(edit);
 DECLARE_PROGRAM(agent);
 
 #define PROGRAM_ENTRY(name) {#name, prog_##name##_start, prog_##name##_end}
@@ -47,6 +48,7 @@ const Program kPrograms[] = {
     PROGRAM_ENTRY(shellrun),
     PROGRAM_ENTRY(cfgtest),
     PROGRAM_ENTRY(sockfault),
+    PROGRAM_ENTRY(edit),
     PROGRAM_ENTRY(agent),
 };
 

@@ -1,0 +1,600 @@
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "ulib.h"
+
+// 1バイト=1桁として扱う。UTF-8はバイト列のまま読み書きでき、画面では'?'になる
+enum {
+  kTabWidth = 8,
+  kKeyUp = 1000,
+  kKeyDown,
+  kKeyRight,
+  kKeyLeft,
+  kKeyHome,
+  kKeyEnd,
+  kKeyPageUp,
+  kKeyPageDown,
+  kKeyDelete,
+  kKeyEsc,
+  kCtrlF = 6,
+  kCtrlG = 7,
+  kCtrlL = 12,
+  kCtrlQ = 17,
+  kCtrlS = 19,
+  kMaxCols = 256,
+  kMaxRows = 64,
+};
+
+typedef struct {
+  char* s;
+  int len;
+  int cap;
+} Line;
+
+static Line* g_lines;
+static int g_nlines;
+static int g_lines_cap;
+static int g_cx, g_cy;
+static int g_rowoff, g_coloff;
+static int g_rows, g_cols;
+static int g_modified;
+static const char* g_path;
+static char g_msg[kMaxCols];
+static char g_query[kMaxCols];
+static char g_prompt_text[kMaxCols];
+static int g_prompting;
+static char g_shadow[kMaxRows][kMaxCols + 1];
+
+static char* g_out;
+static size_t g_out_len, g_out_cap;
+
+static void out_flush(void) {
+  size_t done = 0;
+  while (done < g_out_len) {
+    long n = write(1, g_out + done, g_out_len - done);
+    if (n <= 0) {
+      break;
+    }
+    done += (size_t)n;
+  }
+  g_out_len = 0;
+}
+
+static void out_put(const char* s, size_t n) {
+  if (g_out_len + n > g_out_cap) {
+    g_out_cap = (g_out_len + n) * 2;
+    g_out = realloc(g_out, g_out_cap);
+    if (g_out == NULL) {
+      _exit(1);
+    }
+  }
+  memcpy(g_out + g_out_len, s, n);
+  g_out_len += n;
+}
+
+static void out_str(const char* s) { out_put(s, strlen(s)); }
+
+static void die(const char* message) {
+  term_raw(0);
+  printf("edit: %s\n", message);
+  exit(1);
+}
+
+static void* xrealloc(void* p, size_t n) {
+  p = realloc(p, n);
+  if (p == NULL) {
+    die("out of memory");
+  }
+  return p;
+}
+
+static void line_reserve(Line* l, int need) {
+  if (need + 1 > l->cap) {
+    l->cap = (need + 1) * 2;
+    l->s = xrealloc(l->s, (size_t)l->cap);
+  }
+}
+
+static void line_insert(Line* l, int at, const char* s, int n) {
+  line_reserve(l, l->len + n);
+  memmove(l->s + at + n, l->s + at, (size_t)(l->len - at));
+  memcpy(l->s + at, s, (size_t)n);
+  l->len += n;
+}
+
+static void line_remove(Line* l, int at, int n) {
+  memmove(l->s + at, l->s + at + n, (size_t)(l->len - at - n));
+  l->len -= n;
+}
+
+static void lines_insert(int at) {
+  if (g_nlines == g_lines_cap) {
+    g_lines_cap = g_lines_cap ? g_lines_cap * 2 : 64;
+    g_lines = xrealloc(g_lines, (size_t)g_lines_cap * sizeof(Line));
+  }
+  memmove(g_lines + at + 1, g_lines + at, (size_t)(g_nlines - at) * sizeof(Line));
+  g_lines[at].s = NULL;
+  g_lines[at].len = 0;
+  g_lines[at].cap = 0;
+  ++g_nlines;
+}
+
+static void lines_remove(int at) {
+  free(g_lines[at].s);
+  memmove(g_lines + at, g_lines + at + 1, (size_t)(g_nlines - at - 1) * sizeof(Line));
+  --g_nlines;
+}
+
+static int load(const char* path) {
+  lines_insert(0);
+  int fd = open(path, O_RDONLY);
+  if (fd < 0) {
+    if (errno == ENOENT) {
+      snprintf(g_msg, sizeof(g_msg), "new file");
+      return 0;
+    }
+    return -1;
+  }
+  static char buf[4096];
+  long n;
+  while ((n = read(fd, buf, sizeof(buf))) > 0) {
+    const char* p = buf;
+    const char* end = buf + n;
+    while (p < end) {
+      const char* nl = memchr(p, '\n', (size_t)(end - p));
+      const char* stop = nl ? nl : end;
+      Line* last = &g_lines[g_nlines - 1];
+      line_insert(last, last->len, p, (int)(stop - p));
+      if (nl == NULL) {
+        break;
+      }
+      lines_insert(g_nlines);
+      p = nl + 1;
+    }
+  }
+  close(fd);
+  return n < 0 ? -1 : 0;
+}
+
+static int save(void) {
+  int fd = open(g_path, O_WRONLY | O_CREAT | O_TRUNC);
+  if (fd < 0) {
+    snprintf(g_msg, sizeof(g_msg), "cannot write %s: %s", g_path, strerror(errno));
+    return -1;
+  }
+  long total = 0;
+  for (int i = 0; i < g_nlines; ++i) {
+    const char* parts[2] = {g_lines[i].s, "\n"};
+    const int sizes[2] = {g_lines[i].len, i + 1 < g_nlines};
+    for (int k = 0; k < 2; ++k) {
+      int done = 0;
+      while (done < sizes[k]) {
+        long n = write(fd, parts[k] + done, (size_t)(sizes[k] - done));
+        if (n <= 0) {
+          snprintf(g_msg, sizeof(g_msg), "write error: %s", strerror(errno));
+          close(fd);
+          return -1;
+        }
+        done += (int)n;
+        total += n;
+      }
+    }
+  }
+  close(fd);
+  g_modified = 0;
+  snprintf(g_msg, sizeof(g_msg), "%ld bytes written", total);
+  return 0;
+}
+
+static int render_col(const Line* l, int cx) {
+  int col = 0;
+  for (int i = 0; i < cx; ++i) {
+    col += l->s[i] == '\t' ? kTabWidth - col % kTabWidth : 1;
+  }
+  return col;
+}
+
+static void format_row(int filerow, char* dst) {
+  int n = 0;
+  if (filerow < g_nlines) {
+    const Line* l = &g_lines[filerow];
+    int col = 0;
+    for (int i = 0; i < l->len && n < g_cols; ++i) {
+      unsigned char c = (unsigned char)l->s[i];
+      if (c == '\t') {
+        int w = kTabWidth - col % kTabWidth;
+        for (int k = 0; k < w; ++k, ++col) {
+          if (col >= g_coloff && n < g_cols) {
+            dst[n++] = ' ';
+          }
+        }
+      } else {
+        if (col >= g_coloff) {
+          dst[n++] = c >= 0x20 && c < 0x7f ? (char)c : '?';
+        }
+        ++col;
+      }
+    }
+  }
+  dst[n] = '\0';
+}
+
+static void scroll(int rx) {
+  const int text_rows = g_rows - 2;
+  if (g_cy < g_rowoff) {
+    g_rowoff = g_cy;
+  }
+  if (g_cy >= g_rowoff + text_rows) {
+    g_rowoff = g_cy - text_rows + 1;
+  }
+  if (rx < g_coloff) {
+    g_coloff = rx;
+  }
+  if (rx >= g_coloff + g_cols) {
+    g_coloff = rx - g_cols + 1;
+  }
+}
+
+static void put_row(int row, const char* text, int reverse) {
+  if (strcmp(g_shadow[row], text) == 0) {
+    return;
+  }
+  strcpy(g_shadow[row], text);
+  char pos[16];
+  snprintf(pos, sizeof(pos), "\x1b[%d;1H", row + 1);
+  out_str(pos);
+  if (reverse) {
+    out_str("\x1b[7m");
+  }
+  out_str(text);
+  if (reverse) {
+    out_str("\x1b[0m");
+  } else if ((int)strlen(text) < g_cols) {
+    out_str("\x1b[K");
+  }
+}
+
+static void render(void) {
+  const int rx = g_cy < g_nlines ? render_col(&g_lines[g_cy], g_cx) : 0;
+  scroll(rx);
+  out_str("\x1b[?25l");
+  char text[kMaxCols + 1];
+  for (int row = 0; row < g_rows - 2; ++row) {
+    format_row(g_rowoff + row, text);
+    put_row(row, text, 0);
+  }
+  char left[kMaxCols];
+  char right[64];
+  snprintf(left, sizeof(left), " %s%s", g_path, g_modified ? " [modified]" : "");
+  snprintf(right, sizeof(right), "Ln %d/%d Col %d ", g_cy + 1, g_nlines, rx + 1);
+  const int width = g_cols - 1;
+  int llen = (int)strlen(left);
+  const int rlen = (int)strlen(right);
+  memset(text, ' ', (size_t)width);
+  text[width] = '\0';
+  memcpy(text, left, (size_t)(llen < width ? llen : width));
+  if (width - rlen > llen) {
+    memcpy(text + width - rlen, right, (size_t)rlen);
+  }
+  put_row(g_rows - 2, text, 1);
+  snprintf(text, (size_t)g_cols, "%s", g_prompting ? g_prompt_text : g_msg);
+  put_row(g_rows - 1, text, 0);
+  char pos[32];
+  if (g_prompting) {
+    snprintf(pos, sizeof(pos), "\x1b[%d;%dH", g_rows, (int)strlen(text) + 1);
+  } else {
+    snprintf(pos, sizeof(pos), "\x1b[%d;%dH", g_cy - g_rowoff + 1, rx - g_coloff + 1);
+  }
+  out_str(pos);
+  out_str("\x1b[?25h");
+  out_flush();
+}
+
+static void redraw_all(void) {
+  memset(g_shadow, 0xff, sizeof(g_shadow));
+  out_str("\x1b[2J");
+}
+
+static unsigned char g_in[256];
+static int g_in_len, g_in_pos;
+
+static int in_byte(void) {
+  if (g_in_pos == g_in_len) {
+    long n = read(0, g_in, sizeof(g_in));
+    if (n <= 0) {
+      return -1;
+    }
+    g_in_len = (int)n;
+    g_in_pos = 0;
+  }
+  return g_in[g_in_pos++];
+}
+
+static int read_key(void) {
+  int c = in_byte();
+  if (c != 0x1b || g_in_pos == g_in_len || g_in[g_in_pos] != '[') {
+    return c == 0x1b ? kKeyEsc : c;
+  }
+  ++g_in_pos;
+  int num = 0;
+  for (;;) {
+    int d = in_byte();
+    if (d >= '0' && d <= '9') {
+      num = num * 10 + (d - '0');
+      continue;
+    }
+    switch (d) {
+      case 'A': return kKeyUp;
+      case 'B': return kKeyDown;
+      case 'C': return kKeyRight;
+      case 'D': return kKeyLeft;
+      case 'H': return kKeyHome;
+      case 'F': return kKeyEnd;
+      case '~':
+        switch (num) {
+          case 1: case 7: return kKeyHome;
+          case 4: case 8: return kKeyEnd;
+          case 3: return kKeyDelete;
+          case 5: return kKeyPageUp;
+          case 6: return kKeyPageDown;
+        }
+        return 0;
+      default:
+        return 0;
+    }
+  }
+}
+
+// message行で1行入力する。Escで取り消し(0)、Enterで確定(1)
+static int prompt(const char* label, char* buf, int cap) {
+  int len = 0;
+  buf[0] = '\0';
+  g_prompting = 1;
+  int result = 0;
+  for (;;) {
+    snprintf(g_prompt_text, sizeof(g_prompt_text), "%s%s", label, buf);
+    render();
+    int c = read_key();
+    if (c < 0 || c == kKeyEsc) {
+      break;
+    }
+    if (c == '\r' || c == '\n') {
+      result = 1;
+      break;
+    }
+    if ((c == 0x7f || c == 8) && len > 0) {
+      buf[--len] = '\0';
+    } else if (c >= 0x20 && c < 0x7f && len + 1 < cap &&
+               (int)strlen(label) + len + 2 < g_cols) {
+      buf[len++] = (char)c;
+      buf[len] = '\0';
+    }
+  }
+  g_prompting = 0;
+  g_msg[0] = '\0';
+  return result;
+}
+
+static void insert_char(char c) {
+  line_insert(&g_lines[g_cy], g_cx, &c, 1);
+  ++g_cx;
+  g_modified = 1;
+}
+
+static void insert_newline(void) {
+  Line* l = &g_lines[g_cy];
+  lines_insert(g_cy + 1);
+  l = &g_lines[g_cy];
+  line_insert(&g_lines[g_cy + 1], 0, l->s + g_cx, l->len - g_cx);
+  l->len = g_cx;
+  ++g_cy;
+  g_cx = 0;
+  g_modified = 1;
+}
+
+static void delete_back(void) {
+  if (g_cx > 0) {
+    line_remove(&g_lines[g_cy], g_cx - 1, 1);
+    --g_cx;
+  } else if (g_cy > 0) {
+    Line* prev = &g_lines[g_cy - 1];
+    g_cx = prev->len;
+    line_insert(prev, prev->len, g_lines[g_cy].s, g_lines[g_cy].len);
+    lines_remove(g_cy);
+    --g_cy;
+  } else {
+    return;
+  }
+  g_modified = 1;
+}
+
+static void delete_forward(void) {
+  Line* l = &g_lines[g_cy];
+  if (g_cx < l->len) {
+    line_remove(l, g_cx, 1);
+  } else if (g_cy + 1 < g_nlines) {
+    line_insert(l, l->len, g_lines[g_cy + 1].s, g_lines[g_cy + 1].len);
+    lines_remove(g_cy + 1);
+  } else {
+    return;
+  }
+  g_modified = 1;
+}
+
+static void clamp_cx(void) {
+  if (g_cx > g_lines[g_cy].len) {
+    g_cx = g_lines[g_cy].len;
+  }
+}
+
+static void move_key(int key) {
+  switch (key) {
+    case kKeyLeft:
+      if (g_cx > 0) {
+        --g_cx;
+      } else if (g_cy > 0) {
+        --g_cy;
+        g_cx = g_lines[g_cy].len;
+      }
+      break;
+    case kKeyRight:
+      if (g_cx < g_lines[g_cy].len) {
+        ++g_cx;
+      } else if (g_cy + 1 < g_nlines) {
+        ++g_cy;
+        g_cx = 0;
+      }
+      break;
+    case kKeyUp:
+      if (g_cy > 0) {
+        --g_cy;
+      }
+      break;
+    case kKeyDown:
+      if (g_cy + 1 < g_nlines) {
+        ++g_cy;
+      }
+      break;
+    case kKeyHome:
+      g_cx = 0;
+      break;
+    case kKeyEnd:
+      g_cx = g_lines[g_cy].len;
+      break;
+    case kKeyPageUp:
+      g_cy = g_cy > g_rows - 2 ? g_cy - (g_rows - 2) : 0;
+      break;
+    case kKeyPageDown:
+      g_cy = g_cy + (g_rows - 2) < g_nlines ? g_cy + (g_rows - 2) : g_nlines - 1;
+      break;
+  }
+  clamp_cx();
+}
+
+static void find(void) {
+  char buf[kMaxCols];
+  if (!prompt("Find: ", buf, sizeof(buf))) {
+    return;
+  }
+  if (buf[0] != '\0') {
+    strcpy(g_query, buf);
+  }
+  if (g_query[0] == '\0') {
+    return;
+  }
+  for (int i = 0; i <= g_nlines; ++i) {
+    const int row = (g_cy + i) % g_nlines;
+    const Line* l = &g_lines[row];
+    const int from = i == 0 ? g_cx + 1 : 0;
+    if (from > l->len || l->len == 0) {
+      continue;
+    }
+    l->s[l->len] = '\0';
+    const char* hit = strstr(l->s + from, g_query);
+    if (hit != NULL) {
+      g_cy = row;
+      g_cx = (int)(hit - l->s);
+      return;
+    }
+  }
+  snprintf(g_msg, sizeof(g_msg), "not found: %s", g_query);
+}
+
+static void goto_line(void) {
+  char buf[32];
+  if (!prompt("Goto line: ", buf, sizeof(buf))) {
+    return;
+  }
+  char* end;
+  long n = strtol(buf, &end, 10);
+  if (buf[0] == '\0' || *end != '\0' || n < 1) {
+    snprintf(g_msg, sizeof(g_msg), "invalid line number");
+    return;
+  }
+  g_cy = n > g_nlines ? g_nlines - 1 : (int)n - 1;
+  g_cx = 0;
+}
+
+int main(int argc, char** argv) {
+  if (argc != 2) {
+    printf("usage: edit <path>\n");
+    return 2;
+  }
+  g_path = argv[1];
+  long size = term_size();
+  g_rows = (int)(size >> 16);
+  g_cols = (int)(size & 0xffff);
+  if (g_rows < 4 || g_rows > kMaxRows || g_cols < 20 || g_cols > kMaxCols) {
+    printf("edit: unsupported terminal size %dx%d\n", g_cols, g_rows);
+    return 1;
+  }
+  if (load(g_path) < 0) {
+    printf("edit: cannot read %s: %s\n", g_path, strerror(errno));
+    return 1;
+  }
+  if (g_msg[0] == '\0') {
+    snprintf(g_msg, sizeof(g_msg), "Ctrl+S save  Ctrl+Q quit  Ctrl+F find  Ctrl+G goto");
+  }
+  term_raw(1);
+  redraw_all();
+  int quit_armed = 0;
+  for (;;) {
+    render();
+    int key = read_key();
+    if (key < 0) {
+      break;
+    }
+    const int armed = quit_armed;
+    quit_armed = 0;
+    switch (key) {
+      case kCtrlQ:
+        if (!g_modified || armed) {
+          out_str("\x1b[2J\x1b[H");
+          out_flush();
+          term_raw(0);
+          return 0;
+        }
+        snprintf(g_msg, sizeof(g_msg), "unsaved changes: press Ctrl+Q again to quit");
+        quit_armed = 1;
+        break;
+      case kCtrlS:
+        save();
+        break;
+      case kCtrlF:
+        find();
+        break;
+      case kCtrlG:
+        goto_line();
+        break;
+      case kCtrlL:
+        redraw_all();
+        break;
+      case '\r':
+      case '\n':
+        insert_newline();
+        break;
+      case 0x7f:
+      case 8:
+        delete_back();
+        break;
+      case kKeyDelete:
+        delete_forward();
+        break;
+      case kKeyUp: case kKeyDown: case kKeyLeft: case kKeyRight:
+      case kKeyHome: case kKeyEnd: case kKeyPageUp: case kKeyPageDown:
+        move_key(key);
+        break;
+      default:
+        if (key == '\t' || (key >= 0x20 && key != 0x7f && key < 256)) {
+          insert_char((char)key);
+        }
+        break;
+    }
+  }
+  term_raw(0);
+  return 1;
+}
