@@ -364,6 +364,22 @@ int64_t SysPathOp(Process* proc, uint64_t path_addr, bool mkdir) {
   return ErrnoFromFs(mkdir ? VfsMkdir(path) : VfsRemove(path));
 }
 
+int64_t SysChdir(Process* proc, uint64_t path_addr) {
+  char path[kVfsPathMax];
+  const int64_t len = CopyString(proc, path_addr, path, sizeof(path));
+  return len < 0 ? len : ErrnoFromFs(VfsChdir(path));
+}
+
+int64_t SysGetcwd(Process* proc, uint64_t buf_addr, uint64_t cap) {
+  const size_t len = strlen(proc->cwd);
+  if (cap <= len) {
+    return -ERANGE;
+  }
+  return UserCopy(proc->as, buf_addr, proc->cwd, len + 1, true)
+             ? static_cast<int64_t>(len)
+             : -EFAULT;
+}
+
 int64_t SysSpawn(Process* proc, uint64_t path_addr, uint64_t argv_addr) {
   char path[kVfsPathMax];
   char strings[kArgBytesMax];
@@ -660,6 +676,12 @@ extern "C" void SyscallDispatch(SyscallFrame* frame) {
       break;
     case SYS_UNLINK:
       result = SysPathOp(proc, frame->rdi, false);
+      break;
+    case SYS_CHDIR:
+      result = SysChdir(proc, frame->rdi);
+      break;
+    case SYS_GETCWD:
+      result = SysGetcwd(proc, frame->rdi, frame->rsi);
       break;
     case SYS_SPAWN:
       result = SysSpawn(proc, frame->rdi, frame->rsi);

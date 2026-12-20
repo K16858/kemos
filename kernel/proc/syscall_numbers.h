@@ -29,6 +29,8 @@ enum SyscallNumber {
   SYS_TERM_SIZE = 101,   // term_size(): rows<<16 | cols
   SYS_SVC_HEARTBEAT = 50, // svc_heartbeat(): サービスマネージャへ生存を知らせる
   SYS_BRK = 60,          // brk(addr): ヒープ末尾をaddrへ動かして新しい末尾を返す。0なら現在の末尾を返すだけ。範囲外やメモリ不足は-ENOMEM
+  SYS_CHDIR = 110,       // chdir(path): 作業ディレクトリを移す。相対パスはこの作業ディレクトリからの相対で解決される。spawnした子へ引き継がれる
+  SYS_GETCWD = 111,      // getcwd(buf, cap): 作業ディレクトリをNUL終端でbufへ書き、長さを返す。収まらなければ-ERANGE
   SYS_TIME = 61          // time(): UNIX秒
 };
 
