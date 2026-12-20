@@ -4,7 +4,7 @@
 
 namespace {
 
-constexpr size_t kReadLineMax = 128;
+constexpr size_t kReadLineMax = 4096;
 
 Console* g_console = nullptr;
 char g_buffer[kReadLineMax];

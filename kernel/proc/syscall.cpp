@@ -49,7 +49,7 @@ constexpr size_t kArgBytesMax = 1024;
 constexpr size_t kWriteChunk = 128;
 constexpr size_t kConfigKeyMax = 64;
 constexpr size_t kConfigValueMax = 512;
-constexpr size_t kReadMax = 128;
+constexpr size_t kReadMax = 4096;
 
 // syscall_entry.asm が積む並びと一致させる
 struct SyscallFrame {
@@ -448,23 +448,25 @@ int64_t SysRead(Process* proc, uint64_t fd, uint64_t buf, uint64_t len) {
   if (fd != 0) {
     return -EBADF;
   }
-  char line[kReadMax + 1];
+  char* line = static_cast<char*>(KMalloc(kReadMax + 1));
+  if (line == nullptr) {
+    return -ENOMEM;
+  }
   ShellReadLine(line, kReadMax);
+  int64_t result;
   if (TaskKillRequested()) {
-    return -EINTR;
+    result = -EINTR;
+  } else {
+    size_t n = strlen(line);
+    line[n++] = '\n';
+    if (n > len) {
+      n = len;
+    }
+    result = UserCopy(proc->as, buf, line, n, true) ? static_cast<int64_t>(n)
+                                                    : -EFAULT;
   }
-  size_t n = 0;
-  while (line[n] != '\0') {
-    ++n;
-  }
-  line[n++] = '\n';
-  if (n > len) {
-    n = len;
-  }
-  if (!UserCopy(proc->as, buf, line, n, true)) {
-    return -EFAULT;
-  }
-  return static_cast<int64_t>(n);
+  KFree(line);
+  return result;
 }
 
 int64_t SysShell(Process* proc, uint64_t line_addr, uint64_t buf_addr, uint64_t cap) {
