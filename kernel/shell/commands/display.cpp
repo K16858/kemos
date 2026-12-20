@@ -17,6 +17,7 @@ Status CmdMouse(const char* args, Output& out) {
   out.Bool("ps2", s.ps2);
   out.Uint("ps2_packets", s.ps2_packets);
   out.Uint("usb_reports", s.usb_reports);
+  out.Uint("i2c_reports", s.i2c_reports);
   out.Uint("dropped", s.dropped);
   return Ok();
 }

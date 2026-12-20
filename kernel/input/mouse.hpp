@@ -6,7 +6,7 @@ constexpr uint8_t kMouseButtonLeft = 1;
 constexpr uint8_t kMouseButtonRight = 2;
 constexpr uint8_t kMouseButtonMiddle = 4;
 
-enum class MouseSource { kPs2, kUsb };
+enum class MouseSource { kPs2, kUsb, kI2c };
 
 // dy is positive downwards
 struct MouseEvent {
@@ -22,6 +22,7 @@ struct MouseStats {
   bool ps2;
   uint64_t ps2_packets;
   uint64_t usb_reports;
+  uint64_t i2c_reports;
   uint64_t dropped;
 };
 

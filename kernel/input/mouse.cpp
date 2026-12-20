@@ -36,8 +36,10 @@ void MouseReport(MouseSource source, int dx, int dy, uint8_t buttons) {
   InterruptGuard guard;
   if (source == MouseSource::kPs2) {
     ++g_stats.ps2_packets;
-  } else {
+  } else if (source == MouseSource::kUsb) {
     ++g_stats.usb_reports;
+  } else {
+    ++g_stats.i2c_reports;
   }
   g_stats.x = Clamp(g_stats.x + dx, g_width);
   g_stats.y = Clamp(g_stats.y + dy, g_height);
