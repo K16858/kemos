@@ -33,38 +33,9 @@ bool WordIs(const char* args, int index, const char* expect) {
   return word != nullptr && len == strlen(expect) && memcmp(word, expect, len) == 0;
 }
 
-bool WordIsAgent(const char* args, int index) {
-  size_t len;
-  const char* word = Word(args, index, &len);
-  if (word == nullptr) {
-    return false;
-  }
-  if (len >= 6 && memcmp(word + len - 6, "/agent", 6) == 0) {
-    return true;
-  }
-  return len == 5 && memcmp(word, "agent", 5) == 0;
-}
-
-bool ContainsNoCase(const char* s, const char* needle) {
-  const size_t n = strlen(needle);
-  for (; *s != '\0'; ++s) {
-    size_t i = 0;
-    while (i < n && s[i] != '\0' && ((s[i] | 0x20) == needle[i])) {
-      ++i;
-    }
-    if (i == n) {
-      return true;
-    }
-  }
-  return false;
-}
-
 }  // namespace
 
 const char* ProgramOriginRefusal(const char* cmd, const char* args) {
-  if (ContainsNoCase(args, "kemos.con")) {
-    return "the config file holds secrets; use the console";
-  }
   if (StrEq(cmd, "install")) {
     return "install must be run from the console";
   }
@@ -80,9 +51,6 @@ const char* ProgramOriginRefusal(const char* cmd, const char* args) {
         }
       }
     }
-  }
-  if (StrEq(cmd, "run") && WordIsAgent(args, WordIs(args, 0, "-b") ? 1 : 0)) {
-    return "the agent cannot start itself";
   }
   return nullptr;
 }
