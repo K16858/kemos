@@ -18,16 +18,14 @@ import zlib
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 from kemos import Crash, Kemos, KemosError
-import mock_claude
+import mock_ai
 import mock_web
 from vm import MACHINES, StartError
 
-DUMMY_KEY = "sk-ant-dummy-not-a-real-key"
-BASE_CONFIG = ["ai_model=dummy-model", "ai_max_tokens=64"]
-KEY_CONFIG = "anthropic_api_key=" + DUMMY_KEY
+DUMMY_KEY = "dummy-not-a-real-key"
 EDITIONS = ("server", "desktop")
 ERROR_CODES = {"failed", "usage", "not_found", "io", "busy", "no_device",
-               "timeout", "no_memory"}
+               "timeout", "no_memory", "refused"}
 # commands the meta-check must not run, or runs with fixed arguments
 META_SKIP = {"fault", "mode", "clear", "gui"}
 META_ARGS = {"echo": "hello", "lspci": "", "memmap": ""}
@@ -77,7 +75,6 @@ CASES = [
     ("jsontest x", False),
     ("config", NEEDS_FS),
     ("config x", False),
-    ("ai", False),
     ("random", True),
     ("random 64", True),
     ("random 0", False),
@@ -203,6 +200,22 @@ CASES = [
      {"exit_code": 1, "output": "directory not empty"}),
     ("run rm /jt_d/f.txt", RUN_FS, {"exit_code": 0}),
     ("run rm /jt_d/", RUN_FS, {"exit_code": 0}),
+    ("run shellrun", True, {"output": "empty command"}),
+    ("run shellrun uptime", True, {"exit_code": 0, "output": "\"ok\":true"}),
+    ("run shellrun nosuch", True, {"output": "\"code\":\"not_found\""}),
+    ("run shellrun svc commit nosuch", True, {"output": "\"code\":\"not_found\""}),
+    ("run shellrun svc commit nosuch approve", True, {"output": "\"code\":\"refused\""}),
+    ("run shellrun svc commit nosuch x approve", True, {"output": "\"code\":\"refused\""}),
+    ("run shellrun svc add a /b", True, {"output": "\"code\":\"refused\""}),
+    ("run shellrun install sda sda", True, {"output": "\"code\":\"refused\""}),
+    ("run shellrun run agent", True, {"output": "\"code\":\"refused\""}),
+    ("run shellrun run -b /bin/agent", True, {"output": "\"code\":\"refused\""}),
+    ("run shellrun cat /etc/kemos.conf", True, {"output": "\"code\":\"refused\""}),
+    ("run shellrun write /x/KEMOS.CONF a", True, {"output": "\"code\":\"refused\""}),
+    ("run shellrun run hello", True, {"output": "\"ok\":true"}),
+    ("run agent -x", True, {"exit_code": 2, "output": "usage: agent"}),
+    ("run agent -c /none.conf -p hi", True,
+     {"exit_code": 1, "output": "agent: cannot read /none.conf"}),
     ("drvrun", False),
     ("drvrun zz hello", False),
     ("drvrun 00:00.0", False),
@@ -711,54 +724,230 @@ def svc_persistence(report):
     report.run("svc state survives reboot", fn)
 
 
-def make_disk(path, config):
+def make_disk(path, config, files=()):
     subprocess.run([sys.executable,
                     os.path.join(ROOT, "scripts", "make_disk.py"), path]
-                   + ["--config=" + line for line in config],
+                   + ["--config=" + line for line in config]
+                   + ["--file=%s=%s" % item for item in files],
                    check=True, capture_output=True)
 
 
-def ai_checks(k, report, machine, mock):
-    def ai(prompt, want_ok, expect=None, error=None):
-        doc = k.call("ai " + prompt)
-        check_doc(doc, want_ok, expect)
-        if error is not None:
-            assert error in doc["error"], doc
-        return str(doc)
+AGENT_KEYS = ("ai_provider", "ai_model", "ai_endpoint", "ai_api_key",
+              "ai_max_tokens", "ai_tool_approval")
+
+
+def agent_conf(provider, port, key=DUMMY_KEY, approval="none", **override):
+    values = {"ai_provider": provider, "ai_model": "dummy-model",
+              "ai_endpoint": "http://10.0.2.2:%d" % port, "ai_api_key": key,
+              "ai_max_tokens": "256", "ai_tool_approval": approval}
+    values.update(override)
+    return ["%s=%s" % (k, v) for k, v in values.items() if v is not None]
+
+
+# (provider key in config, mock flavor, API key, chunked replies)
+AGENT_FLAVORS = [
+    ("claude", "claude", DUMMY_KEY, False),
+    ("openai", "openai", DUMMY_KEY, False),
+    ("gemini", "gemini", DUMMY_KEY, False),
+    ("compat", "compat", DUMMY_KEY, True),
+    ("nokey", "compat", "", False),
+]
+
+
+class AgentMocks:
+    """One mock server per flavor, plus the config files the guest reads."""
+
+    def __init__(self, tmp):
+        self.servers = {}
+        self.files = []
+        self.tmp = tmp
+        for name, flavor, key, chunked in AGENT_FLAVORS:
+            server = mock_ai.make_server(flavor, api_key=key, chunked=chunked)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.servers[name] = server
+            provider = "openai_compat" if flavor == "compat" else name
+            self.add("/ai/%s.conf" % name,
+                     agent_conf(provider, server.server_address[1], key))
+        claude = self.port("claude")
+        self.add("/ai/req.conf",
+                 agent_conf("claude", claude, approval="required"))
+        self.add("/ai/wrongkey.conf", agent_conf("claude", claude, key="other"))
+        for i, key in enumerate(AGENT_KEYS):
+            self.add("/ai/miss%d.conf" % i, [
+                l for l in agent_conf("claude", claude) if not l.startswith(key + "=")])
+        for name, override in (
+                ("badprov", {"ai_provider": "gpt"}),
+                ("emptykey", {"ai_api_key": ""}),
+                ("badurl", {"ai_endpoint": "ftp://10.0.2.2"}),
+                ("badtok", {"ai_max_tokens": "lots"}),
+                ("badappr", {"ai_tool_approval": "maybe"})):
+            self.add("/ai/%s.conf" % name, agent_conf("claude", claude, **override))
+
+    def port(self, name):
+        return self.servers[name].server_address[1]
+
+    def add(self, dest, lines):
+        host = os.path.join(self.tmp, dest.replace("/", "_"))
+        with open(host, "w") as f:
+            f.write("".join(l + "\n" for l in lines))
+        self.files.append((dest.lstrip("/"), host))
+
+    def shutdown(self):
+        for server in self.servers.values():
+            server.shutdown()
+
+
+def agent_checks(k, report, machine, mocks):
+    def agent(conf, prompt, exit_code=0, output=None, absent=None):
+        doc = k.call("run agent -c %s -p %s" % (conf, prompt))
+        check_doc(doc, True, {"exit_code": exit_code})
+        for want in ([output] if isinstance(output, str) else output or []):
+            assert want in doc["output"], (want, doc)
+        assert absent is None or absent not in doc["output"], doc
+        return doc
+
+    def last(name):
+        return mocks.servers[name].requests[-1]
 
     if machine != "q35-fs":
-        report.run("ai without config", lambda: ai("hello", False,
-                                                  error="/etc/kemos.conf"))
         return
+    for name, flavor, key, chunked in AGENT_FLAVORS:
+        conf = "/ai/%s.conf" % name
+        mock = mocks.servers[name]
 
-    def happy():
-        out = ai("hello \"q\" \u00e9", True, {
-            "text": "Mock reply to: hello \"q\" \u00e9",
-            "stop_reason": "end_turn",
-            "usage": {"input_tokens": 11, "output_tokens": 7}})
-        path, headers, raw = mock.requests[-1]
-        assert path == "/v1/messages", path
-        assert headers["x-api-key"] == DUMMY_KEY
-        assert headers["anthropic-version"] == "2023-06-01"
-        return out
-    report.run("ai against mock", happy)
-    report.run("ai multi-block reply", lambda: ai(
-        "error:multi", True, {"text": "one two", "stop_reason": "max_tokens"}))
-    report.run("ai api error 529", lambda: ai(
-        "error:overloaded", False, error="overloaded_error: Overloaded"))
-    report.run("ai api error 401", lambda: ai(
-        "error:auth", False, error="authentication_error"))
-    report.run("ai invalid json reply", lambda: ai(
-        "error:badjson", False, error="invalid JSON"))
-    report.run("ai error without object", lambda: ai(
-        "error:noerror", False, error="HTTP 500"))
-    report.run("ai long prompt", lambda: ai("x" * 200, True))
-    check_doc(k.call("write /etc/kemos.conf # empty"), True)
-    report.run("ai missing ai_model", lambda: ai(
-        "hello", False, error="ai_model is not set"))
-    check_doc(k.call("write /etc/kemos.conf ai_model=m"), True)
-    report.run("ai missing ai_max_tokens", lambda: ai(
-        "hello", False, error="ai_max_tokens is not set"))
+        def plain(conf=conf, mock=mock):
+            doc = agent(conf, "hello \"q\" \u00e9", output="Mock reply to: hello \"q\" \u00e9\n")
+            assert mock.requests[-1]["conversation"][-1]["text"] == "hello \"q\" \u00e9"
+            return doc["output"]
+        report.run("agent %s plain answer" % name, plain)
+
+        def tool(conf=conf, mock=mock):
+            doc = agent(conf, "tool shell uptime", output=[
+                "[tool] shell: uptime\n", "tool result: {\"ok\":true"])
+            conv = mock.requests[-1]["conversation"]
+            assert [m["role"] for m in conv] == ["user", "assistant", "tool"], conv
+            assert conv[1]["calls"][0][2] == {"command": "uptime"}, conv
+            assert conv[2]["text"].startswith('{"ok":true'), conv
+            return doc["output"]
+        report.run("agent %s tool round trip" % name, tool)
+
+        def two(conf=conf, mock=mock):
+            doc = agent(conf, "tool two", output="tool result: {\"ok\":true")
+            conv = mock.requests[-1]["conversation"]
+            assert [m["role"] for m in conv] == ["user", "assistant", "tool", "tool"], conv
+            return doc["output"]
+        report.run("agent %s two tool calls" % name, two)
+
+        def failure(prompt, want, conf=conf):
+            def fn():
+                return agent(conf, prompt, 1, "agent: " + want)["output"]
+            return fn
+        report.run("agent %s http 529" % name, failure("error:overloaded", "HTTP 529: "))
+        report.run("agent %s http 401" % name, failure("error:auth", "HTTP 401: "))
+        report.run("agent %s plain http 500" % name,
+                   failure("error:plain", "HTTP 500: boom: not json"))
+        report.run("agent %s bad json reply" % name,
+                   failure("error:badjson", "response is not valid JSON"))
+        report.run("agent %s empty reply" % name, failure("error:empty", "empty response"))
+
+    report.run("agent wrong api key", case_runner(
+        k, "run agent -c /ai/wrongkey.conf -p hello", True,
+        {"exit_code": 1, "output":
+         "agent: HTTP 401: authentication_error: invalid x-api-key"}))
+
+    for i, key in enumerate(AGENT_KEYS):
+        report.run("agent missing " + key, case_runner(
+            k, "run agent -c /ai/miss%d.conf -p hi" % i, True,
+            {"exit_code": 1, "output": "agent: %s is not set" % key}))
+    for name, text in (("badprov", "ai_provider must be"),
+                       ("emptykey", "ai_api_key is empty"),
+                       ("badurl", "ai_endpoint: endpoint must start with"),
+                       ("badtok", "ai_max_tokens must be"),
+                       ("badappr", "ai_tool_approval must be")):
+        report.run("agent config " + name, case_runner(
+            k, "run agent -c /ai/%s.conf -p hi" % name, True,
+            {"exit_code": 1, "output": "agent: " + text}))
+
+    claude = "/ai/claude.conf"
+
+    def files():
+        agent(claude, "tool write /ai_t.txt hello file", output="wrote 10 bytes to /ai_t.txt")
+        check_doc(k.call("cat /ai_t.txt"), True, {"content": "hello file"})
+        agent(claude, "tool read /ai_t.txt", output="tool result: hello file")
+        agent(claude, "tool read /ai_missing.txt", output="error: /ai_missing.txt: no such file")
+        agent(claude, "tool read /", output="is a directory")
+        check_doc(k.call("rm /ai_t.txt"), True)
+    report.run("agent file tools", files)
+
+    def big():
+        agent("/ai/openai.conf", "tool bigwrite /ai_big.txt", output="wrote 6000 bytes")
+        check_doc(k.call("stat /ai_big.txt"), True, {"size": 6000})
+        req = last("openai")
+        assert len(req["raw"]) > 6000, len(req["raw"])
+        check_doc(k.call("rm /ai_big.txt"), True)
+    report.run("agent large request", big)
+
+    def protected():
+        agent(claude, "tool read /etc/kemos.conf", output="is protected")
+        agent(claude, "tool read /ETC/Kemos.Conf", output="is protected")
+        agent(claude, "tool write /etc/kemos.conf x", output="is protected")
+        agent(claude, "tool read /ai/claude.conf", output="is protected")
+        assert "ai_provider=claude" in k.call("cat /etc/kemos.conf")["content"]
+    report.run("agent config file protected", protected)
+
+    def refused():
+        agent(claude, "tool shell install sda sda", output="refused")
+        agent(claude, "tool shell svc add x /y", output="refused")
+        agent(claude, "tool shell run agent", output="refused")
+        agent(claude, "tool shell cat /etc/kemos.conf", output="refused", absent=DUMMY_KEY)
+    report.run("agent shell tool refusals", refused)
+
+    def bad_args():
+        agent(claude, "tool badargs", output="arguments were not valid JSON")
+        conv = last("claude")["conversation"]
+        assert conv[1]["calls"][0][2] == {}, conv
+    report.run("agent invalid tool arguments", bad_args)
+
+    def loop():
+        mock = mocks.servers["claude"]
+        before = len(mock.requests)
+        doc = agent(claude, "tool loop", exit_code=1)
+        assert len(mock.requests) - before == 20, len(mock.requests) - before
+        return doc["output"][-60:]
+    report.run("agent tool round limit", loop)
+
+    def interactive():
+        mock = mocks.servers["claude"]
+        check_doc(k.call("mode human"), True)
+        try:
+            k.send(b"run agent -c /ai/req.conf\r")
+            k.read_until(b"you> ")
+            k.send(b"hello\r")
+            data = k.read_until(b"you> ")
+            assert b"Mock reply to: hello" in data, data
+            k.send(b"tool shell uptime\r")
+            data = k.read_until(b"approve? [y/N] ")
+            assert b"[tool] shell: uptime" in data, data
+            k.send(b"y\r")
+            data = k.read_until(b"you> ")
+            assert b"tool result: {\"ok\":true" in data, data
+            conv = mock.requests[-1]["conversation"]
+            assert [m["role"] for m in conv] == [
+                "user", "assistant", "user", "assistant", "tool"], conv
+            k.send(b"tool shell uptime\r")
+            k.read_until(b"approve? [y/N] ")
+            k.send(b"n\r")
+            data = k.read_until(b"you> ")
+            assert b"tool result: error: denied by the user" in data, data
+            k.send(b"tool read /ai_missing.txt\r")
+            data = k.read_until(b"you> ")
+            assert b"approve?" not in data and b"no such file" in data, data
+            k.send(b"exit\r")
+            k.read_until(b"\n> ")
+        finally:
+            k.reenter_machine_mode()
+        return "approval y/n and read_file without prompt"
+    report.run("agent approval on the console", interactive)
 
 
 def socket_checks(k, report, web_port, tls_port):
@@ -906,25 +1095,28 @@ def fetch_checks(k, report):
     server.shutdown()
 
 
-def ai_config_boots(report, mock_url, internet):
-    def boot(label, config, error, dhcp=False):
-        def fn():
+def agent_internet_checks(report):
+    for provider, endpoint, want in (
+            ("claude", "https://api.anthropic.com", "HTTP 401"),
+            ("openai", "https://api.openai.com", "HTTP 401"),
+            ("gemini", "https://generativelanguage.googleapis.com", "HTTP 400")):
+        def fn(provider=provider, endpoint=endpoint, want=want):
             with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "real.conf")
+                with open(path, "w") as f:
+                    f.write("".join(l + "\n" for l in agent_conf(
+                        provider, 0, ai_endpoint=endpoint,
+                        ai_model="dummy-model")))
                 image = os.path.join(tmp, "disk.img")
-                make_disk(image, config)
+                make_disk(image, [], [("ai/real.conf", path)])
                 with Kemos("q35-fs", image) as k:
-                    if dhcp:
-                        check_doc(k.call("dhcp"), True)
-                    doc = k.call("ai hello")
-                    check_doc(doc, False)
-                    assert error in doc["error"], doc
-                    return doc["error"]
-        report.run(label, fn)
-    if internet:
-        boot("ai real API dummy key", BASE_CONFIG + [KEY_CONFIG],
-             "authentication_error", dhcp=True)
-    boot("ai missing api key", BASE_CONFIG + ["ai_endpoint=" + mock_url],
-         "anthropic_api_key is not set")
+                    check_doc(k.call("dhcp"), True)
+                    doc = k.call("run agent -c /ai/real.conf -p hello",
+                                 timeout=60)
+                    check_doc(doc, True, {"exit_code": 1})
+                    assert "agent: " + want in doc["output"], doc
+                    return doc["output"]
+        report.run("agent real %s dummy key" % provider, fn)
 
 
 def stack_overflow_check(report):
@@ -1213,9 +1405,7 @@ def main():
     tmp = tempfile.TemporaryDirectory()
     image = os.path.join(tmp.name, "disk.img")
     disk_image = None
-    mock = mock_claude.make_server(api_key=DUMMY_KEY)
-    mock_url = "http://10.0.2.2:%d" % mock.server_address[1]
-    threading.Thread(target=mock.serve_forever, daemon=True).start()
+    mocks = AgentMocks(tmp.name)
     web = mock_web.make_server()
     web_tls = mock_web.make_server(tls_dir=tmp.name)
     for server in (web, web_tls):
@@ -1231,7 +1421,7 @@ def main():
         install_checks(report)
         sys.exit(1 if report.failed else 0)
     if args.machine == "q35-fs":
-        make_disk(image, BASE_CONFIG + [KEY_CONFIG, "ai_endpoint=" + mock_url])
+        make_disk(image, agent_conf("claude", mocks.port("claude")), mocks.files)
         disk_image = image
     try:
         with Kemos(args.machine, disk_image) as k:
@@ -1248,7 +1438,7 @@ def main():
                                             expect))
             if args.internet:
                 https_checks(k, report)
-            ai_checks(k, report, args.machine, mock)
+            agent_checks(k, report, args.machine, mocks)
             if args.machine == "q35-fs":
                 fetch_checks(k, report)
             socket_checks(k, report, web.server_address[1],
@@ -1262,9 +1452,10 @@ def main():
     except (StartError, KemosError) as e:
         sys.exit("error: %s" % e)
     if args.machine == "q35-fs":
-        ai_config_boots(report, mock_url, args.internet)
+        if args.internet:
+            agent_internet_checks(report)
         svc_persistence(report)
-    mock.shutdown()
+    mocks.shutdown()
     if args.machine == "pc":
         stack_overflow_check(report)
     if args.machine == "q35-fs":

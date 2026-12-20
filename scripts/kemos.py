@@ -115,6 +115,13 @@ class Kemos:
                                lambda r: r.get("event") == "mode")
         self.stray.clear()
 
+    def reenter_machine_mode(self):
+        """Back to machine mode after `mode human` and raw console I/O."""
+        self._vm.sock.sendall(b"mode machine\r")
+        self._read_frame_until(time.monotonic() + self.timeout, "mode event",
+                               lambda r: r.get("event") == "mode")
+        self.stray.clear()
+
     def _read_frame(self, deadline, what):
         while True:
             start = self._buf.find(FRAME)
