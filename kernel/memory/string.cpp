@@ -50,6 +50,29 @@ int strcmp(const char* a, const char* b) {
   return static_cast<unsigned char>(*a) - static_cast<unsigned char>(*b);
 }
 
+int strncmp(const char* a, const char* b, size_t n) {
+  for (size_t i = 0; i < n; ++i) {
+    if (a[i] != b[i]) {
+      return static_cast<unsigned char>(a[i]) - static_cast<unsigned char>(b[i]);
+    }
+    if (a[i] == '\0') {
+      break;
+    }
+  }
+  return 0;
+}
+
+char* strchr(const char* s, int c) {
+  for (;; ++s) {
+    if (*s == static_cast<char>(c)) {
+      return const_cast<char*>(s);
+    }
+    if (*s == '\0') {
+      return nullptr;
+    }
+  }
+}
+
 void* memchr(const void* s, int c, size_t n) {
   const unsigned char* p = static_cast<const unsigned char*>(s);
   for (size_t i = 0; i < n; ++i) {
