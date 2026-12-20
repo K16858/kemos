@@ -24,8 +24,6 @@ Status CmdProgs(const char* /*args*/, Output& out) {
   out.BeginArray("programs");
   for (size_t i = 0; i < ProgramCount(); ++i) {
     const Program& program = ProgramAt(i);
-    PrintPadded(out, program.name, 10);
-    out.Text("%lu bytes\n", static_cast<unsigned long>(program.size()));
     out.BeginObject();
     out.Str("name", program.name);
     out.Uint("size", program.size());
@@ -112,20 +110,21 @@ Status CmdRun(const char* args, Output& out) {
     return Failure(error);
   }
   if (background) {
-    out.Text("started %d\n", pid);
     out.Uint("pid", static_cast<uint32_t>(pid));
     return Ok();
   }
   ProcessResult result{};
   ProcessWait(static_cast<uint32_t>(pid), &result);
   ProcessDetachCapture(&capture);
-  out.Text("exit code: %d\n", result.exit_code);
   out.Uint("pid", static_cast<uint32_t>(pid));
   out.Uint("exit_code", static_cast<uint32_t>(result.exit_code));
   out.Bool("faulted", result.faulted);
-  output[capture.len] = '\0';
-  out.Str("output", output);
-  out.Bool("truncated", capture.truncated);
+  if (sink != nullptr) {
+    out.BeginStr("output");
+    out.StrChunk(output, capture.len);
+    out.EndStr();
+    out.Bool("truncated", capture.truncated);
+  }
   return Ok();
 }
 
