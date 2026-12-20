@@ -536,14 +536,12 @@ Status CmdNettest(const char* args, Output& out) {
   out.BeginObject("counters");
   out.Uint("rx_frames", n.stats.rx_frames);
   out.Uint("tx_frames", n.stats.tx_frames);
-  out.Uint("ip_rx_packets", IpGetStats().rx_packets);
+  const IpStats s = IpGetStats();
+  out.Uint("rx_dropped", n.stats.rx_dropped);
+  out.Uint("ip_rx_packets", s.rx_packets);
+  out.Uint("ip_rx_bad", s.rx_bad);
+  out.Uint("ip_rx_fragments", s.rx_fragments);
   out.EndObject();
-  Rtl8168Diag d;
-  if (Rtl8168GetDiag(&d)) {
-    out.BeginObject("rtl8168");
-    WriteNicdiag(out, d);
-    out.EndObject();
-  }
   return Ok();
 }
 
