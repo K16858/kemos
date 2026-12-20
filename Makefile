@@ -250,10 +250,10 @@ build: loader kernel
 disk: build $(DISK_IMG)
 	@echo "[DONE] Disk image created"
 
-$(DISK_IMG): Loader.efi $(KERNEL_ELF) $(USER_ELFS) $(SCRIPTS_DIR)/make_disk.py
+$(DISK_IMG): Loader.efi $(KERNEL_ELF) $(USER_ELFS) $(SDK_TAR) $(SCRIPTS_DIR)/make_disk.py
 	@echo "[BUILD] Creating disk image..."
 	@python3 $(SCRIPTS_DIR)/make_disk.py $(DISK_IMG) --size-mib 64 \
-		--file EFI/BOOT/BOOTX64.EFI=Loader.efi --file kernel.elf=$(KERNEL_ELF) || \
+		--file EFI/BOOT/BOOTX64.EFI=Loader.efi --file kernel.elf=$(KERNEL_ELF) --file sdk.tar=$(SDK_TAR) || \
 		(echo "[ERROR] Disk image creation failed"; exit 1)
 
 # === QEMU実行 ===
@@ -280,6 +280,7 @@ test-qemu: kernel
 	@python3 $(SCRIPTS_DIR)/test_qemu.py $(CMDS)
 
 test-all:
+	@$(MAKE) --no-print-directory sdk
 	@$(MAKE) --no-print-directory kernel EDITION=server
 	@for m in pc q35-full q35-fs q35-sata; do \
 		echo "== server $$m =="; \
@@ -296,7 +297,7 @@ clean:
 	@rm -f Loader.efi $(KERNEL_ELF) $(DISK_IMG) $(EDITION_STAMP)
 	@rm -f $(KERNEL_OBJS) $(KERNEL_OBJS:.o=.d)
 	@rm -f $(FONT_BIN) $(FONT_DATA_CPP)
-	@rm -rf $(USER_BUILD) $(BEARSSL_BUILD)
+	@rm -rf $(USER_BUILD) $(BEARSSL_BUILD) $(TCC_BUILD) $(SDK_TAR)
 	@if [ -d $(BUILD_DIR) ]; then \
 		echo "  Cleaning EDK2 build directory..."; \
 		rm -rf $(EDK2_DIR)/Build/LoaderX64; \
