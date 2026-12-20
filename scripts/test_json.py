@@ -1407,7 +1407,8 @@ def install_checks(report):
         part = check_gpt(blank, size // 512)
         fsck = fsck_part(part, os.path.join(tmp.name, "esp.part"))
         for path, built in (("kernel.elf", "kernel.elf"),
-                            ("EFI/BOOT/BOOTX64.EFI", "Loader.efi")):
+                            ("EFI/BOOT/BOOTX64.EFI", "Loader.efi"),
+                            ("sdk.tar", "build/sdk.tar")):
             with open(os.path.join(ROOT, built), "rb") as f:
                 assert fat_file(part, path) == f.read(), path + " differs"
         return fsck
@@ -1423,6 +1424,10 @@ def install_checks(report):
                 [(disk[0] + "p1", "/")], doc
             doc = k.call("run /bin/hello")
             check_doc(doc, True, {"output": "hello from pid"})
+            check_doc(k.call("write /tcc_main.c int main(void){return 7;}"), True)
+            check_doc(k.call("run /bin/tcc -o /tcc_main.elf /tcc_main.c"), True,
+                      {"exit_code": 0, "output": ""})
+            check_doc(k.call("run /tcc_main.elf"), True, {"exit_code": 7})
             return hello["name"]
     try:
         report.run("install: boot from installed disk", boot_alone)
