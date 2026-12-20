@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "block/block.hpp"
+#include "lib/crc32.hpp"
 #include "shell/printk.hpp"
 
 namespace {
@@ -34,16 +35,6 @@ uint32_t Le32(const uint8_t* p) {
 
 uint64_t Le64(const uint8_t* p) {
   return Le32(p) | static_cast<uint64_t>(Le32(p + 4)) << 32;
-}
-
-uint32_t Crc32Update(uint32_t crc, const uint8_t* data, size_t n) {
-  for (size_t i = 0; i < n; ++i) {
-    crc ^= data[i];
-    for (int bit = 0; bit < 8; ++bit) {
-      crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
-    }
-  }
-  return crc;
 }
 
 bool PartRead(BlockDevice* dev, uint64_t lba, uint32_t count, void* buf) {
@@ -121,7 +112,7 @@ bool ScanGpt(BlockDevice* disk) {
   }
   const uint32_t header_crc = Le32(g_buf + 16);
   memset(g_buf + 16, 0, 4);
-  if (~Crc32Update(~0u, g_buf, header_size) != header_crc ||
+  if (Crc32(g_buf, header_size) != header_crc ||
       Le64(g_buf + 24) != 1) {
     return false;
   }
