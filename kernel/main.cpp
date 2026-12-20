@@ -10,6 +10,7 @@
 #include "drivers/rtl8168.hpp"
 #include "fs/vfs.hpp"
 #include "block/partition.hpp"
+#include "drivers/ahci.hpp"
 #include "drivers/nvme.hpp"
 #include "drivers/rtc.hpp"
 #include "drivers/serial.hpp"
@@ -131,6 +132,8 @@ void DevicePollMain(void* /*arg*/) {
   InitializeXhci();
   printk("boot: nvme\n");
   InitializeNvme();
+  printk("boot: ahci\n");
+  InitializeAhci();
   printk("boot: partitions\n");
   InitializePartitions();
   printk("boot: vfs\n");
