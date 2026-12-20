@@ -21,8 +21,6 @@ struct Rtl8168Diag {
   uint64_t rx_ipv4;
   uint64_t rx_arp;
   uint64_t rx_other;
-  uint32_t last_ipv4_len;    // descriptor length, FCS included
-  uint32_t last_ipv4_total;  // IPv4 total length field
   bool tally_ok;
   uint64_t tx_ok;
   uint64_t rx_ok;
