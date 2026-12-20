@@ -83,11 +83,10 @@ void DevicePollMain(void* /*arg*/) {
   Console console{*writer, white, black};
   SetLogConsole(&console);
   printk("Hello, KEMOS!\n");
+  SetupInterrupt(&console);
 
   InitializeAcpi(g_boot_info.acpi_rsdp);
   InitializePci();
-
-  SetupInterrupt(&console);
 
   DisablePIC();
   if (!InitializeLocalApic()) {
