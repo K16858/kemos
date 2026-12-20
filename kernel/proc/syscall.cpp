@@ -31,12 +31,12 @@ constexpr uint64_t kEferSce = 1;
 // 入口でIF(割り込み)・DF・TFを落とす
 constexpr uint64_t kFmask = (1u << 9) | (1u << 10) | (1u << 8);
 
-static_assert(O_READ == kVfsRead && O_WRITE == kVfsWrite &&
-              O_CREATE == kVfsCreate && O_TRUNC == kVfsTruncate &&
-              O_APPEND == kVfsAppend);
+static_assert(OPEN_READ == kVfsRead && OPEN_WRITE == kVfsWrite &&
+              OPEN_CREATE == kVfsCreate && OPEN_TRUNC == kVfsTruncate &&
+              OPEN_APPEND == kVfsAppend);
 static_assert(sizeof(UserDirent::name) == kVfsNameMax + 1);
 
-constexpr uint32_t kOpenFlagsMask = O_READ | O_WRITE | O_CREATE | O_TRUNC | O_APPEND;
+constexpr uint32_t kOpenFlagsMask = OPEN_READ | OPEN_WRITE | OPEN_CREATE | OPEN_TRUNC | OPEN_APPEND;
 constexpr size_t kFileChunk = 512;
 constexpr size_t kSocketChunk = 1024;
 constexpr size_t kArgBytesMax = 1024;

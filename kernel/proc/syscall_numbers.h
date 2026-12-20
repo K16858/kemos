@@ -11,7 +11,7 @@ enum SyscallNumber {
   SYS_GETPID = 3,    // getpid()
   SYS_SLEEP_MS = 4,  // sleep_ms(ms)
   SYS_UPTIME_MS = 5, // uptime_ms()
-  SYS_OPEN = 6,      // open(path, flags): O_* の組み合わせ。fd(3以降)を返す。ディレクトリはO_READのみ
+  SYS_OPEN = 6,      // open(path, flags): OPEN_* の組み合わせ。fd(3以降)を返す。ディレクトリはOPEN_READのみ
   SYS_CLOSE = 7,     // close(fd)
   SYS_LSEEK = 8,     // lseek(fd, offset): 絶対位置へ移す。offsetを返す
   SYS_STAT = 9,      // stat(path, UserStat*)
@@ -56,11 +56,11 @@ enum Errno {
 
 // VfsOpenのフラグと同じ値
 enum {
-  O_READ = 1,
-  O_WRITE = 2,
-  O_CREATE = 4,
-  O_TRUNC = 8,
-  O_APPEND = 16
+  OPEN_READ = 1,
+  OPEN_WRITE = 2,
+  OPEN_CREATE = 4,
+  OPEN_TRUNC = 8,
+  OPEN_APPEND = 16
 };
 
 struct UserStat {

@@ -12,7 +12,7 @@ int main(int argc, char** argv) {
     printf("%s %u\n", path, st.size);
     return 0;
   }
-  long fd = open(path, O_READ);
+  long fd = open(path, OPEN_READ);
   if (fd < 0) {
     printf("ls: cannot open %s: %s\n", path, strerror(fd));
     return 1;

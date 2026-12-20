@@ -5,7 +5,7 @@ int main(int argc, char** argv) {
     printf("usage: writefile <path> <text>\n");
     return 2;
   }
-  long fd = open(argv[1], O_WRITE | O_CREATE | O_TRUNC);
+  long fd = open(argv[1], OPEN_WRITE | OPEN_CREATE | OPEN_TRUNC);
   if (fd < 0) {
     printf("writefile: cannot open %s: %s\n", argv[1], strerror(fd));
     return 1;

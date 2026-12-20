@@ -6,7 +6,7 @@ int main(int argc, char** argv) {
     return 2;
   }
   for (int i = 1; i < argc; ++i) {
-    long fd = open(argv[i], O_READ);
+    long fd = open(argv[i], OPEN_READ);
     if (fd < 0) {
       printf("cat: cannot open %s: %s\n", argv[i], strerror(fd));
       return 1;

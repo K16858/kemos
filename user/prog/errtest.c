@@ -14,7 +14,7 @@ int main(void) {
   bad += Expect("read bad fd", read(99, buf, sizeof(buf)), -EBADF);
   bad += Expect("close bad fd", close(7), -EBADF);
   bad += Expect("write bad ptr", write(1, (const void*)8, 4), -EFAULT);
-  bad += Expect("open bad ptr", open((const char*)8, O_READ), -EFAULT);
+  bad += Expect("open bad ptr", open((const char*)8, OPEN_READ), -EFAULT);
   bad += Expect("open bad flags", open("/x", 0x80), -EINVAL);
   bad += Expect("wait unknown", wait(9999), -ECHILD);
   if (bad == 0) {

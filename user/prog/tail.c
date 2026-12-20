@@ -13,7 +13,7 @@ int main(int argc, char** argv) {
     printf("usage: tail <path> <offset>\n");
     return 2;
   }
-  long fd = open(argv[1], O_READ);
+  long fd = open(argv[1], OPEN_READ);
   long err = fd < 0 ? fd : lseek((int)fd, Parse(argv[2]));
   if (err < 0) {
     printf("tail: cannot read %s: %s\n", argv[1], strerror(err));
