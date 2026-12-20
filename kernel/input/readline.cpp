@@ -10,6 +10,8 @@ Console* g_console = nullptr;
 char g_buffer[kReadLineMax];
 size_t g_length = 0;
 volatile bool g_line_ready = false;
+enum class EscapeState { kNone, kEscape, kCsi };
+EscapeState g_escape = EscapeState::kNone;
 
 void Echo(char c) {
   if (g_console == nullptr) {
@@ -37,6 +39,26 @@ void ReadLineSetConsole(Console* console) {
 void ReadLinePushChar(char c) {
   InterruptGuard guard;
   if (g_line_ready) {
+    return;
+  }
+
+  // Escape sequences (navigation keys) and other control keys are not
+  // handled by the line editor yet.
+  if (g_escape == EscapeState::kEscape) {
+    g_escape = c == '[' ? EscapeState::kCsi : EscapeState::kNone;
+    return;
+  }
+  if (g_escape == EscapeState::kCsi) {
+    if (c >= 0x40 && c <= 0x7e) {
+      g_escape = EscapeState::kNone;
+    }
+    return;
+  }
+  if (c == '\x1b') {
+    g_escape = EscapeState::kEscape;
+    return;
+  }
+  if (c != '\n' && c != '\b' && static_cast<unsigned char>(c) < 0x20) {
     return;
   }
 
