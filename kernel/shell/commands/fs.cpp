@@ -2,13 +2,14 @@
 #include <cstring>
 
 #include "fs/vfs.hpp"
+#include "memory/heap.hpp"
 #include "shell/command.hpp"
 
 namespace {
 
 constexpr uint32_t kJsonCatMax = 2048;
-constexpr uint32_t kCatChunk = 256;
-constexpr uint32_t kCopyChunk = 4096;
+constexpr uint32_t kCatChunk = 4096;
+constexpr uint32_t kCopyChunk = 65536;
 
 const char* SkipSpaces(const char* s) {
   while (*s == ' ') {
@@ -191,11 +192,16 @@ Status CmdCp(const char* args, Output& out) {
     VfsClose(in);
     return Fail(e);
   }
-  uint8_t buf[kCopyChunk];
+  uint8_t* buf = static_cast<uint8_t*>(KMalloc(kCopyChunk));
+  if (buf == nullptr) {
+    VfsClose(in);
+    VfsClose(outfd);
+    return Fail(FsError::kNoSpace);
+  }
   uint64_t total = 0;
   for (;;) {
     uint32_t got;
-    e = VfsRead(in, buf, sizeof(buf), &got);
+    e = VfsRead(in, buf, kCopyChunk, &got);
     if (e != FsError::kOk || got == 0) {
       break;
     }
@@ -206,6 +212,7 @@ Status CmdCp(const char* args, Output& out) {
     }
     total += put;
   }
+  KFree(buf);
   VfsClose(in);
   VfsClose(outfd);
   if (e != FsError::kOk) {
