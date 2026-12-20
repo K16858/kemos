@@ -39,7 +39,17 @@ USER_CFLAGS := --target=x86_64-elf -O2 -Wall -ffreestanding -nostdlib -static \
 	-fno-pic -fno-stack-protector \
 	-I$(KERNEL_DIR)/proc -I$(USER_DIR)/lib -MMD -MP
 
+EDITION ?= server
+ifeq ($(filter $(EDITION),server desktop),)
+$(error EDITION must be server or desktop)
+endif
+EDITION_STAMP := .edition
+GUI_SRCS := $(shell find $(KERNEL_DIR)/gui -name '*.cpp')
+
 KERNEL_SRCS := $(filter-out $(FONT_DATA_CPP),$(shell find $(KERNEL_DIR) -name '*.cpp')) $(FONT_DATA_CPP)
+ifeq ($(EDITION),server)
+KERNEL_SRCS := $(filter-out $(GUI_SRCS),$(KERNEL_SRCS))
+endif
 KERNEL_ASM_SRCS := $(shell find $(KERNEL_DIR) -name '*.asm')
 KERNEL_OBJS := $(KERNEL_SRCS:.cpp=.o) $(KERNEL_ASM_SRCS:.asm=.o)
 
@@ -65,12 +75,12 @@ help:
 	@echo "Usage:"
 	@echo "  make build      - Build bootloader and kernel"
 	@echo "  make loader     - Build bootloader only"
-	@echo "  make kernel     - Build kernel only"
+	@echo "  make kernel     - Build kernel only (EDITION=server|desktop, default server)"
 	@echo "  make user       - Build user programs"
 	@echo "  make disk       - Create disk image"
 	@echo "  make run        - Run on QEMU"
 	@echo "  make test-qemu  - Headless QEMU test over serial (CMDS=\"echo hi\")"
-	@echo "  make test-all   - JSON test suite on pc, q35-full and q35-fs"
+	@echo "  make test-all   - JSON test suite: server on pc, q35-full, q35-fs; desktop on q35-full"
 	@echo "  make test       - Full test (clean -> build -> disk -> QEMU)"
 	@echo "  make clean      - Remove build artifacts"
 	@echo "  make help       - Show this help"
@@ -141,8 +151,14 @@ $(USER_BUILD)/%.elf: $(USER_BUILD)/%.o $(USER_LIB_OBJS) $(USER_DIR)/user.ld
 
 user: $(USER_ELFS)
 
-$(KERNEL_ELF): $(KERNEL_OBJS) $(BEARSSL_LIB) $(KERNEL_DIR)/kernel.ld devenv/buildenv.sh
-	@echo "[BUILD] Linking kernel..."
+$(EDITION_STAMP): FORCE
+	@echo $(EDITION) | cmp -s - $@ || echo $(EDITION) > $@
+
+.PHONY: FORCE
+FORCE:
+
+$(KERNEL_ELF): $(KERNEL_OBJS) $(BEARSSL_LIB) $(KERNEL_DIR)/kernel.ld devenv/buildenv.sh $(EDITION_STAMP)
+	@echo "[BUILD] Linking kernel ($(EDITION))..."
 	@bash -c "source devenv/buildenv.sh && \
 		ld.lld \$$LDFLAGS -T $(KERNEL_DIR)/kernel.ld -z norelro \
 		--static -o $(PROJECT_ROOT)/$(KERNEL_ELF) $(KERNEL_OBJS) $(BEARSSL_LIB)" || \
@@ -192,16 +208,21 @@ test: clean build disk
 test-qemu: kernel
 	@python3 $(SCRIPTS_DIR)/test_qemu.py $(CMDS)
 
-test-all: kernel
+test-all:
+	@$(MAKE) --no-print-directory kernel EDITION=server
 	@for m in pc q35-full q35-fs; do \
-		echo "== $$m =="; \
+		echo "== server $$m =="; \
 		python3 $(SCRIPTS_DIR)/test_json.py --machine $$m || exit 1; \
 	done
+	@$(MAKE) --no-print-directory kernel EDITION=desktop
+	@echo "== desktop q35-full =="; \
+		python3 $(SCRIPTS_DIR)/test_json.py --machine q35-full || exit 1
+	@$(MAKE) --no-print-directory kernel EDITION=server
 
 # === クリーンアップ ===
 clean:
 	@echo "[CLEAN] Cleaning up..."
-	@rm -f Loader.efi $(KERNEL_ELF) $(DISK_IMG)
+	@rm -f Loader.efi $(KERNEL_ELF) $(DISK_IMG) $(EDITION_STAMP)
 	@rm -f $(KERNEL_OBJS) $(KERNEL_OBJS:.o=.d)
 	@rm -f $(FONT_BIN) $(FONT_DATA_CPP)
 	@rm -rf $(USER_BUILD) $(BEARSSL_BUILD)

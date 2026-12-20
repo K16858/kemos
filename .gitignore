@@ -14,3 +14,4 @@ kernel/graphics/font/terminus.bin
 kernel/graphics/font/terminus_data.cpp
 __pycache__/
 build/
+.edition
