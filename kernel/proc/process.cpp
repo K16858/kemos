@@ -9,6 +9,7 @@
 #include "memory/memory.hpp"
 #include "proc/elf.hpp"
 #include "proc/errno_map.hpp"
+#include "proc/udrv.hpp"
 #include "shell/printk.hpp"
 
 extern "C" void* memset(void*, int, size_t);
@@ -48,6 +49,7 @@ Process* AllocSlot() {
       p.exit_code = 0;
       p.faulted = false;
       p.capture = nullptr;
+      p.drv = nullptr;
       for (int& fd : p.files) {
         fd = -1;
       }
@@ -167,14 +169,24 @@ void ProcessMain(void* arg) {
 
 int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
                  const char* const* argv, bool detached, Process* parent,
-                 ProcessCapture* capture, const char** error) {
+                 ProcessCapture* capture, const char** error,
+                 const PciDevice* grant) {
   Process* p = AllocSlot();
   if (p == nullptr) {
     *error = "too many processes";
     return -EAGAIN;
   }
+  if (grant != nullptr) {
+    p->drv = UdrvCreate(*grant);
+    if (p->drv == nullptr) {
+      p->in_use = false;
+      *error = "device busy";
+      return -EBUSY;
+    }
+  }
   p->as = AddressSpaceCreate();
   if (p->as == nullptr) {
+    UdrvRelease(p);
     p->in_use = false;
     *error = "out of memory";
     return -ENOMEM;
@@ -184,6 +196,7 @@ int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
     *error = BuildStack(p->as, argc, argv, &p->user_rsp);
   }
   if (*error != nullptr) {
+    UdrvRelease(p);
     AddressSpaceDestroy(p->as);
     p->in_use = false;
     return -EINVAL;
@@ -195,6 +208,7 @@ int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
   p->capture = parent != nullptr ? parent->capture : capture;
   Task* task = TaskCreateInSpace(name, ProcessMain, p, p->as->pml4_phys, p);
   if (task == nullptr) {
+    UdrvRelease(p);
     AddressSpaceDestroy(p->as);
     p->in_use = false;
     *error = "out of memory";
@@ -206,7 +220,7 @@ int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
 
 int ProcessSpawnFile(const char* path, int argc, const char* const* argv,
                      bool detached, Process* parent, ProcessCapture* capture,
-                     const char** error) {
+                     const char** error, const PciDevice* grant) {
   VfsStatInfo info;
   FsError err = VfsStat(path, &info);
   if (err == FsError::kOk && (info.is_dir || info.size > kMaxElfFileSize)) {
@@ -226,7 +240,7 @@ int ProcessSpawnFile(const char* path, int argc, const char* const* argv,
   int pid = ErrnoFromFs(err);
   if (err == FsError::kOk) {
     pid = ProcessSpawn(BaseName(path), image, size, argc, argv, detached,
-                       parent, capture, error);
+                       parent, capture, error, grant);
   } else {
     *error = FsErrorMessage(err);
   }
@@ -278,6 +292,7 @@ void ProcessKillPoint() {
 
 void ProcessExit(int exit_code) {
   CloseFiles(ProcessCurrent());
+  UdrvRelease(ProcessCurrent());
   {
     InterruptGuard guard;
     Task* self = TaskCurrent();

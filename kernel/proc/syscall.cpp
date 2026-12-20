@@ -12,6 +12,7 @@
 #include "memory/paging.hpp"
 #include "proc/process.hpp"
 #include "proc/syscall_numbers.h"
+#include "proc/udrv.hpp"
 #include "shell/printk.hpp"
 #include "shell/shell.hpp"
 
@@ -384,6 +385,10 @@ extern "C" void SyscallDispatch(SyscallFrame* frame) {
       break;
     case SYS_WAIT:
       result = SysWait(frame->rdi);
+      break;
+    default:
+      result = UdrvSyscall(proc, frame->rax, frame->rdi, frame->rsi,
+                           frame->rdx, frame->r10);
       break;
   }
   ProcessKillPoint();

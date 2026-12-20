@@ -6,6 +6,9 @@
 #include "memory/paging.hpp"
 #include "task/task.hpp"
 
+struct PciDevice;
+struct UserDriver;
+
 constexpr size_t kMaxProcesses = 16;
 constexpr int kMaxArgs = 16;
 constexpr int kMaxFds = 16;
@@ -37,6 +40,8 @@ struct Process {
   int exit_code;
   bool faulted;
   ProcessCapture* capture;
+  // 割り当てられたPCIデバイスの状態。無ければnullptr
+  UserDriver* drv;
   // ユーザfd(3以降)に対応するVFSのfd。未使用は-1
   int files[kMaxFds];
   AddressSpace* as;
@@ -48,11 +53,12 @@ struct Process {
 // ELFイメージからプロセスを作って開始する。parentがあれば出力先(capture)は親のものを引き継ぐ。成功ならpid、失敗なら負のerrnoと*errorに理由
 int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
                  const char* const* argv, bool detached, Process* parent,
-                 ProcessCapture* capture, const char** error);
+                 ProcessCapture* capture, const char** error,
+                 const PciDevice* grant = nullptr);
 // VFS上のELFファイルを読み込んで、ProcessSpawnと同様に開始する
 int ProcessSpawnFile(const char* path, int argc, const char* const* argv,
                      bool detached, Process* parent, ProcessCapture* capture,
-                     const char** error);
+                     const char** error, const PciDevice* grant = nullptr);
 // 終了を待って結果を返し、スロットを解放する。detachedや未知のpidはfalse
 // captureを指す全プロセスから外す。以後の出力はコンソールへ出る
 void ProcessDetachCapture(const ProcessCapture* capture);
