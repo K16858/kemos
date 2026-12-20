@@ -2,7 +2,7 @@
 """Runs every shell command through the machine protocol under QEMU and
 validates the responses (see docs/machine-protocol.md).
 
-usage: test_json.py [--machine pc|q35|q35-full|q35-fs] [--internet]
+usage: test_json.py [--machine pc|q35|q35-full|q35-fs|q35-sata] [--internet]
 """
 import argparse
 import os
@@ -491,6 +491,48 @@ def protocol_checks(k, report, machine):
     report.run("mode human", back_to_human)
 
 
+def sata_checks(k, report, image):
+    size = os.path.getsize(image)
+
+    def find_disk():
+        doc = k.call("lsblk")
+        check_doc(doc, True)
+        names = [d["name"] for d in doc["devices"]
+                 if d["name"].startswith("sd") and d["bytes"] == size
+                 and "p" not in d["name"]]
+        assert len(names) == 1, doc
+        return names[0]
+    disk = []
+
+    def lsblk():
+        disk.append(find_disk())
+        return disk[0]
+    report.run("lsblk sata disk", lsblk)
+    if not disk:
+        return
+    part = disk[0] + "p1"
+
+    def mounted():
+        doc = k.call("mount")
+        check_doc(doc, True)
+        assert {"device": part, "path": "/"} == {
+            key: doc["mounts"][0][key] for key in ("device", "path")}, doc
+        doc = k.call("ls /bin")
+        check_doc(doc, True)
+        return str(doc)
+    report.run("root on sata, ls", mounted)
+
+    def write_read():
+        check_doc(k.call("write /sata.txt hello sata"), True)
+        doc = k.call("cat /sata.txt")
+        check_doc(doc, True)
+        assert "hello sata" in str(doc), doc
+        doc = k.call("dwrite-test %s 100" % disk[0])
+        check_doc(doc, True, {"match": True, "restored": True})
+        return str(doc)
+    report.run("write and read back", write_read)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--internet", action="store_true",
@@ -505,6 +547,15 @@ def main():
     mock = mock_claude.make_server(api_key=DUMMY_KEY)
     mock_url = "http://10.0.2.2:%d" % mock.server_address[1]
     threading.Thread(target=mock.serve_forever, daemon=True).start()
+    if args.machine == "q35-sata":
+        make_disk(image, [])
+        try:
+            with Kemos(args.machine, image) as k:
+                sata_checks(k, report, image)
+        except (StartError, KemosError) as e:
+            sys.exit("error: %s" % e)
+        report.failed += not fsck_ok(image)
+        sys.exit(1 if report.failed else 0)
     if args.machine == "q35-fs":
         make_disk(image, BASE_CONFIG + [KEY_CONFIG, "ai_endpoint=" + mock_url])
         disk_image = image

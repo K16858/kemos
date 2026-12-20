@@ -79,7 +79,7 @@ help:
 	@echo "  make disk       - Create disk image"
 	@echo "  make run        - Run on QEMU"
 	@echo "  make test-qemu  - Headless QEMU test over serial (CMDS=\"echo hi\")"
-	@echo "  make test-all   - JSON test suite: server on pc, q35-full, q35-fs; desktop on q35-full"
+	@echo "  make test-all   - JSON test suite: server on pc, q35-full, q35-fs, q35-sata; desktop on q35-full"
 	@echo "  make test       - Full test (clean -> build -> disk -> QEMU)"
 	@echo "  make clean      - Remove build artifacts"
 	@echo "  make help       - Show this help"
@@ -206,7 +206,7 @@ test-qemu: kernel
 
 test-all:
 	@$(MAKE) --no-print-directory kernel EDITION=server
-	@for m in pc q35-full q35-fs; do \
+	@for m in pc q35-full q35-fs q35-sata; do \
 		echo "== server $$m =="; \
 		python3 $(SCRIPTS_DIR)/test_json.py --machine $$m || exit 1; \
 	done
