@@ -143,9 +143,11 @@ Status CmdCat(const char* args, Output& out) {
   }
   out.EndStr();
   VfsClose(fd);
-  out.Str("path", path);
-  out.Bool("truncated", truncated);
-  out.Bool("complete", e == FsError::kOk);
+  if (out.json()) {
+    out.Str("path", path);
+    out.Bool("truncated", truncated);
+    out.Bool("complete", e == FsError::kOk);
+  }
   return Ok();
 }
 
