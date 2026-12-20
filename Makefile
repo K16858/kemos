@@ -32,7 +32,9 @@ FONT_DATA_CPP := $(GRAPHICS_DIR)/font/terminus_data.cpp
 USER_DIR := $(PROJECT_ROOT)/user
 USER_BUILD := $(USER_DIR)/build
 USER_PROGS := hello fault sleeper spin ask fpu cat ls writefile launch mkdir rm tail fsloop errtest nicdrv httpget svcdemo libctest shellrun
-USER_ELFS := $(USER_PROGS:%=$(USER_BUILD)/%.elf)
+USER_ELFS := $(USER_PROGS:%=$(USER_BUILD)/%.elf) $(USER_BUILD)/agent.elf
+AGENT_SRCS := $(wildcard $(USER_DIR)/agent/*.c)
+AGENT_OBJS := $(AGENT_SRCS:$(USER_DIR)/agent/%.c=$(USER_BUILD)/agent_%.o)
 USER_LIBC_SRCS := $(filter-out $(USER_DIR)/lib/crt0.c,$(wildcard $(USER_DIR)/lib/*.c))
 USER_LIBC := $(USER_BUILD)/libc.a
 USER_CFLAGS := --target=x86_64-elf -O2 -Wall -ffreestanding -nostdlib -static \
@@ -139,6 +141,13 @@ $(KERNEL_DIR)/proc/program_images.o: $(USER_ELFS)
 $(USER_BUILD)/%.o: $(USER_DIR)/prog/%.c Makefile
 	@mkdir -p $(USER_BUILD)
 	@clang $(USER_CFLAGS) -c $< -o $@
+
+$(USER_BUILD)/agent_%.o: $(USER_DIR)/agent/%.c Makefile
+	@mkdir -p $(USER_BUILD)
+	@clang $(USER_CFLAGS) -I$(USER_DIR)/agent -c $< -o $@
+
+$(USER_BUILD)/agent.elf: $(AGENT_OBJS) $(USER_BUILD)/crt0.o $(USER_LIBC) $(USER_DIR)/user.ld
+	@ld.lld -T $(USER_DIR)/user.ld -z norelro --static -o $@ $(AGENT_OBJS) $(USER_BUILD)/crt0.o $(USER_LIBC)
 
 $(USER_BUILD)/%.o: $(USER_DIR)/lib/%.c Makefile
 	@mkdir -p $(USER_BUILD)
