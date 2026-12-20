@@ -17,6 +17,7 @@ bool g_raw = false;
 char g_raw_buffer[kRawMax];
 size_t g_raw_head = 0;
 size_t g_raw_tail = 0;
+bool g_too_long = false;
 
 void Echo(char c) {
   if (g_console == nullptr) {
@@ -46,6 +47,7 @@ void InitializeReadLine(Console* console) {
   g_console = console;
   g_length = 0;
   g_line_ready = false;
+  g_too_long = false;
   for (size_t i = 0; i < kReadLineMax; ++i) {
     g_buffer[i] = 0;
   }
@@ -106,6 +108,7 @@ void ReadLinePushChar(char c) {
   }
 
   if (g_length + 1 >= kReadLineMax) {
+    g_too_long = true;
     return;
   }
   g_buffer[g_length++] = c;
@@ -117,7 +120,7 @@ bool ReadLineReady() {
   return g_line_ready;
 }
 
-bool ReadLineTryGetLine(char* out, size_t max_len) {
+bool ReadLineTryGetLine(char* out, size_t max_len, bool* too_long) {
   InterruptGuard guard;
   if (!g_line_ready || out == nullptr || max_len == 0) {
     return false;
@@ -128,7 +131,9 @@ bool ReadLineTryGetLine(char* out, size_t max_len) {
     out[i] = g_buffer[i];
   }
   out[i] = '\0';
+  *too_long = g_too_long;
 
+  g_too_long = false;
   g_length = 0;
   g_buffer[0] = '\0';
   g_line_ready = false;

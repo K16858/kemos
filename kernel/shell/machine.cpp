@@ -8,7 +8,7 @@
 namespace {
 
 constexpr char kFrameStart = '\x1e';
-constexpr size_t kLineMax = 256;
+constexpr size_t kLineMax = 4096;
 constexpr size_t kLogMax = 120;
 constexpr size_t kRecordMax = 800;
 constexpr size_t kPendingMax = 4096;

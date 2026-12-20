@@ -9,12 +9,13 @@ void InitializeShell(Console* console);
 void ShellShowFirstPrompt();
 // IRQハンドラから呼べる。シェルタスクを入力待ちから起こす
 void ShellWake();
-// 1行入力されるまで待つ(タスク文脈)。シェルとユーザプロセスのread(0)が共用する
-void ShellReadLine(char* line, size_t max);
+// 1行入力されるまで待つ(タスク文脈)。シェルとユーザプロセスのread(0)が共用する。
+// 行が長すぎる場合はfalse
+bool ShellReadLine(char* line, size_t max);
 // rawモードで1バイト以上読めるまで待つ。killされたら0を返す
 size_t ShellReadRaw(char* buf, size_t max);
 // 実行中のコマンドの完了後にマシンモードへ入る/出る
 void ShellRequestMode(bool machine);
 // ユーザプログラムからの1行実行。結果のJSONをbuf(容量cap)へ書き、長さを*lenへ入れる。
-// 収まらなければfalse。program_policyが拒否するコマンドはrefusedエラーを返す
-bool ShellRunCaptured(const char* line, char* buf, size_t cap, size_t* len);
+// 収まらなければfalse。program_policyが拒否するコマンドはrefusedエラーを返す。lineは書き換えられる
+bool ShellRunCaptured(char* line, char* buf, size_t cap, size_t* len);

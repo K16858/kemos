@@ -193,9 +193,11 @@ const char* Cancelled(ErrorKind* kind) {
 
 // Runs a shell command and returns whether it succeeded.
 bool RunQuietly(const char* command) {
+  char line[32];
+  snprintk(line, sizeof(line), "%s", command);
   char reply[256];
   size_t len;
-  return ShellRunCaptured(command, reply, sizeof(reply), &len) &&
+  return ShellRunCaptured(line, reply, sizeof(reply), &len) &&
          strncmp(reply, "{\"ok\":true", 10) == 0;
 }
 

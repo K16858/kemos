@@ -131,20 +131,10 @@ void PrintPrompt() {
   printk_console("%s> ", cwd);
 }
 
-constexpr size_t kLineMax = 256;
+constexpr size_t kLineMax = 4096;
 constexpr int kModeNone = -1;
 
 int g_mode_request = kModeNone;
-
-size_t CopyLine(const char* line, char* buf) {
-  size_t n = 0;
-  while (line[n] != '\0' && n + 1 < kLineMax) {
-    buf[n] = line[n];
-    ++n;
-  }
-  buf[n] = '\0';
-  return n;
-}
 
 void Dispatch(const char* cmd, const char* args, Output& out) {
   char message[96];
@@ -173,12 +163,9 @@ void Dispatch(const char* cmd, const char* args, Output& out) {
   }
 }
 
-void Execute(const char* line, bool machine, int64_t id) {
-  char buf[kLineMax];
-  CopyLine(line, buf);
-
+void Execute(char* line, bool machine, int64_t id) {
   char cmd[32];
-  char* args = SplitLine(buf, cmd, sizeof(cmd));
+  char* args = SplitLine(line, cmd, sizeof(cmd));
   const bool json = ExtractJsonFlag(args);
   Output out = machine ? Output::Machine(id) : Output(json);
 
@@ -192,7 +179,7 @@ void Execute(const char* line, bool machine, int64_t id) {
 }
 
 // "<id> <command line>" を解釈して実行し、応答フレームを1つ返す
-void ExecuteRequest(const char* line, bool too_long) {
+void ExecuteRequest(char* line, bool too_long) {
   int64_t id = 0;
   size_t digits = 0;
   while (line[digits] >= '0' && line[digits] <= '9' && digits < 18) {
@@ -251,17 +238,22 @@ bool InputPending(bool machine_requests) {
          TimerBlinkDue();
 }
 
+char g_line[kLineMax];
+
 void ShellMain(void* /*arg*/) {
   for (;;) {
     KeyboardPoll();
     PollSerial();
     TimerPoll();
-    char line[kLineMax];
     bool too_long;
-    if (MachineTryGetLine(line, sizeof(line), &too_long)) {
-      ExecuteRequest(line, too_long);
-    } else if (ReadLineTryGetLine(line, sizeof(line))) {
-      Execute(line, false, 0);
+    if (MachineTryGetLine(g_line, sizeof(g_line), &too_long)) {
+      ExecuteRequest(g_line, too_long);
+    } else if (ReadLineTryGetLine(g_line, sizeof(g_line), &too_long)) {
+      if (too_long) {
+        Output(false).Error("line too long", ErrorKind::kUsage);
+      } else {
+        Execute(g_line, false, 0);
+      }
       PrintPrompt();
     } else {
       InterruptGuard guard;
@@ -319,17 +311,18 @@ void ShellShowFirstPrompt() {
   PrintPrompt();
 }
 
-void ShellReadLine(char* line, size_t max) {
+bool ShellReadLine(char* line, size_t max) {
   for (;;) {
     KeyboardPoll();
     PollSerial();
     TimerPoll();
-    if (ReadLineTryGetLine(line, max)) {
-      return;
+    bool too_long;
+    if (ReadLineTryGetLine(line, max, &too_long)) {
+      return !too_long;
     }
     if (TaskKillRequested()) {
       line[0] = '\0';
-      return;
+      return true;
     }
     InterruptGuard guard;
     if (!InputPending(false)) {
@@ -354,11 +347,9 @@ size_t ShellReadRaw(char* buf, size_t max) {
   }
 }
 
-bool ShellRunCaptured(const char* line, char* buf, size_t cap, size_t* len) {
-  char text[kLineMax];
-  CopyLine(line, text);
+bool ShellRunCaptured(char* line, char* buf, size_t cap, size_t* len) {
   char cmd[32];
-  char* args = SplitLine(text, cmd, sizeof(cmd));
+  char* args = SplitLine(line, cmd, sizeof(cmd));
   ExtractJsonFlag(args);
   Output out = Output::Capture(buf, cap);
   const char* refusal = ProgramOriginRefusal(cmd, args);

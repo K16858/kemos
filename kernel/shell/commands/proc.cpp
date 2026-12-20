@@ -11,7 +11,6 @@
 
 namespace {
 
-constexpr size_t kLineMax = 128;
 constexpr size_t kCaptureMax = 64 * 1024;
 constexpr char kBinDir[] = "/bin/";
 
@@ -37,14 +36,7 @@ Status CmdProgs(const char* /*args*/, Output& out) {
   return Ok();
 }
 
-Status RunLine(const char* args, const PciDevice* grant, bool console, Output& out) {
-  char line[kLineMax];
-  size_t n = 0;
-  for (; args[n] != '\0' && n + 1 < sizeof(line); ++n) {
-    line[n] = args[n];
-  }
-  line[n] = '\0';
-
+Status RunParsed(char* line, const PciDevice* grant, bool console, Output& out) {
   const char* argv[kMaxArgs];
   int argc = 0;
   for (char* p = line; *p != '\0';) {
@@ -140,6 +132,17 @@ Status RunLine(const char* args, const PciDevice* grant, bool console, Output& o
     KFree(output);
   }
   return Ok();
+}
+
+Status RunLine(const char* args, const PciDevice* grant, bool console, Output& out) {
+  char* line = static_cast<char*>(KMalloc(strlen(args) + 1));
+  if (line == nullptr) {
+    return Failure("out of memory", ErrorKind::kNoMemory);
+  }
+  strcpy(line, args);
+  const Status status = RunParsed(line, grant, console, out);
+  KFree(line);
+  return status;
 }
 
 // run [-b] <prog> [args...]

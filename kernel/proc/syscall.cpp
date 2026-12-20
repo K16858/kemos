@@ -554,10 +554,12 @@ int64_t SysRead(Process* proc, uint64_t fd, uint64_t buf, uint64_t len) {
   if (line == nullptr) {
     return -ENOMEM;
   }
-  ShellReadLine(line, kReadMax);
+  const bool fits = ShellReadLine(line, kReadMax);
   int64_t result;
   if (TaskKillRequested()) {
     result = -EINTR;
+  } else if (!fits) {
+    result = -ERANGE;
   } else {
     size_t n = strlen(line);
     line[n++] = '\n';
@@ -572,28 +574,26 @@ int64_t SysRead(Process* proc, uint64_t fd, uint64_t buf, uint64_t len) {
 }
 
 int64_t SysShell(Process* proc, uint64_t line_addr, uint64_t buf_addr, uint64_t cap) {
-  char line[SHELL_LINE_MAX];
-  const int64_t line_len = CopyString(proc, line_addr, line, sizeof(line));
-  if (line_len < 0) {
-    return line_len;
-  }
   if (cap == 0 || cap > SHELL_BUF_MAX) {
     return -EINVAL;
   }
-  char* buf = static_cast<char*>(KMalloc(cap));
-  if (buf == nullptr) {
+  char* line = static_cast<char*>(KMalloc(SHELL_LINE_MAX + cap));
+  if (line == nullptr) {
     return -ENOMEM;
   }
+  char* buf = line + SHELL_LINE_MAX;
   size_t len;
-  int64_t result;
-  if (!ShellRunCaptured(line, buf, cap, &len)) {
-    result = -ERANGE;
-  } else {
-    result = UserCopy(proc->as, buf_addr, buf, len, true)
-                 ? static_cast<int64_t>(len)
-                 : -EFAULT;
+  int64_t result = CopyString(proc, line_addr, line, SHELL_LINE_MAX);
+  if (result >= 0) {
+    if (!ShellRunCaptured(line, buf, cap, &len)) {
+      result = -ERANGE;
+    } else {
+      result = UserCopy(proc->as, buf_addr, buf, len, true)
+                   ? static_cast<int64_t>(len)
+                   : -EFAULT;
+    }
   }
-  KFree(buf);
+  KFree(line);
   return result;
 }
 

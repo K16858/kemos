@@ -34,7 +34,7 @@ enum SyscallNumber {
   SYS_TIME = 61          // time(): UNIX秒
 };
 
-enum { SHELL_LINE_MAX = 256, SHELL_BUF_MAX = 256 * 1024 };
+enum { SHELL_LINE_MAX = 4096, SHELL_BUF_MAX = 256 * 1024 };
 
 enum { SEEK_SET = 0, SEEK_CUR = 1, SEEK_END = 2 };
 
