@@ -986,6 +986,8 @@ FatVolume* FatMount(BlockDevice* dev) {
   return v;
 }
 
+void FatUnmount(FatVolume* vol) { ReleaseVolume(vol); }
+
 void FatGetInfo(const FatVolume* vol, FatInfo* out) {
   memcpy(out->label, vol->label, sizeof(out->label));
   out->cluster_bytes = vol->spc * vol->ss;

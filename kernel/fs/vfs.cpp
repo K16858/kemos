@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include "block/block.hpp"
+#include "block/partition.hpp"
 #include "drivers/rtc.hpp"
 #include "shell/printk.hpp"
 #include "task/task.hpp"
@@ -265,6 +266,29 @@ void InitializeVfs() {
 FsError VfsMount(const char* device, const char* path) {
   MutexLock lock(g_lock);
   return MountLocked(device, path);
+}
+
+FsError VfsUnmountDisk(const BlockDevice* disk) {
+  MutexLock lock(g_lock);
+  const auto on_disk = [disk](const Mount& m) {
+    if (!m.used) {
+      return false;
+    }
+    const BlockDevice* dev = FatDevice(m.vol);
+    return dev == disk || PartitionParent(dev) == disk;
+  };
+  for (const File& f : g_files) {
+    if (f.used && on_disk(*f.mount)) {
+      return FsError::kBusy;
+    }
+  }
+  for (Mount& m : g_mounts) {
+    if (on_disk(m)) {
+      FatUnmount(m.vol);
+      m.used = false;
+    }
+  }
+  return FsError::kOk;
 }
 
 int VfsMountCount() {

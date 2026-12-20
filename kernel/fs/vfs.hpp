@@ -45,6 +45,9 @@ struct VfsMountInfo {
 void InitializeVfs();
 
 FsError VfsMount(const char* device, const char* path);
+// Unmounts every volume on `disk` or on one of its partitions. Fails with
+// kBusy, unmounting nothing, if a file on one of them is open.
+FsError VfsUnmountDisk(const BlockDevice* disk);
 int VfsMountCount();
 bool VfsMountAt(int index, VfsMountInfo* out);
 

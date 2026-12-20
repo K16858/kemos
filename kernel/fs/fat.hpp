@@ -54,6 +54,7 @@ inline bool FatIsDir(const FatEntry& e) {
 
 // Returns nullptr if dev does not hold a valid FAT16/FAT32 file system.
 FatVolume* FatMount(BlockDevice* dev);
+void FatUnmount(FatVolume* vol);
 void FatGetInfo(const FatVolume* vol, FatInfo* out);
 BlockDevice* FatDevice(const FatVolume* vol);
 
