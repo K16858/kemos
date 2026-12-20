@@ -421,14 +421,7 @@ Status CmdHttp(const char* args, Output& out) {
   return Ok();
 }
 
-Status CmdNicdiag(const char* args, Output& out) {
-  if (args[0] != '\0') {
-    return UsageError();
-  }
-  Rtl8168Diag d;
-  if (!Rtl8168GetDiag(&d)) {
-    return Failure("no RTL8168", ErrorKind::kNoDevice);
-  }
+void WriteNicdiag(Output& out, const Rtl8168Diag& d) {
   out.Hex("xid", d.xid);
   out.Hex("cr", d.cr);
   out.Hex("tcr", d.tcr);
@@ -453,6 +446,17 @@ Status CmdNicdiag(const char* args, Output& out) {
   out.Uint("rx_multicast", d.rx_multicast);
   out.Uint("tx_aborted", d.tx_aborted);
   out.Uint("tx_underrun", d.tx_underrun);
+}
+
+Status CmdNicdiag(const char* args, Output& out) {
+  if (args[0] != '\0') {
+    return UsageError();
+  }
+  Rtl8168Diag d;
+  if (!Rtl8168GetDiag(&d)) {
+    return Failure("no RTL8168", ErrorKind::kNoDevice);
+  }
+  WriteNicdiag(out, d);
   return Ok();
 }
 
