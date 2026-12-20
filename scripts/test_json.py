@@ -1726,6 +1726,78 @@ def pipe_checks(k, report, machine):
     report.run("pipe cleanup", cleanup)
 
 
+def console_checks(k, report, machine):
+    if machine != "q35-fs":
+        return
+    UP, DOWN, RIGHT, LEFT = b"\x1b[A", b"\x1b[B", b"\x1b[C", b"\x1b[D"
+    HOME, END, DELETE = b"\x1b[H", b"\x1b[F", b"\x1b[3~"
+
+    def ok(cmd):
+        doc = k.call(cmd)
+        check_doc(doc, True)
+        return doc
+
+    def type_line(*keys):
+        data = b""
+        for part in keys:
+            k.send(part)
+            data += k.read_quiet()
+        return data
+
+    def history():
+        return [e["line"] for e in ok("history")["history"]]
+
+    ok("mkdir /cmpl")
+    ok("write /cmpl/alpha.txt a")
+    ok("write /cmpl/alpine.txt b")
+    ok("write /cmpl/beta.txt bee")
+    check_doc(k.call("mode human"), True)
+    try:
+        type_line(b"echo one\r")
+        type_line(b"echo two\r")
+        type_line(UP, UP, b"\r")
+        type_line(UP, UP, DOWN, b"\r")
+        type_line(b"echo abcd", LEFT, LEFT, b"X\r")
+        type_line(b"echo xabcd", LEFT, LEFT, LEFT, LEFT, DELETE, b"\r")
+        type_line(b"echo ab", HOME, END, b"c\r")
+        type_line(b"echo abcd", LEFT, b"\b\r")
+        type_line(b"echo ab", HOME, RIGHT, RIGHT, RIGHT, RIGHT, RIGHT, b"Z",
+                  END, b"Y\r")
+        type_line(b"echo junk", b"\x15", b"echo fresh\r")
+        type_line(b"ech", b"\t", b"hi\r")
+        type_line(b"cat /cmpl/b", b"\t", b"\r")
+        type_line(b"cat /cmpl/al", b"\t", b"\r")
+        type_line(b"cd /cmpl", b"\t", b"\r")
+        type_line(b"cat be", b"\t", b"\r")
+        type_line(b"cd ..\r")
+        listing = type_line(b"cat /cmpl/al", b"\t", b"\t")
+        assert b"alpha.txt" in listing and b"alpine.txt" in listing, listing
+        type_line(b"\x15")
+        for _ in range(66):
+            k.send(b"x" * 64)
+            k.read_quiet(0.1)
+        too_long = type_line(b"\r")
+        assert b"line too long" in too_long, (len(too_long), too_long[-120:])
+    finally:
+        k.reenter_machine_mode()
+
+    def check_history():
+        lines = history()
+        want = ["echo one", "echo two", "echo one",
+                "echo abXcd", "echo xbcd", "echo abc", "echo abd",
+                "echo ZabY", "echo fresh", "echo hi", "cat /cmpl/beta.txt ",
+                "cat /cmpl/alp", "cd /cmpl/", "cat beta.txt ", "cd .."]
+        assert lines[-len(want) - 1:-1] == want, lines
+        return "; ".join(want[:4])
+    report.run("console history and editing", check_history)
+
+    def cleanup():
+        for name in ("alpha.txt", "alpine.txt", "beta.txt"):
+            ok("rm /cmpl/" + name)
+        ok("rm /cmpl")
+    report.run("console cleanup", cleanup)
+
+
 def stack_overflow_check(report):
     def overflow():
         with Kemos("pc") as k:
@@ -2228,6 +2300,7 @@ def main():
                 io_checks(k, report)
             cwd_checks(k, report, args.machine)
             pipe_checks(k, report, args.machine)
+            console_checks(k, report, args.machine)
             kill_checks(k, report, args.machine)
             udrv_checks(k, report, args.machine)
             svc_checks(k, report, args.machine)

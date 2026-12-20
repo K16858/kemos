@@ -179,6 +179,16 @@ class Kemos:
             data += self._recv(deadline, repr(marker))
         return data
 
+    def read_quiet(self, quiet=0.4):
+        """Raw bytes received until the console has been silent for `quiet` seconds."""
+        data = bytes(self._buf)
+        self._buf.clear()
+        while True:
+            try:
+                data += self._recv(time.monotonic() + quiet, "console output")
+            except Timeout:
+                return data
+
     def wait_event(self, match, timeout=None):
         """Returns the first not yet consumed event for which match is true."""
         deadline = time.monotonic() + (timeout or self.timeout)
