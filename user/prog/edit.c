@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "ulib.h"
@@ -92,10 +93,16 @@ static void* xrealloc(void* p, size_t n) {
   return p;
 }
 
+// cap==0の行はファイル内容の領域を借りている。最初の編集で自前のバッファへ複製する
 static void line_reserve(Line* l, int need) {
   if (need + 1 > l->cap) {
-    l->cap = (need + 1) * 2;
-    l->s = xrealloc(l->s, (size_t)l->cap);
+    const int cap = (need + 1) * 2;
+    char* s = xrealloc(l->cap ? l->s : NULL, (size_t)cap);
+    if (l->cap == 0 && l->len > 0) {
+      memcpy(s, l->s, (size_t)l->len);
+    }
+    l->s = s;
+    l->cap = cap;
   }
 }
 
@@ -124,40 +131,89 @@ static void lines_insert(int at) {
 }
 
 static void lines_remove(int at) {
-  free(g_lines[at].s);
+  if (g_lines[at].cap > 0) {
+    free(g_lines[at].s);
+  }
   memmove(g_lines + at, g_lines + at + 1, (size_t)(g_nlines - at - 1) * sizeof(Line));
   --g_nlines;
 }
 
 static int load(const char* path) {
   lines_insert(0);
-  int fd = open(path, O_RDONLY);
-  if (fd < 0) {
+  struct stat st;
+  if (stat(path, &st) < 0) {
     if (errno == ENOENT) {
       snprintf(g_msg, sizeof(g_msg), "new file");
       return 0;
     }
     return -1;
   }
-  static char buf[4096];
+  if (S_ISDIR(st.st_mode)) {
+    errno = EISDIR;
+    return -1;
+  }
+  char* data = xrealloc(NULL, st.st_size + 1);
+  int fd = open(path, O_RDONLY);
+  if (fd < 0) {
+    return -1;
+  }
+  size_t len = 0;
   long n;
-  while ((n = read(fd, buf, sizeof(buf))) > 0) {
-    const char* p = buf;
-    const char* end = buf + n;
-    while (p < end) {
-      const char* nl = memchr(p, '\n', (size_t)(end - p));
-      const char* stop = nl ? nl : end;
-      Line* last = &g_lines[g_nlines - 1];
-      line_insert(last, last->len, p, (int)(stop - p));
-      if (nl == NULL) {
-        break;
-      }
-      lines_insert(g_nlines);
-      p = nl + 1;
-    }
+  while (len < st.st_size && (n = read(fd, data + len, st.st_size - len)) > 0) {
+    len += (size_t)n;
   }
   close(fd);
-  return n < 0 ? -1 : 0;
+  if (len < st.st_size) {
+    errno = EIO;
+    return -1;
+  }
+  data[len] = '\0';
+  char* p = data;
+  const char* end = data + len;
+  for (;;) {
+    char* nl = memchr(p, '\n', (size_t)(end - p));
+    Line* last = &g_lines[g_nlines - 1];
+    last->s = p;
+    last->len = (int)((nl ? nl : end) - p);
+    if (nl == NULL) {
+      return 0;
+    }
+    lines_insert(g_nlines);
+    p = nl + 1;
+  }
+}
+
+static char g_wbuf[8192];
+static int g_wlen;
+
+static int write_flush(int fd) {
+  int done = 0;
+  while (done < g_wlen) {
+    long n = write(fd, g_wbuf + done, (size_t)(g_wlen - done));
+    if (n <= 0) {
+      return -1;
+    }
+    done += (int)n;
+  }
+  g_wlen = 0;
+  return 0;
+}
+
+static int write_put(int fd, const char* s, int n) {
+  while (n > 0) {
+    int chunk = (int)sizeof(g_wbuf) - g_wlen;
+    if (chunk > n) {
+      chunk = n;
+    }
+    memcpy(g_wbuf + g_wlen, s, (size_t)chunk);
+    g_wlen += chunk;
+    s += chunk;
+    n -= chunk;
+    if (g_wlen == (int)sizeof(g_wbuf) && write_flush(fd) < 0) {
+      return -1;
+    }
+  }
+  return 0;
 }
 
 static int save(void) {
@@ -167,24 +223,22 @@ static int save(void) {
     return -1;
   }
   long total = 0;
-  for (int i = 0; i < g_nlines; ++i) {
-    const char* parts[2] = {g_lines[i].s, "\n"};
-    const int sizes[2] = {g_lines[i].len, i + 1 < g_nlines};
-    for (int k = 0; k < 2; ++k) {
-      int done = 0;
-      while (done < sizes[k]) {
-        long n = write(fd, parts[k] + done, (size_t)(sizes[k] - done));
-        if (n <= 0) {
-          snprintf(g_msg, sizeof(g_msg), "write error: %s", strerror(errno));
-          close(fd);
-          return -1;
-        }
-        done += (int)n;
-        total += n;
-      }
+  int failed = 0;
+  g_wlen = 0;
+  for (int i = 0; i < g_nlines && !failed; ++i) {
+    failed = write_put(fd, g_lines[i].s, g_lines[i].len) < 0;
+    total += g_lines[i].len;
+    if (i + 1 < g_nlines) {
+      failed = failed || write_put(fd, "\n", 1) < 0;
+      ++total;
     }
   }
+  failed = failed || write_flush(fd) < 0;
   close(fd);
+  if (failed) {
+    snprintf(g_msg, sizeof(g_msg), "write error: %s", strerror(errno));
+    return -1;
+  }
   g_modified = 0;
   snprintf(g_msg, sizeof(g_msg), "%ld bytes written", total);
   return 0;
@@ -386,9 +440,8 @@ static void insert_char(char c) {
 }
 
 static void insert_newline(void) {
-  Line* l = &g_lines[g_cy];
   lines_insert(g_cy + 1);
-  l = &g_lines[g_cy];
+  Line* l = &g_lines[g_cy];
   line_insert(&g_lines[g_cy + 1], 0, l->s + g_cx, l->len - g_cx);
   l->len = g_cx;
   ++g_cy;
