@@ -128,6 +128,31 @@ FsError Resolve(const char* path, Resolved* r, bool trusted) {
   return FsError::kOk;
 }
 
+bool StartsWithDirNoCase(const char* path, const char* dir) {
+  while (*dir != '\0' && Lower(*path) == Lower(*dir)) {
+    ++path;
+    ++dir;
+  }
+  return *dir == '\0' && (*path == '/' || *path == '\0');
+}
+
+// System files are written only by the kernel (install/upgrade), never by
+// user programs such as the AI agent.
+bool IsSystemPath(const char* rel) {
+  return StartsWithDirNoCase(rel, "/bin") || StartsWithDirNoCase(rel, "/lib") ||
+         StartsWithDirNoCase(rel, "/efi") ||
+         EqualNoCase(rel, "/kernel.elf") || EqualNoCase(rel, "/sdk.tar");
+}
+
+FsError ResolveForWrite(const char* path, Resolved* r) {
+  const FsError e = Resolve(path, r, false);
+  if (e == FsError::kOk && TaskCurrent()->owner != nullptr &&
+      IsSystemPath(r->rel)) {
+    return FsError::kDenied;
+  }
+  return e;
+}
+
 uint64_t FatTimeToUnix(uint16_t date, uint16_t time) {
   const unsigned month = (date >> 5) & 0xf;
   const unsigned day = date & 0x1f;
@@ -214,7 +239,8 @@ FsError OpenLocked(const char* path, uint32_t flags, int* fd) {
     return FsError::kInvalid;
   }
   Resolved r;
-  FsError e = Resolve(path, &r, (flags & kVfsTrusted) != 0);
+  FsError e = writing ? ResolveForWrite(path, &r)
+                      : Resolve(path, &r, (flags & kVfsTrusted) != 0);
   if (e != FsError::kOk) {
     return e;
   }
@@ -355,7 +381,7 @@ FsError VfsStat(const char* path, VfsStatInfo* out) {
 FsError VfsMkdir(const char* path) {
   MutexLock lock(g_lock);
   Resolved r;
-  const FsError e = Resolve(path, &r, false);
+  const FsError e = ResolveForWrite(path, &r);
   if (e != FsError::kOk) {
     return e;
   }
@@ -366,7 +392,7 @@ FsError VfsMkdir(const char* path) {
 FsError VfsRemove(const char* path) {
   MutexLock lock(g_lock);
   Resolved r;
-  FsError e = Resolve(path, &r, false);
+  FsError e = ResolveForWrite(path, &r);
   if (e != FsError::kOk) {
     return e;
   }
