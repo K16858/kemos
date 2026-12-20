@@ -25,6 +25,8 @@ constexpr uint8_t kLsrDataReady = 0x01;
 constexpr uint8_t kLsrTxEmpty = 0x20;
 constexpr uint8_t kIerRxAvailable = 0x01;
 constexpr uint8_t kMcrDtrRtsOut2 = 0x0B;
+constexpr uint8_t kMcrLoopback = 0x1E;
+constexpr uint8_t kLoopbackProbe = 0xAE;
 constexpr uint8_t kCom1Irq = 4;
 constexpr size_t kRxSize = 1024;
 
@@ -32,6 +34,7 @@ uint8_t g_rx[kRxSize];
 volatile size_t g_rx_head = 0;
 volatile size_t g_rx_tail = 0;
 volatile bool g_console_mirror = true;
+bool g_present = false;
 
 void DrainFifo() {
   while (IoIn8(kLineStatus) & kLsrDataReady) {
@@ -58,10 +61,16 @@ void SerialInit() {
   IoOut8(kIntEnable, 0x00);
   IoOut8(kLineCtrl, 0x03);  // 8N1
   IoOut8(kFifoCtrl, 0xC7);  // enable and clear FIFOs
+  IoOut8(kModemCtrl, kMcrLoopback);
+  IoOut8(kData, kLoopbackProbe);
+  g_present = IoIn8(kData) == kLoopbackProbe;
   IoOut8(kModemCtrl, 0x03);  // DTR | RTS
 }
 
 void SerialPutRaw(char c) {
+  if (!g_present) {
+    return;
+  }
   while ((IoIn8(kLineStatus) & kLsrTxEmpty) == 0) {
   }
   IoOut8(kData, static_cast<uint8_t>(c));
@@ -84,6 +93,10 @@ void SerialPutChar(char c) {
 }
 
 void SerialEnableRx() {
+  if (!g_present) {
+    printk("serial: COM1 not present\n");
+    return;
+  }
   const int vector = AllocateInterruptVector(IrqHandler, nullptr);
   if (vector < 0 || !IoApicRouteIsaIrq(kCom1Irq, static_cast<uint8_t>(vector))) {
     printk("serial IRQ routing failed\n");
