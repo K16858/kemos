@@ -6,7 +6,7 @@
 
 #include "ulib.h"
 
-#define CHUNK_MAX 65536
+#define CHUNK_MAX (1 << 20)
 
 static unsigned char buf[CHUNK_MAX];
 static unsigned char expect[CHUNK_MAX];
