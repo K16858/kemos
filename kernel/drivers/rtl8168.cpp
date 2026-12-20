@@ -269,12 +269,11 @@ void InitializeRtl8168() {
          g_netif.mac[1], g_netif.mac[2], g_netif.mac[3], g_netif.mac[4],
          g_netif.mac[5]);
 
+  Write8(kReg9346Cr, k9346Unlock);
   if (!SetupRings()) {
     printk("rtl8168: out of memory\n");
     return;
   }
-
-  Write8(kReg9346Cr, k9346Unlock);
   Write16(kRegRms, kBufSize);
   Write8(kRegMtps, kMtpsMax);
   // DAC for rings above 4 GiB; checksum offload and VLAN stripping stay off.
