@@ -89,6 +89,9 @@ Status CmdLsblk(const char* args, Output& out) {
     const uint64_t bytes = d->sector_count * d->sector_size;
     out.BeginObject();
     out.Str("name", d->name);
+    if (d->model != nullptr) {
+      out.Str("model", d->model);
+    }
     out.Uint("sector_size", d->sector_size);
     out.Uint("sector_count", d->sector_count);
     out.Size("bytes", bytes);
