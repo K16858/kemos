@@ -199,6 +199,12 @@ CASES = [
      {"exit_code": 1, "output": "directory not empty"}),
     ("run rm /jt_d/f.txt", RUN_FS, {"exit_code": 0}),
     ("run rm /jt_d/", RUN_FS, {"exit_code": 0}),
+    ("drvrun", False),
+    ("drvrun zz hello", False),
+    ("drvrun 00:00.0", False),
+    ("drvrun ff:1f.7 hello", False),
+    ("drvrun 00:00.0 nosuch", False),
+    ("drvrun 00:00.0 hello", True),
     ("bogus", False),
 ]
 
@@ -359,6 +365,63 @@ def kill_checks(k, report, machine):
         check_doc(k.call("hello"), True)
         return text
     report.run("output after capture ends", output_after_capture)
+
+
+def udrv_checks(k, report, machine):
+    if machine not in ("q35-full", "q35-fs"):
+        return
+    nics = [d for d in k.call("lspci")["devices"]
+            if d["vendor"] == "0x8086" and d["device_id"] == "0x10d3"]
+    assert len(nics) == 2, nics
+    bdf = ["%02x:%02x.%x" % (d["bus"], d["device"], d["function"])
+           for d in nics]
+    kernel_nic, free_nic = bdf
+
+    def free_pages():
+        return k.call("pages")["free_pages"]
+
+    def drvrun(args, want_ok, expect=None):
+        doc = k.call("drvrun %s %s" % (free_nic, args))
+        check_doc(doc, want_ok, expect)
+        return doc
+
+    def kernel_claimed():
+        doc = k.call("drvrun %s hello" % kernel_nic)
+        check_doc(doc, False)
+        assert doc["code"] == "busy", doc
+        return str(doc)
+    report.run("udrv kernel-owned device", kernel_claimed)
+
+    def sample_driver():
+        before = free_pages()
+        drvrun("nicdrv", True, {
+            "exit_code": 0, "output": "nicdrv: io match\n"
+            "nicdrv: dma done\nnicdrv: irq 1\nnicdrv: idle wait 0"})
+        assert free_pages() == before, "pages leaked"
+        return "mac, port io, dma, msi ok"
+    report.run("udrv sample driver", sample_driver)
+
+    def no_grant():
+        check_doc(k.call("run nicdrv"), True,
+                  {"exit_code": 1, "output": "cfg_read failed"})
+        return "syscalls refused without a grant"
+    report.run("udrv without grant", no_grant)
+
+    def exclusive_then_released():
+        doc = drvrun("-b sleeper", True)
+        busy = k.call("drvrun %s hello" % free_nic)
+        check_doc(busy, False)
+        assert busy["code"] == "busy", busy
+        kill_and_wait(k, doc["pid"])
+        drvrun("nicdrv", True, {"exit_code": 0})
+        return "second grant refused, allowed after kill"
+    report.run("udrv exclusive grant", exclusive_then_released)
+
+    def released_after_fault():
+        drvrun("fault", True, {"faulted": True})
+        drvrun("nicdrv", True, {"exit_code": 0})
+        return "grant released after a user fault"
+    report.run("udrv release on fault", released_after_fault)
 
 
 def make_disk(path, config):
@@ -689,6 +752,7 @@ def main():
                 fetch_checks(k, report)
             meta_check(k, report)
             kill_checks(k, report, args.machine)
+            udrv_checks(k, report, args.machine)
             protocol_checks(k, report, args.machine)
     except (StartError, KemosError) as e:
         sys.exit("error: %s" % e)
