@@ -6,12 +6,14 @@ usage: test_json.py [--machine pc|q35|q35-full|q35-fs|q35-sata] [--internet]
 """
 import argparse
 import os
+import struct
 import subprocess
 import sys
 import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import time
+import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -206,6 +208,9 @@ CASES = [
     ("drvrun ff:1f.7 hello", False),
     ("drvrun 00:00.0 nosuch", False),
     ("drvrun 00:00.0 hello", True),
+    ("install", False),
+    ("install sda", False),
+    ("install nope nope", False),
     ("bogus", False),
 ]
 
@@ -742,6 +747,181 @@ def sata_checks(k, report, image):
     report.run("write and read back", write_read)
 
 
+INSTALL_DISK_MIB = 2048
+ESP_FIRST_LBA = 2048
+ESP_SECTORS = 512 * 1024 * 2
+ESP_TYPE = bytes.fromhex("28732ac11ff8d211ba4b00a0c93ec93b")
+
+
+def check_gpt(path, total):
+    with open(path, "rb") as image:
+        image.seek(0)
+        mbr = image.read(512)
+        assert mbr[510:512] == b"\x55\xaa" and mbr[450] == 0xEE, "protective MBR"
+        entries = []
+        for lba, other, entries_lba in ((1, total - 1, 2),
+                                        (total - 1, 1, total - 33)):
+            image.seek(lba * 512)
+            h = bytearray(image.read(92))
+            assert h[:8] == b"EFI PART", "no GPT signature at LBA %d" % lba
+            crc, = struct.unpack_from("<I", h, 16)
+            struct.pack_into("<I", h, 16, 0)
+            assert zlib.crc32(bytes(h)) == crc, "header CRC at LBA %d" % lba
+            mine, alt, first, last = struct.unpack_from("<QQQQ", h, 24)
+            at, count, size, entries_crc = struct.unpack_from("<QIII", h, 72)
+            assert (mine, alt, at) == (lba, other, entries_lba), "header links"
+            assert (first, last) == (34, total - 34), "usable range"
+            assert (count, size) == (128, 128)
+            image.seek(at * 512)
+            data = image.read(count * size)
+            assert zlib.crc32(data) == entries_crc, "entries CRC at LBA %d" % lba
+            entries.append(data)
+        assert entries[0] == entries[1], "backup entries differ"
+        used = [entries[0][i:i + 128] for i in range(0, 128 * 128, 128)
+                if any(entries[0][i:i + 16])]
+        assert len(used) == 1, "%d partitions" % len(used)
+        assert used[0][:16] == ESP_TYPE, "not an EFI System Partition"
+        first, last = struct.unpack_from("<QQ", used[0], 32)
+        assert (first, last) == (ESP_FIRST_LBA,
+                                 ESP_FIRST_LBA + ESP_SECTORS - 1), (first, last)
+        image.seek(ESP_FIRST_LBA * 512)
+        return image.read(ESP_SECTORS * 512)
+
+
+def fat_file(part, path):
+    bps, spc, reserved, nfats = struct.unpack_from("<HBHB", part, 11)
+    fat_sectors, = struct.unpack_from("<I", part, 36)
+    root, = struct.unpack_from("<I", part, 44)
+    fat = part[reserved * bps:(reserved + fat_sectors) * bps]
+    data_start = reserved + nfats * fat_sectors
+    cluster_bytes = bps * spc
+
+    def chain(first):
+        out = []
+        while first < 0x0FFFFFF8:
+            out.append(part[(data_start + (first - 2) * spc) * bps:][:cluster_bytes])
+            first = struct.unpack_from("<I", fat, first * 4)[0] & 0x0FFFFFFF
+        return b"".join(out)
+
+    cluster, size = root, None
+    for name in path.strip("/").split("/"):
+        found = None
+        listing = chain(cluster)
+        long_name = ""
+        for i in range(0, len(listing), 32):
+            e = listing[i:i + 32]
+            if e[11] == 0x0F:
+                piece = b"".join(e[o:o + n] for o, n in ((1, 10), (14, 12), (28, 4)))
+                long_name = piece.decode("utf-16-le").split("\x00")[0] + long_name
+                continue
+            if not long_name and e[0] not in (0, 0xE5):
+                base = e[:8].decode("latin-1").strip()
+                ext = e[8:11].decode("latin-1").strip()
+                long_name = base + ("." + ext if ext else "")
+            if long_name.lower() == name.lower():
+                hi, = struct.unpack_from("<H", e, 20)
+                lo, = struct.unpack_from("<H", e, 26)
+                found = (hi << 16 | lo, struct.unpack_from("<I", e, 28)[0])
+            long_name = ""
+        assert found, "%s not found" % path
+        cluster, size = found
+    return chain(cluster)[:size]
+
+
+def fsck_part(part, path):
+    with open(path, "wb") as f:
+        f.write(part)
+    result = subprocess.run(["fsck.fat", "-n", path], capture_output=True,
+                            text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result.stdout.strip().split("\n")[-1]
+
+
+def install_checks(report):
+    tmp = tempfile.TemporaryDirectory()
+    blank = os.path.join(tmp.name, "blank.img")
+    size = INSTALL_DISK_MIB * 1024 * 1024
+    with open(blank, "wb") as f:
+        f.truncate(size)
+    disk = []
+    try:
+        with Kemos("q35-sata", blank, timeout=60) as k:
+            def find_disk():
+                doc = k.call("lsblk")
+                check_doc(doc, True)
+                names = [d["name"] for d in doc["devices"]
+                         if d["bytes"] == size and d["name"].startswith("sd")]
+                assert len(names) == 1, doc
+                disk.append(names[0])
+                return names[0]
+            report.run("install: find blank disk", find_disk)
+            if not disk:
+                return
+            name = disk[0]
+
+            def usage():
+                for cmd in ("install", "install " + name,
+                            "install %s %sx" % (name, name),
+                            "install %s %s extra" % (name, name)):
+                    doc = k.call(cmd)
+                    check_doc(doc, False)
+                    assert doc["code"] == "usage", (cmd, doc)
+                doc = k.call("install nope nope")
+                check_doc(doc, False)
+                assert doc["code"] == "no_device", doc
+                doc = k.call("install %sp1 %sp1" % (name, name))
+                check_doc(doc, False)
+                assert doc["code"] == "no_device", doc
+                assert not any(d["name"] != name and d["bytes"] == size
+                               for d in k.call("lsblk")["devices"])
+            report.run("install: usage errors", usage)
+
+            def run_install():
+                doc = k.call("install %s %s" % (name, name))
+                check_doc(doc, True, {"disk": name, "partition": name + "p1",
+                                      "esp_lba": ESP_FIRST_LBA,
+                                      "esp_sectors": ESP_SECTORS,
+                                      "verified": True})
+                assert doc["files"] >= 3, doc
+                lsblk = k.call("lsblk")
+                assert any(d["name"] == name + "p1"
+                           and d["sector_count"] == ESP_SECTORS
+                           for d in lsblk["devices"]), lsblk
+                return str(doc)
+            report.run("install: run", run_install)
+    except (StartError, KemosError) as e:
+        report.failed += 1
+        print("FAIL install: %s" % e)
+        return
+
+    def host_check():
+        part = check_gpt(blank, size // 512)
+        fsck = fsck_part(part, os.path.join(tmp.name, "esp.part"))
+        for path, built in (("kernel.elf", "kernel.elf"),
+                            ("EFI/BOOT/BOOTX64.EFI", "Loader.efi")):
+            with open(os.path.join(ROOT, built), "rb") as f:
+                assert fat_file(part, path) == f.read(), path + " differs"
+        return fsck
+    report.run("install: GPT, fsck, file bytes", host_check)
+
+    def boot_alone():
+        with Kemos("q35", timeout=60, boot_image=blank) as k:
+            hello = k.call("hello")
+            check_doc(hello, True)
+            doc = k.call("mount")
+            check_doc(doc, True)
+            assert [(m["device"], m["path"]) for m in doc["mounts"]] == \
+                [(disk[0] + "p1", "/")], doc
+            doc = k.call("run /bin/hello")
+            check_doc(doc, True, {"output": "hello from pid"})
+            return hello["name"]
+    try:
+        report.run("install: boot from installed disk", boot_alone)
+    except (StartError, KemosError) as e:
+        report.failed += 1
+        print("FAIL install boot: %s" % e)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--internet", action="store_true",
@@ -768,6 +948,7 @@ def main():
         except (StartError, KemosError) as e:
             sys.exit("error: %s" % e)
         report.failed += not fsck_ok(image)
+        install_checks(report)
         sys.exit(1 if report.failed else 0)
     if args.machine == "q35-fs":
         make_disk(image, BASE_CONFIG + [KEY_CONFIG, "ai_endpoint=" + mock_url])
