@@ -431,6 +431,275 @@ def udrv_checks(k, report, machine):
     report.run("udrv release on fault", released_after_fault)
 
 
+def svc_checks(k, report, machine):
+    if machine != "q35-fs":
+        return
+    nics = [d for d in k.call("lspci")["devices"]
+            if d["vendor"] == "0x8086" and d["device_id"] == "0x10d3"]
+    free_nic = "%02x:%02x.%x" % (nics[1]["bus"], nics[1]["device"],
+                                 nics[1]["function"])
+
+    def svc(cmd, want_ok=True, expect=None, error=None):
+        doc = k.call("svc " + cmd)
+        check_doc(doc, want_ok, expect)
+        if error is not None:
+            assert error in doc["error"], doc
+        return doc
+
+    def status(name):
+        return svc("status " + name)
+
+    def wait_for(name, pred, what, timeout=5):
+        deadline = time.time() + timeout
+        while True:
+            doc = status(name)
+            if pred(doc):
+                return doc
+            assert time.time() < deadline, "%s: %s" % (what, doc)
+            time.sleep(0.1)
+
+    def events(name):
+        return [(e["event"], e["detail"])
+                for e in svc("log " + name)["events"]]
+
+    def has_event(name, event, detail):
+        assert any(e == event and detail in d for e, d in events(name)), \
+            (event, detail, events(name))
+
+    def config(text):
+        check_doc(k.call("write /etc/kemos.conf " + text), True)
+
+    check_doc(k.call("mkdir /svct"), True)
+    for prog in ("ok", "crash", "fail", "hang"):
+        check_doc(k.call("cp /bin/svcdemo /svct/%s.elf" % prog), True)
+
+    report.run("svc list empty",
+               lambda: str(svc("list", True, {"services": []})))
+    for bad in ("add", "add x", "add Bad /svct/ok.elf", "add x svct/ok.elf",
+                "add x /svct/ok.elf --device", "add x /svct/ok.elf --device zz",
+                "add x /svct/ok.elf --dev 00:00.0", "trial", "trial x /p",
+                "trial x /p 0", "commit", "commit x y", "start", "stop a b",
+                "enable", "status", "log a b", "bogus"):
+        report.run("svc " + bad, lambda bad=bad: str(svc(bad, False)))
+    report.run("svc unknown service", lambda: str(svc(
+        "status nosuch", False, error="no such service")))
+    report.run("svc stop unknown", lambda: str(svc("stop nosuch", False)))
+
+    def add():
+        svc("add demo /svct/ok.elf")
+        doc = svc("add demo /svct/ok.elf", False, error="already exists")
+        assert doc["code"] == "failed", doc
+        doc = status("demo")
+        assert doc["state"] == "stopped" and not doc["enabled"], doc
+        assert doc["committed"] == "/svct/ok.elf", doc
+        listed = svc("list")["services"]
+        assert [s["name"] for s in listed] == ["demo"], listed
+        return str(doc)
+    report.run("svc add and list", add)
+
+    def start_stop():
+        svc("start demo")
+        svc("start demo", False, error="already running")
+        wait_for("demo", lambda d: d["state"] == "committed", "start")
+        time.sleep(0.5)
+        assert status("demo")["state"] == "committed", "heartbeat service died"
+        svc("stop demo")
+        assert status("demo")["state"] == "stopped"
+        svc("stop demo", False, error="not running")
+        return "start, stop"
+    report.run("svc start stop", start_stop)
+
+    def running(name):
+        if status(name)["state"] == "stopped":
+            svc("start " + name)
+        wait_for(name, lambda d: d["state"] == "committed", "running")
+
+    def pid_of(name):
+        return status(name)["pid"]
+
+    def trial_reverts(program, watchdog, reason, label):
+        def fn():
+            svc("start demo")
+            old = pid_of("demo")
+            svc("trial demo /svct/%s.elf %d" % (program, watchdog))
+            doc = wait_for("demo", lambda d: d["state"] == "committed"
+                           and d["pid"] != old and "trial" not in d, label)
+            assert doc["committed"] == "/svct/ok.elf", doc
+            has_event("demo", "trial_fail", reason)
+            has_event("demo", "revert", "/svct/ok.elf")
+            time.sleep(0.3)
+            assert status("demo")["state"] == "committed"
+            svc("stop demo")
+            return "reverted to committed"
+        report.run(label, fn)
+    trial_reverts("crash", 3000, "fault", "svc trial crash reverts")
+    trial_reverts("fail", 3000, "exit 3", "svc trial exit reverts")
+    trial_reverts("hang", 400, "no heartbeat for 400 ms",
+                  "svc trial hang reverts")
+
+    def trial_alive():
+        svc("trial demo /svct/ok.elf 400")
+        time.sleep(1.2)
+        doc = status("demo")
+        assert doc["state"] == "trial" and doc["trial"] == "/svct/ok.elf" \
+            and doc["watchdog_ms"] == 400, doc
+        return str(doc)
+    report.run("svc trial heartbeats stay alive", trial_alive)
+
+    def commit_without_config():
+        doc = svc("commit demo", False, error="svc_commit_approval")
+        assert "not set" in doc["error"], doc
+        assert status("demo")["state"] == "trial"
+        return doc["error"]
+    report.run("svc commit without config", commit_without_config)
+
+    def commit_bad_config():
+        config("svc_commit_approval=maybe")
+        svc("commit demo approve", False, error="svc_commit_approval")
+        assert status("demo")["state"] == "trial"
+        return "bad value refused"
+    report.run("svc commit bad config", commit_bad_config)
+
+    def commit_required():
+        config("svc_commit_approval=required")
+        svc("commit demo", False, error="approve")
+        svc("commit demo please", False)
+        assert status("demo")["state"] == "trial"
+        svc("commit demo approve")
+        doc = status("demo")
+        assert doc["state"] == "committed" and "trial" not in doc, doc
+        assert doc["committed"] == "/svct/ok.elf", doc
+        has_event("demo", "commit", "human approved")
+        return str(doc)
+    report.run("svc commit approval required", commit_required)
+
+    def commit_needs_trial():
+        svc("commit demo approve", False, error="no trial")
+        return "committed version is not a trial"
+    report.run("svc commit without trial", commit_needs_trial)
+
+    def commit_none():
+        config("svc_commit_approval=none")
+        svc("trial demo /svct/ok.elf 3000")
+        svc("commit demo")
+        has_event("demo", "commit", "no approval required")
+        return "no approval needed"
+    report.run("svc commit approval none", commit_none)
+
+    def committed_died():
+        svc("add dies /svct/crash.elf")
+        svc("start dies")
+        doc = wait_for("dies", lambda d: d["state"] == "stopped", "died")
+        has_event("dies", "died", "fault")
+        time.sleep(0.5)
+        assert status("dies")["state"] == "stopped", "restarted"
+        return doc["last_result"]
+    report.run("svc committed crash stays dead", committed_died)
+
+    def committed_hang():
+        svc("add hangs /svct/hang.elf")
+        svc("start hangs")
+        time.sleep(1.2)
+        doc = status("hangs")
+        assert doc["state"] == "committed", doc
+        svc("stop hangs")
+        return "no watchdog on committed"
+    report.run("svc committed hang not reverted", committed_hang)
+
+    def trial_without_committed():
+        svc("add fresh /svct/ok.elf")
+        svc("stop fresh", False)
+        svc("trial fresh /svct/crash.elf 3000")
+        doc = wait_for("fresh", lambda d: "trial" not in d, "trial gone")
+        assert doc["state"] == "committed", doc
+        return str(doc)
+    report.run("svc trial crash reverts to added version", trial_without_committed)
+
+    def trial_bad_path():
+        running("demo")
+        doc = svc("trial demo /svct/nosuch.elf 1000", False)
+        assert status("demo")["state"] == "committed", doc
+        has_event("demo", "trial_fail", "not found")
+        svc("stop demo")
+        return doc["error"]
+    report.run("svc trial missing program", trial_bad_path)
+
+    def stop_trial():
+        running("demo")
+        svc("trial demo /svct/ok.elf 3000")
+        svc("stop demo")
+        doc = status("demo")
+        assert doc["state"] == "stopped" and "trial" not in doc, doc
+        return str(doc)
+    report.run("svc stop discards trial", stop_trial)
+
+    def enable():
+        svc("enable demo")
+        assert status("demo")["enabled"]
+        svc("disable demo")
+        assert not status("demo")["enabled"]
+        svc("enable nosuch", False)
+        return "toggled"
+    report.run("svc enable disable", enable)
+
+    def device_grant():
+        svc("add nic /svct/ok.elf --device " + free_nic)
+        svc("start nic")
+        assert status("nic")["device"] == free_nic
+        busy = k.call("drvrun %s hello" % free_nic)
+        check_doc(busy, False)
+        assert busy["code"] == "busy", busy
+        svc("trial nic /svct/crash.elf 3000")
+        wait_for("nic", lambda d: "trial" not in d, "trial failed")
+        wait_for("nic", lambda d: d["state"] == "committed", "reverted")
+        svc("stop nic")
+        check_doc(k.call("drvrun %s hello" % free_nic), True)
+        return "device owned by the service, released on stop"
+    report.run("svc device grant", device_grant)
+
+    def no_leak():
+        before = k.call("pages")["free_pages"]
+        running("demo")
+        svc("trial demo /svct/crash.elf 3000")
+        wait_for("demo", lambda d: "trial" not in d, "trial failed")
+        svc("trial demo /svct/hang.elf 300")
+        wait_for("demo", lambda d: "trial" not in d, "watchdog")
+        svc("stop demo")
+        time.sleep(0.3)
+        assert k.call("pages")["free_pages"] == before, "pages leaked"
+        return "pages stable"
+    report.run("svc no page leak", no_leak)
+
+
+def svc_persistence(report):
+    def fn():
+        with tempfile.TemporaryDirectory() as tmp:
+            image = os.path.join(tmp, "disk.img")
+            make_disk(image, ["svc_commit_approval=none"])
+            with Kemos("q35-fs", image) as k:
+                for cmd in ("mkdir /svct", "cp /bin/svcdemo /svct/ok.elf",
+                            "cp /bin/svcdemo /svct/crash.elf",
+                            "svc add keep /svct/ok.elf",
+                            "svc add idle /svct/ok.elf",
+                            "svc trial idle /svct/crash.elf 3000",
+                            "svc enable keep"):
+                    check_doc(k.call(cmd), True)
+            with Kemos("q35-fs", image) as k:
+                doc = k.call("svc list")
+                check_doc(doc, True)
+                by_name = {s["name"]: s for s in doc["services"]}
+                assert set(by_name) == {"keep", "idle"}, doc
+                keep, idle = by_name["keep"], by_name["idle"]
+                assert keep["enabled"] and keep["state"] == "committed" \
+                    and keep["committed"] == "/svct/ok.elf", keep
+                assert not idle["enabled"] and idle["state"] == "stopped", idle
+                time.sleep(0.5)
+                check_doc(k.call("svc status keep"), True,
+                          {"state": "committed"})
+            return str(keep)
+    report.run("svc state survives reboot", fn)
+
+
 def make_disk(path, config):
     subprocess.run([sys.executable,
                     os.path.join(ROOT, "scripts", "make_disk.py"), path]
@@ -976,11 +1245,13 @@ def main():
             meta_check(k, report)
             kill_checks(k, report, args.machine)
             udrv_checks(k, report, args.machine)
+            svc_checks(k, report, args.machine)
             protocol_checks(k, report, args.machine)
     except (StartError, KemosError) as e:
         sys.exit("error: %s" % e)
     if args.machine == "q35-fs":
         ai_config_boots(report, mock_url, args.internet)
+        svc_persistence(report)
     mock.shutdown()
     if args.machine == "pc":
         stack_overflow_check(report)
