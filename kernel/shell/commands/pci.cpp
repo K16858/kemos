@@ -11,7 +11,8 @@ const char* BarKind(const PciBar& bar) {
 }
 
 Status CmdLspci(const char* args, Output& out) {
-  if (args[0] != '\0' && !StrEq(args, "-v")) {
+  const bool verbose = StrEq(args, "-v");
+  if (!verbose && args[0] != '\0') {
     return UsageError();
   }
 
@@ -29,6 +30,10 @@ Status CmdLspci(const char* args, Output& out) {
     out.Uint("subclass", d.subclass);
     out.Uint("prog_if", d.prog_if);
     out.Uint("revision", d.revision);
+    if (!verbose) {
+      out.EndObject();
+      continue;
+    }
     out.Uint("header_type", d.header_type);
     out.Uint("irq_line", d.interrupt_line);
     out.Uint("irq_pin", d.interrupt_pin);
