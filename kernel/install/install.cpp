@@ -132,9 +132,10 @@ bool CollectImages() {
 
 bool CopyImage(FatVolume* vol, const Image& image) {
   FatEntry entry;
+  FatCursor cursor = {};
   uint32_t done;
   return FatCreate(vol, image.path, false, &entry) == FsError::kOk &&
-         FatWrite(vol, &entry, 0, image.data, image.size, &done) ==
+         FatWrite(vol, &entry, &cursor, 0, image.data, image.size, &done) ==
              FsError::kOk &&
          done == image.size;
 }
@@ -145,9 +146,10 @@ bool ReplaceImage(FatVolume* vol, const Image& image) {
   if (found == FsError::kNotFound) {
     return CopyImage(vol, image);
   }
+  FatCursor cursor = {};
   uint32_t done;
   return found == FsError::kOk && !FatIsDir(entry) &&
-         FatWrite(vol, &entry, 0, image.data, image.size, &done) ==
+         FatWrite(vol, &entry, &cursor, 0, image.data, image.size, &done) ==
              FsError::kOk &&
          done == image.size && FatTruncate(vol, &entry, image.size) ==
                                    FsError::kOk;
@@ -168,11 +170,12 @@ bool VerifyImage(FatVolume* vol, const Image& image) {
       entry.size != image.size) {
     return false;
   }
+  FatCursor cursor = {};
   for (uint32_t off = 0; off < image.size; off += kCompareChunk) {
     uint32_t done;
     const uint32_t n = image.size - off < kCompareChunk ? image.size - off
                                                         : kCompareChunk;
-    if (FatRead(vol, entry, off, g_compare, n, &done) != FsError::kOk ||
+    if (FatRead(vol, entry, &cursor, off, g_compare, n, &done) != FsError::kOk ||
         done != n || memcmp(g_compare, image.data + off, n) != 0) {
       return false;
     }
@@ -216,11 +219,12 @@ const char* CheckTarget(BlockDevice* disk, ErrorKind* kind) {
 
 const char* WriteConfig(FatVolume* vol, const char* config) {
   FatEntry entry;
+  FatCursor cursor = {};
   uint32_t done;
   const uint32_t size = static_cast<uint32_t>(strlen(config));
   if (MakeDir(vol, "/etc") != FsError::kOk ||
       FatCreate(vol, kConfigPath, false, &entry) != FsError::kOk ||
-      FatWrite(vol, &entry, 0, config, size, &done) != FsError::kOk ||
+      FatWrite(vol, &entry, &cursor, 0, config, size, &done) != FsError::kOk ||
       done != size) {
     return "config write failed";
   }

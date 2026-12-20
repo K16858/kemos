@@ -27,6 +27,7 @@ struct FatVolume {
   uint32_t free_count;
   uint32_t next_free;
   bool fsinfo_dirty;
+  uint32_t chain_epoch;  // bumped whenever clusters are freed
   char label[12];
 
   uint8_t* fat_buf;  // cached FAT sector
@@ -193,6 +194,7 @@ FsError AllocCluster(FatVolume* v, uint32_t prev, uint32_t* out) {
 }
 
 FsError FreeChain(FatVolume* v, uint32_t cluster) {
+  ++v->chain_epoch;
   for (uint32_t steps = 0; ValidCluster(v, cluster); ++steps) {
     uint32_t next;
     if (steps > v->cluster_count || !FatGet(v, cluster, &next)) {
@@ -548,17 +550,16 @@ FsError StoreEntry(FatVolume* v, FatEntry* e) {
 
 // --- file data ---------------------------------------------------------
 
-FsError ClusterIo(FatVolume* v, uint32_t cluster, uint32_t off, uint8_t* buf,
-                  uint32_t len, bool write) {
+// Moves len bytes between buf and the byte offset `off` from the start of
+// `cluster`, which may span any number of physically adjacent clusters.
+FsError RunIo(FatVolume* v, uint32_t cluster, uint32_t off, uint8_t* buf,
+              uint32_t len, bool write) {
   const uint64_t base = ClusterLba(v, cluster);
   while (len > 0) {
     const uint32_t sec = off / v->ss;
     const uint32_t so = off % v->ss;
     if (so == 0 && len >= v->ss) {
-      uint32_t run = len / v->ss;
-      if (run > v->spc - sec) {
-        run = v->spc - sec;
-      }
+      const uint32_t run = len / v->ss;
       const bool ok = write ? WriteSectors(v, base + sec, run, buf)
                             : ReadSectors(v, base + sec, run, buf);
       if (!ok) {
@@ -591,14 +592,24 @@ FsError ClusterIo(FatVolume* v, uint32_t cluster, uint32_t off, uint8_t* buf,
   return FsError::kOk;
 }
 
+void SetCursor(const FatVolume* v, FatCursor* cursor, uint32_t index,
+               uint32_t cluster) {
+  *cursor = {index, cluster, v->chain_epoch};
+}
+
 // Finds the cluster holding byte `off` of the file, extending the chain when
 // `extend` is set. *cluster is 0 past the end of the chain.
-FsError SeekCluster(FatVolume* v, FatEntry* e, uint64_t off, bool extend,
-                    uint32_t* cluster) {
+FsError SeekCluster(FatVolume* v, FatEntry* e, FatCursor* cursor, uint64_t off,
+                    bool extend, uint32_t* cluster) {
   const uint32_t csize = v->spc * v->ss;
-  uint32_t index = static_cast<uint32_t>(off / csize);
+  const uint32_t target = static_cast<uint32_t>(off / csize);
   uint32_t cur = e->first_cluster;
-  if (cur == 0) {
+  uint32_t index = 0;
+  if (cursor->cluster != 0 && cursor->epoch == v->chain_epoch &&
+      cursor->index <= target) {
+    cur = cursor->cluster;
+    index = cursor->index;
+  } else if (cur == 0) {
     if (!extend) {
       *cluster = 0;
       return FsError::kOk;
@@ -609,7 +620,7 @@ FsError SeekCluster(FatVolume* v, FatEntry* e, uint64_t off, bool extend,
     }
     e->first_cluster = cur;
   }
-  for (; index > 0; --index) {
+  for (; index < target; ++index) {
     uint32_t next;
     if (!ValidCluster(v, cur) || !FatGet(v, cur, &next)) {
       return FsError::kIo;
@@ -627,7 +638,11 @@ FsError SeekCluster(FatVolume* v, FatEntry* e, uint64_t off, bool extend,
     cur = next;
   }
   *cluster = cur;
-  return ValidCluster(v, cur) ? FsError::kOk : FsError::kIo;
+  if (!ValidCluster(v, cur)) {
+    return FsError::kIo;
+  }
+  SetCursor(v, cursor, target, cur);
+  return FsError::kOk;
 }
 
 FsError NextDataCluster(FatVolume* v, uint32_t cur, bool extend,
@@ -644,44 +659,64 @@ FsError NextDataCluster(FatVolume* v, uint32_t cur, bool extend,
   return ValidCluster(v, *next) ? FsError::kOk : FsError::kIo;
 }
 
-FsError WriteData(FatVolume* v, FatEntry* e, uint64_t off, const uint8_t* buf,
-                  uint32_t n, uint32_t* done) {
+// Transfers n bytes at `off` with one device command per run of adjacent
+// clusters. Writing extends the chain and the file size. *done counts the
+// bytes moved even when an error is returned.
+FsError FileIo(FatVolume* v, FatEntry* e, FatCursor* cursor, uint64_t off,
+               uint8_t* buf, uint32_t n, uint32_t* done, bool write) {
   if (n == 0) {
     return FsError::kOk;
   }
   const uint32_t csize = v->spc * v->ss;
   uint32_t cluster;
-  FsError r = SeekCluster(v, e, off, true, &cluster);
+  FsError r = SeekCluster(v, e, cursor, off, write, &cluster);
+  if (r == FsError::kOk && cluster == 0) {
+    r = FsError::kIo;
+  }
+  uint32_t index = static_cast<uint32_t>(off / csize);
   uint32_t o = static_cast<uint32_t>(off % csize);
   while (r == FsError::kOk && *done < n) {
-    uint32_t len = csize - o;
-    if (len > n - *done) {
-      len = n - *done;
+    const uint32_t want = n - *done;
+    uint32_t bytes = csize - o;
+    uint32_t last = cluster;
+    uint32_t next = 0;
+    FsError ext = FsError::kOk;
+    while (bytes < want) {
+      ext = NextDataCluster(v, last, write, &next);
+      if (ext != FsError::kOk || next != last + 1) {
+        break;
+      }
+      last = next;
+      bytes += csize;
     }
-    r = ClusterIo(v, cluster, o, const_cast<uint8_t*>(buf + *done), len, true);
+    const uint32_t len = bytes < want ? bytes : want;
+    r = RunIo(v, cluster, o, buf + *done, len, write);
     if (r != FsError::kOk) {
       break;
     }
     *done += len;
-    if (off + *done > e->size) {
+    if (write && off + *done > e->size) {
       e->size = static_cast<uint32_t>(off + *done);
     }
+    index += (o + len - 1) / csize;
+    SetCursor(v, cursor, index, last);
+    r = ext;
+    cluster = next;
+    ++index;
     o = 0;
-    if (*done < n) {
-      r = NextDataCluster(v, cluster, true, &cluster);
-    }
   }
   return r;
 }
 
-FsError WriteZeros(FatVolume* v, FatEntry* e, uint32_t from, uint32_t to) {
+FsError WriteZeros(FatVolume* v, FatEntry* e, FatCursor* cursor, uint32_t from,
+                   uint32_t to) {
   while (from < to) {
     uint32_t n = to - from;
-    if (n > v->ss) {
-      n = v->ss;
+    if (n > v->spc * v->ss) {
+      n = v->spc * v->ss;
     }
     uint32_t done = 0;
-    const FsError r = WriteData(v, e, from, v->zero_buf, n, &done);
+    const FsError r = FileIo(v, e, cursor, from, v->zero_buf, n, &done, true);
     if (r != FsError::kOk) {
       return r;
     }
@@ -1020,8 +1055,8 @@ FsError FatLookup(FatVolume* vol, const char* path, FatEntry* out) {
   }
 }
 
-FsError FatRead(FatVolume* vol, const FatEntry& file, uint64_t off, void* buf,
-                uint32_t n, uint32_t* done) {
+FsError FatRead(FatVolume* vol, const FatEntry& file, FatCursor* cursor,
+                uint64_t off, void* buf, uint32_t n, uint32_t* done) {
   *done = 0;
   if (FatIsDir(file)) {
     return FsError::kIsDir;
@@ -1032,35 +1067,13 @@ FsError FatRead(FatVolume* vol, const FatEntry& file, uint64_t off, void* buf,
   if (n > file.size - off) {
     n = static_cast<uint32_t>(file.size - off);
   }
-  const uint32_t csize = vol->spc * vol->ss;
   FatEntry tmp = file;
-  uint32_t cluster;
-  FsError r = SeekCluster(vol, &tmp, off, false, &cluster);
-  if (r == FsError::kOk && cluster == 0) {
-    r = FsError::kIo;
-  }
-  uint32_t o = static_cast<uint32_t>(off % csize);
-  uint8_t* dst = static_cast<uint8_t*>(buf);
-  while (r == FsError::kOk && *done < n) {
-    uint32_t len = csize - o;
-    if (len > n - *done) {
-      len = n - *done;
-    }
-    r = ClusterIo(vol, cluster, o, dst + *done, len, false);
-    if (r != FsError::kOk) {
-      break;
-    }
-    *done += len;
-    o = 0;
-    if (*done < n) {
-      r = NextDataCluster(vol, cluster, false, &cluster);
-    }
-  }
-  return r;
+  return FileIo(vol, &tmp, cursor, off, static_cast<uint8_t*>(buf), n, done,
+                false);
 }
 
-FsError FatWrite(FatVolume* vol, FatEntry* file, uint64_t off, const void* buf,
-                 uint32_t n, uint32_t* done) {
+FsError FatWrite(FatVolume* vol, FatEntry* file, FatCursor* cursor,
+                 uint64_t off, const void* buf, uint32_t n, uint32_t* done) {
   *done = 0;
   if (FatIsDir(*file)) {
     return FsError::kIsDir;
@@ -1070,10 +1083,12 @@ FsError FatWrite(FatVolume* vol, FatEntry* file, uint64_t off, const void* buf,
   }
   FsError r = FsError::kOk;
   if (off > file->size) {
-    r = WriteZeros(vol, file, file->size, static_cast<uint32_t>(off));
+    r = WriteZeros(vol, file, cursor, file->size, static_cast<uint32_t>(off));
   }
   if (r == FsError::kOk) {
-    r = WriteData(vol, file, off, static_cast<const uint8_t*>(buf), n, done);
+    r = FileIo(vol, file, cursor, off,
+               const_cast<uint8_t*>(static_cast<const uint8_t*>(buf)), n, done,
+               true);
   }
   const FsError s = StoreEntry(vol, file);
   const FsError f = FlushFsInfo(vol);
@@ -1088,15 +1103,16 @@ FsError FatTruncate(FatVolume* vol, FatEntry* file, uint32_t size) {
     return FsError::kIsDir;
   }
   FsError r = FsError::kOk;
+  FatCursor cursor = {};
   if (size > file->size) {
-    r = WriteZeros(vol, file, file->size, size);
+    r = WriteZeros(vol, file, &cursor, file->size, size);
   } else if (size < file->size) {
     if (size == 0) {
       r = FreeChain(vol, file->first_cluster);
       file->first_cluster = 0;
     } else {
       uint32_t keep;
-      r = SeekCluster(vol, file, size - 1, false, &keep);
+      r = SeekCluster(vol, file, &cursor, size - 1, false, &keep);
       uint32_t next;
       if (r == FsError::kOk && keep != 0 && FatGet(vol, keep, &next)) {
         if (!IsEndOfChain(next)) {

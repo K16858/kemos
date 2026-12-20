@@ -26,8 +26,9 @@ struct File {
   Mount* mount;
   uint32_t flags;
   FatEntry entry;
+  FatCursor cursor;
   uint64_t pos;
-  FatDirLoc cursor;  // directory handles
+  FatDirLoc dir_cursor;  // directory handles
 };
 
 Mutex g_lock;
@@ -284,7 +285,8 @@ FsError OpenLocked(const char* path, uint32_t flags, int* fd) {
   f->mount = r.mount;
   f->flags = flags;
   f->pos = 0;
-  f->cursor = FatDirBegin(f->entry);
+  f->cursor = {};
+  f->dir_cursor = FatDirBegin(f->entry);
   *fd = static_cast<int>(f - g_files);
   return FsError::kOk;
 }
@@ -447,7 +449,8 @@ FsError VfsRead(int fd, void* buf, uint32_t n, uint32_t* done) {
   if (f == nullptr || (f->flags & kVfsRead) == 0) {
     return FsError::kInvalid;
   }
-  const FsError e = FatRead(f->mount->vol, f->entry, f->pos, buf, n, done);
+  const FsError e = FatRead(f->mount->vol, f->entry, &f->cursor, f->pos, buf,
+                            n, done);
   f->pos += *done;
   return e;
 }
@@ -462,7 +465,8 @@ FsError VfsWrite(int fd, const void* buf, uint32_t n, uint32_t* done) {
   if ((f->flags & kVfsAppend) != 0) {
     f->pos = f->entry.size;
   }
-  const FsError e = FatWrite(f->mount->vol, &f->entry, f->pos, buf, n, done);
+  const FsError e = FatWrite(f->mount->vol, &f->entry, &f->cursor, f->pos, buf,
+                             n, done);
   f->pos += *done;
   return e;
 }
@@ -511,7 +515,7 @@ FsError VfsReadDir(int fd, VfsDirEntry* out, bool* got) {
     return FsError::kNotDir;
   }
   FatEntry entry;
-  const int r = FatReadDir(f->mount->vol, &f->cursor, &entry);
+  const int r = FatReadDir(f->mount->vol, &f->dir_cursor, &entry);
   if (r < 0) {
     return FsError::kIo;
   }

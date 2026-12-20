@@ -41,6 +41,15 @@ struct FatEntry {
   uint8_t slots;
 };
 
+// Remembers the cluster at a file position so that sequential access does not
+// walk the chain from the start. Zero-initialized means "no position"; it is
+// ignored after any cluster has been freed on the volume.
+struct FatCursor {
+  uint32_t index;  // cluster index within the file
+  uint32_t cluster;
+  uint32_t epoch;
+};
+
 struct FatInfo {
   char label[12];
   uint32_t cluster_bytes;
@@ -66,12 +75,12 @@ FatDirLoc FatDirBegin(const FatEntry& dir);
 int FatReadDir(FatVolume* vol, FatDirLoc* cursor, FatEntry* out);
 
 // Reads up to n bytes at off (short reads happen only at end of file).
-FsError FatRead(FatVolume* vol, const FatEntry& file, uint64_t off, void* buf,
-                uint32_t n, uint32_t* done);
+FsError FatRead(FatVolume* vol, const FatEntry& file, FatCursor* cursor,
+                uint64_t off, void* buf, uint32_t n, uint32_t* done);
 // Writes at off, growing the file (a gap past the end reads as zeros).
 // *done is the number of bytes written even when an error is returned.
-FsError FatWrite(FatVolume* vol, FatEntry* file, uint64_t off, const void* buf,
-                 uint32_t n, uint32_t* done);
+FsError FatWrite(FatVolume* vol, FatEntry* file, FatCursor* cursor,
+                 uint64_t off, const void* buf, uint32_t n, uint32_t* done);
 // Shrinks or zero-extends the file to `size` bytes.
 FsError FatTruncate(FatVolume* vol, FatEntry* file, uint32_t size);
 
