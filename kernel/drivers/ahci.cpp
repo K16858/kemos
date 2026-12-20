@@ -1,6 +1,7 @@
 #include "drivers/ahci.hpp"
 
 #include <cstdint>
+#include <cstring>
 
 #include "block/block.hpp"
 #include "interrupt/timer.hpp"
@@ -60,7 +61,7 @@ constexpr uint32_t kCommandListOffset = 0;
 constexpr uint32_t kFisOffset = 1024;
 constexpr uint32_t kCommandTableOffset = 2048;
 constexpr uint32_t kPrdtOffset = 128;
-constexpr uint32_t kMaxPrdt = 2;
+constexpr uint32_t kMaxPrdt = 16;
 constexpr uint32_t kMaxTransfer = kMaxPrdt * kPageSize;
 
 constexpr uint32_t kStopTimeoutMs = 500;
@@ -209,8 +210,21 @@ bool Execute(Disk* d, uint8_t command, uint64_t lba, uint32_t sectors,
   return true;
 }
 
-// Data moves through two driver-owned bounce pages, so callers may pass any
-// buffer; larger requests are split into chunks of at most two pages.
+// Copies between buf and the bounce pages, which are not contiguous.
+void CopyBounce(Disk* d, uint8_t* buf, uint32_t bytes, bool to_bounce) {
+  for (uint32_t off = 0; off < bytes; off += kPageSize) {
+    const uint32_t len = bytes - off < kPageSize ? bytes - off : kPageSize;
+    uint8_t* page = d->data_virt[off / kPageSize];
+    if (to_bounce) {
+      memcpy(page, buf + off, len);
+    } else {
+      memcpy(buf + off, page, len);
+    }
+  }
+}
+
+// Data moves through driver-owned bounce pages, so callers may pass any
+// buffer; larger requests are split into chunks of at most kMaxTransfer.
 bool Transfer(Disk* d, uint64_t lba, uint32_t count, uint8_t* buf,
               bool write) {
   const uint32_t ss = d->device.sector_size;
@@ -222,18 +236,14 @@ bool Transfer(Disk* d, uint64_t lba, uint32_t count, uint8_t* buf,
     const uint32_t n = count < max_sectors ? count : max_sectors;
     const uint32_t bytes = n * ss;
     if (write) {
-      for (uint32_t i = 0; i < bytes; ++i) {
-        d->data_virt[i / kPageSize][i % kPageSize] = buf[i];
-      }
+      CopyBounce(d, buf, bytes, true);
     }
     if (!Execute(d, write ? kAtaWriteDmaExt : kAtaReadDmaExt, lba, n, bytes,
                  write)) {
       return false;
     }
     if (!write) {
-      for (uint32_t i = 0; i < bytes; ++i) {
-        buf[i] = d->data_virt[i / kPageSize][i % kPageSize];
-      }
+      CopyBounce(d, buf, bytes, false);
     }
     lba += n;
     count -= n;

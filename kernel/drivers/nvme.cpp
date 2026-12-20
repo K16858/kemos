@@ -41,7 +41,8 @@ constexpr uint32_t kAdminQueueSize = 16;
 constexpr uint32_t kIoQueueSize = 64;
 constexpr uint32_t kSqeSize = 64;
 constexpr uint32_t kCqeSize = 16;
-constexpr uint32_t kMaxTransfer = 2 * kPageSize;
+constexpr uint32_t kBouncePages = 16;
+constexpr uint32_t kMaxTransfer = kBouncePages * kPageSize;
 
 struct Command {
   uint32_t dw[16];
@@ -67,8 +68,9 @@ struct Controller {
   Queue io;
   uint32_t nsid;
   uint32_t max_transfer;
-  unsigned long long data_phys[2];
-  uint8_t* data_virt[2];
+  unsigned long long data_phys[kBouncePages];
+  uint8_t* data_virt[kBouncePages];
+  unsigned long long prp_list_phys;  // addresses of data pages 1 and up
   char name[8];
   char model[41];
   BlockDevice device;
@@ -192,7 +194,9 @@ bool Identify(Controller* c, uint32_t cns, uint32_t nsid,
 
 bool DoTransfer(Controller* c, uint64_t lba, uint32_t sectors, bool write) {
   const uint32_t bytes = sectors * c->device.sector_size;
-  const unsigned long long prp2 = bytes > kPageSize ? c->data_phys[1] : 0;
+  const unsigned long long prp2 = bytes <= kPageSize ? 0
+                                  : bytes <= 2 * kPageSize ? c->data_phys[1]
+                                                           : c->prp_list_phys;
   Command cmd = MakeCommand(write ? kIoWrite : kIoRead, c->nsid,
                             c->data_phys[0], prp2);
   cmd.dw[10] = static_cast<uint32_t>(lba);
@@ -201,8 +205,21 @@ bool DoTransfer(Controller* c, uint64_t lba, uint32_t sectors, bool write) {
   return Execute(c, &c->io, &cmd) == 0;
 }
 
-// Data moves through two driver-owned bounce pages, so callers may pass any
-// buffer; larger requests are split into chunks of at most two pages.
+// Copies between buf and the bounce pages, which are not contiguous.
+void CopyBounce(Controller* c, uint8_t* buf, uint32_t bytes, bool to_bounce) {
+  for (uint32_t off = 0; off < bytes; off += kPageSize) {
+    const uint32_t len = bytes - off < kPageSize ? bytes - off : kPageSize;
+    uint8_t* page = c->data_virt[off / kPageSize];
+    if (to_bounce) {
+      memcpy(page, buf + off, len);
+    } else {
+      memcpy(buf + off, page, len);
+    }
+  }
+}
+
+// Data moves through driver-owned bounce pages, so callers may pass any
+// buffer; larger requests are split into chunks of at most max_transfer.
 bool Transfer(Controller* c, uint64_t lba, uint32_t count, uint8_t* buf, bool write) {
   const uint32_t ss = c->device.sector_size;
   if (lba >= c->device.sector_count || count > c->device.sector_count - lba) {
@@ -213,17 +230,13 @@ bool Transfer(Controller* c, uint64_t lba, uint32_t count, uint8_t* buf, bool wr
     const uint32_t n = count < max_sectors ? count : max_sectors;
     const uint32_t bytes = n * ss;
     if (write) {
-      for (uint32_t i = 0; i < bytes; ++i) {
-        c->data_virt[i / kPageSize][i % kPageSize] = buf[i];
-      }
+      CopyBounce(c, buf, bytes, true);
     }
     if (!DoTransfer(c, lba, n, write)) {
       return false;
     }
     if (!write) {
-      for (uint32_t i = 0; i < bytes; ++i) {
-        buf[i] = c->data_virt[i / kPageSize][i % kPageSize];
-      }
+      CopyBounce(c, buf, bytes, false);
     }
     lba += n;
     count -= n;
@@ -334,14 +347,23 @@ bool InitController(const PciDevice* dev, Controller* c) {
 
   volatile uint32_t* idv;
   const unsigned long long id_phys = AllocZeroedPage(&idv);
-  c->data_phys[0] = AllocZeroedPage(nullptr);
-  c->data_phys[1] = AllocZeroedPage(nullptr);
-  if (id_phys == 0 || c->data_phys[0] == 0 || c->data_phys[1] == 0) {
+  volatile uint32_t* prp_list;
+  c->prp_list_phys = AllocZeroedPage(&prp_list);
+  bool bounce_ok = id_phys != 0 && c->prp_list_phys != 0;
+  for (uint32_t i = 0; bounce_ok && i < kBouncePages; ++i) {
+    c->data_phys[i] = AllocZeroedPage(nullptr);
+    bounce_ok = c->data_phys[i] != 0;
+    if (bounce_ok) {
+      c->data_virt[i] = static_cast<uint8_t*>(PhysToVirt(c->data_phys[i]));
+    }
+  }
+  if (!bounce_ok) {
     printk("nvme: out of memory\n");
     return false;
   }
-  c->data_virt[0] = static_cast<uint8_t*>(PhysToVirt(c->data_phys[0]));
-  c->data_virt[1] = static_cast<uint8_t*>(PhysToVirt(c->data_phys[1]));
+  for (uint32_t i = 1; i < kBouncePages; ++i) {
+    reinterpret_cast<volatile uint64_t*>(prp_list)[i - 1] = c->data_phys[i];
+  }
   const uint8_t* id = static_cast<const uint8_t*>(PhysToVirt(id_phys));
 
   if (!Identify(c, 1, 0, id_phys)) {
