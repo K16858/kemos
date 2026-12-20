@@ -65,6 +65,13 @@ struct FadtInfo {
   bool pm_timer_32bit;
   uint8_t century_register;
   uint32_t flags;
+  uint64_t dsdt;
+  uint32_t pm1a_cnt_port;
+  uint32_t pm1b_cnt_port;
+  bool reset_supported;
+  uint8_t reset_space;
+  uint64_t reset_address;
+  uint8_t reset_value;
 };
 
 bool InitializeAcpi(uint64_t rsdp_phys);

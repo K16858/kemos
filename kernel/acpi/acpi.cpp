@@ -91,7 +91,12 @@ struct __attribute__((packed)) GenericAddress {
 
 struct __attribute__((packed)) Fadt {
   SdtHeader header;
-  uint8_t reserved1[40];
+  uint32_t firmware_ctrl;
+  uint32_t dsdt;
+  uint8_t reserved0[20];
+  uint32_t pm1a_cnt_blk;
+  uint32_t pm1b_cnt_blk;
+  uint8_t reserved1[4];
   uint32_t pm_tmr_blk;
   uint8_t reserved2[11];
   uint8_t pm_tmr_len;
@@ -100,16 +105,30 @@ struct __attribute__((packed)) Fadt {
   uint16_t boot_flags;
   uint8_t reserved4;
   uint32_t flags;
-  uint8_t reserved5[92];
+  GenericAddress reset_reg;
+  uint8_t reset_value;
+  uint8_t reserved5[3];
+  uint64_t x_firmware_ctrl;
+  uint64_t x_dsdt;
+  uint8_t reserved6[24];
+  GenericAddress x_pm1a_cnt_blk;
+  GenericAddress x_pm1b_cnt_blk;
+  uint8_t reserved7[12];
   GenericAddress x_pm_tmr_blk;
 };
 
 static_assert(sizeof(Rsdp) == 36);
 static_assert(sizeof(SdtHeader) == 36);
+static_assert(__builtin_offsetof(Fadt, dsdt) == 40);
+static_assert(__builtin_offsetof(Fadt, pm1a_cnt_blk) == 64);
 static_assert(__builtin_offsetof(Fadt, pm_tmr_blk) == 76);
 static_assert(__builtin_offsetof(Fadt, pm_tmr_len) == 91);
 static_assert(__builtin_offsetof(Fadt, century) == 108);
 static_assert(__builtin_offsetof(Fadt, flags) == 112);
+static_assert(__builtin_offsetof(Fadt, reset_reg) == 116);
+static_assert(__builtin_offsetof(Fadt, reset_value) == 128);
+static_assert(__builtin_offsetof(Fadt, x_dsdt) == 140);
+static_assert(__builtin_offsetof(Fadt, x_pm1a_cnt_blk) == 172);
 static_assert(sizeof(Fadt) == 220);
 static_assert(__builtin_offsetof(Fadt, x_pm_tmr_blk) == 208);
 
@@ -118,6 +137,7 @@ constexpr uint8_t kMadtIoApic = 1;
 constexpr uint8_t kMadtIntOverride = 2;
 constexpr uint8_t kMadtLocalApicOverride = 5;
 constexpr uint32_t kFadtTmrValExt = 1u << 8;
+constexpr uint32_t kFadtResetRegSup = 1u << 10;
 constexpr uint8_t kSpaceSystemIo = 1;
 
 AcpiTableInfo g_tables[kMaxAcpiTables];
@@ -243,6 +263,27 @@ void ParseFadt(const SdtHeader* header) {
       fadt->x_pm_tmr_blk.space_id == kSpaceSystemIo &&
       fadt->x_pm_tmr_blk.address != 0) {
     g_fadt.pm_timer_port = static_cast<uint32_t>(fadt->x_pm_tmr_blk.address);
+  }
+  g_fadt.dsdt = fadt->dsdt;
+  g_fadt.pm1a_cnt_port = fadt->pm1a_cnt_blk;
+  g_fadt.pm1b_cnt_port = fadt->pm1b_cnt_blk;
+  g_fadt.reset_supported = false;
+  if (header->length >= sizeof(Fadt)) {
+    if (fadt->x_dsdt != 0) {
+      g_fadt.dsdt = fadt->x_dsdt;
+    }
+    if (fadt->x_pm1a_cnt_blk.space_id == kSpaceSystemIo &&
+        fadt->x_pm1a_cnt_blk.address != 0) {
+      g_fadt.pm1a_cnt_port = static_cast<uint32_t>(fadt->x_pm1a_cnt_blk.address);
+    }
+    if (fadt->x_pm1b_cnt_blk.space_id == kSpaceSystemIo &&
+        fadt->x_pm1b_cnt_blk.address != 0) {
+      g_fadt.pm1b_cnt_port = static_cast<uint32_t>(fadt->x_pm1b_cnt_blk.address);
+    }
+    g_fadt.reset_supported = (fadt->flags & kFadtResetRegSup) != 0;
+    g_fadt.reset_space = fadt->reset_reg.space_id;
+    g_fadt.reset_address = fadt->reset_reg.address;
+    g_fadt.reset_value = fadt->reset_value;
   }
 }
 

@@ -60,6 +60,7 @@ extern const CommandTable kJsonCommands;
 extern const CommandTable kConfigCommands;
 extern const CommandTable kSvcCommands;
 extern const CommandTable kInputCommands;
+extern const CommandTable kPowerCommands;
 
 size_t CommandCount();
 const Command& CommandAt(size_t index);
