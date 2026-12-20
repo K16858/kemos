@@ -149,6 +149,7 @@ void DevicePollMain(void* /*arg*/) {
   PrintLiveBanner();
   InitializeShell(&console);
   SvcInit();
+  ShellShowFirstPrompt();
 
   TaskCreate("devpoll", DevicePollMain, nullptr);
   StartDhcp();

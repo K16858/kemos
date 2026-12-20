@@ -5,6 +5,8 @@
 #include "graphics/console.hpp"
 
 void InitializeShell(Console* console);
+// Prints the first prompt once every boot step has printed its lines.
+void ShellShowFirstPrompt();
 // IRQハンドラから呼べる。シェルタスクを入力待ちから起こす
 void ShellWake();
 // 1行入力されるまで待つ(タスク文脈)。シェルとユーザプロセスのread(0)が共用する

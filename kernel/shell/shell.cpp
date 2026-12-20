@@ -309,8 +309,11 @@ void ShellClearScreen() {
 
 void InitializeShell(Console* console) {
   InitializeReadLine(console);
-  PrintPrompt();
   TaskCreate("shell", ShellMain, nullptr);
+}
+
+void ShellShowFirstPrompt() {
+  PrintPrompt();
 }
 
 void ShellReadLine(char* line, size_t max) {
