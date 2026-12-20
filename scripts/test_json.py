@@ -168,7 +168,7 @@ CASES = [
     ("kill zz", False),
     ("kill 99", False),
     ("progs", True),
-    ("run hello a b", True),
+    ("run hello a b", True, {"exit_code": 0}),
     ("run fault", True),
     ("run fault ptr", True),
     ("run sleeper", True),
