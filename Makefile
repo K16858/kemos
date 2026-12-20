@@ -43,6 +43,18 @@ KERNEL_SRCS := $(filter-out $(FONT_DATA_CPP),$(shell find $(KERNEL_DIR) -name '*
 KERNEL_ASM_SRCS := $(shell find $(KERNEL_DIR) -name '*.asm')
 KERNEL_OBJS := $(KERNEL_SRCS:.cpp=.o) $(KERNEL_ASM_SRCS:.asm=.o)
 
+BEARSSL_DIR := $(PROJECT_ROOT)/third_party/bearssl
+BEARSSL_BUILD := $(PROJECT_ROOT)/build/bearssl
+BEARSSL_SRCS := $(shell find $(BEARSSL_DIR)/src -name '*.c')
+BEARSSL_OBJS := $(patsubst $(BEARSSL_DIR)/src/%.c,$(BEARSSL_BUILD)/%.o,$(BEARSSL_SRCS))
+BEARSSL_LIB := $(BEARSSL_BUILD)/libbearssl.a
+BEARSSL_CFLAGS := --target=x86_64-elf -O2 -w -std=c99 -ffreestanding \
+	-mcmodel=kernel -mno-red-zone -mgeneral-regs-only -fno-stack-protector \
+	-I$(BEARSSL_DIR)/inc -I$(BEARSSL_DIR)/src -MMD -MP \
+	-DBR_USE_URANDOM=0 -DBR_USE_GETENTROPY=0 -DBR_USE_WIN32_RAND=0 \
+	-DBR_USE_UNIX_TIME=0 -DBR_USE_WIN32_TIME=0 -DBR_RDRAND=0 \
+	-DBR_AES_X86NI=0 -DBR_SSE2=0 -DBR_POWER8=0
+
 # === デフォルトターゲット ===
 all: build
 
@@ -99,6 +111,15 @@ $(KERNEL_DIR)/%.o: $(KERNEL_DIR)/%.cpp Makefile devenv/buildenv.sh
 	@bash -c "source devenv/buildenv.sh && \
 		clang++ \$$CPPFLAGS $(KERNEL_CXXFLAGS) -c $< -o $@"
 
+$(BEARSSL_BUILD)/%.o: $(BEARSSL_DIR)/src/%.c Makefile devenv/buildenv.sh
+	@mkdir -p $(dir $@)
+	@bash -c "source devenv/buildenv.sh && \
+		clang \$$CPPFLAGS $(BEARSSL_CFLAGS) -c $< -o $@"
+
+$(BEARSSL_LIB): $(BEARSSL_OBJS)
+	@rm -f $@
+	@llvm-ar rcs $@ $^
+
 $(KERNEL_DIR)/%.o: $(KERNEL_DIR)/%.asm Makefile
 	@nasm -f elf64 -I $(USER_BUILD)/ -o $@ $<
 
@@ -120,11 +141,11 @@ $(USER_BUILD)/%.elf: $(USER_BUILD)/%.o $(USER_LIB_OBJS) $(USER_DIR)/user.ld
 
 user: $(USER_ELFS)
 
-$(KERNEL_ELF): $(KERNEL_OBJS) $(KERNEL_DIR)/kernel.ld devenv/buildenv.sh
+$(KERNEL_ELF): $(KERNEL_OBJS) $(BEARSSL_LIB) $(KERNEL_DIR)/kernel.ld devenv/buildenv.sh
 	@echo "[BUILD] Linking kernel..."
 	@bash -c "source devenv/buildenv.sh && \
 		ld.lld \$$LDFLAGS -T $(KERNEL_DIR)/kernel.ld -z norelro \
-		--static -o $(PROJECT_ROOT)/$(KERNEL_ELF) $(KERNEL_OBJS)" || \
+		--static -o $(PROJECT_ROOT)/$(KERNEL_ELF) $(KERNEL_OBJS) $(BEARSSL_LIB)" || \
 		(echo "[ERROR] Kernel build failed"; exit 1)
 	@ls -lh $(KERNEL_ELF)
 
@@ -183,7 +204,7 @@ clean:
 	@rm -f Loader.efi $(KERNEL_ELF) $(DISK_IMG)
 	@rm -f $(KERNEL_OBJS) $(KERNEL_OBJS:.o=.d)
 	@rm -f $(FONT_BIN) $(FONT_DATA_CPP)
-	@rm -rf $(USER_BUILD)
+	@rm -rf $(USER_BUILD) $(BEARSSL_BUILD)
 	@rm -rf $(MOUNT_POINT)
 	@if [ -d $(BUILD_DIR) ]; then \
 		echo "  Cleaning EDK2 build directory..."; \
@@ -221,3 +242,4 @@ setup-edk2:
 
 -include $(KERNEL_OBJS:.o=.d)
 -include $(wildcard $(USER_BUILD)/*.d)
+-include $(BEARSSL_OBJS:.o=.d)
