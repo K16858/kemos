@@ -33,6 +33,7 @@ const CommandTable* const kTables[] = {
     &kRandomCommands,
     &kJsonCommands,
     &kConfigCommands,
+    &kAiCommands,
 };
 
 char* SplitLine(char* line, char* cmd, size_t cmd_max) {
