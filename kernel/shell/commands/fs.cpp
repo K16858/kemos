@@ -61,9 +61,35 @@ ErrorKind FsErrorKind(FsError e) {
 
 Status Fail(FsError e) { return Failure(FsErrorMessage(e), FsErrorKind(e)); }
 
-Status CmdLs(const char* args, Output& out) {
+Status CmdCd(const char* args, Output& out) {
   char path[kVfsPathMax];
   if (!OnePath(args, "/", path)) {
+    return UsageError();
+  }
+  const FsError e = VfsChdir(path);
+  if (e != FsError::kOk) {
+    return Fail(e);
+  }
+  VfsGetCwd(path);
+  out.Str("cwd", path);
+  return Ok();
+}
+
+Status CmdPwd(const char* args, Output& out) {
+  if (*SkipSpaces(args) != '\0') {
+    return UsageError();
+  }
+  char cwd[kVfsPathMax];
+  VfsGetCwd(cwd);
+  out.Str("cwd", cwd);
+  return Ok();
+}
+
+Status CmdLs(const char* args, Output& out) {
+  char path[kVfsPathMax];
+  char cwd[kVfsPathMax];
+  VfsGetCwd(cwd);
+  if (!OnePath(args, cwd, path)) {
     return UsageError();
   }
   int fd;
@@ -322,6 +348,8 @@ Status CmdDf(const char* args, Output& out) {
 }
 
 const Command kCommands[] = {
+    {"cd", "change the working directory", "cd [PATH]", CmdCd},
+    {"pwd", "show the working directory", "pwd", CmdPwd},
     {"ls", "list a directory", "ls [PATH]", CmdLs},
     {"cat", "print a file", "cat PATH", CmdCat},
     {"write", "create or replace a file with text", "write PATH TEXT",

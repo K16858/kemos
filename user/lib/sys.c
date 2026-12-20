@@ -89,13 +89,16 @@ int unlink(const char* path) {
 }
 
 char* getcwd(char* buf, size_t size) {
-  if (size < 2) {
-    errno = ERANGE;
+  const long n = syscall3(SYS_GETCWD, (long)buf, (long)size, 0);
+  if (n < 0) {
+    errno = (int)-n;
     return NULL;
   }
-  buf[0] = '/';
-  buf[1] = '\0';
   return buf;
+}
+
+int chdir(const char* path) {
+  return (int)Result(syscall3(SYS_CHDIR, (long)path, 0, 0));
 }
 
 int isatty(int fd) { return fd >= 0 && fd <= 2; }

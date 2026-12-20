@@ -16,3 +16,4 @@ int unlink(const char* path);
 int isatty(int fd);
 long getpid(void);
 char* getcwd(char* buf, size_t size);
+int chdir(const char* path);

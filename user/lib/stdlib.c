@@ -279,14 +279,22 @@ float strtof(const char* s, char** end) { return (float)strtold(s, end); }
 
 double atof(const char* s) { return strtod(s, NULL); }
 
-// KEMOSには作業ディレクトリがなく、相対パスは"/"からとみなす
 char* realpath(const char* path, char* resolved) {
-  char* out = resolved != NULL ? resolved : malloc(strlen(path) + 2);
+  char* out = resolved != NULL ? resolved : malloc(strlen(path) + 258);
   if (out == NULL) {
     errno = ENOMEM;
     return NULL;
   }
   size_t len = 0;
+  if (path[0] != '/') {
+    if (getcwd(out, 256) == NULL) {
+      if (resolved == NULL) {
+        free(out);
+      }
+      return NULL;
+    }
+    len = out[1] != '\0' ? strlen(out) : 0;
+  }
   for (const char* p = path; *p != '\0';) {
     while (*p == '/') {
       ++p;

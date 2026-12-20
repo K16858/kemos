@@ -4,6 +4,7 @@
 
 #include "cpu/interrupt_guard.hpp"
 #include "drivers/serial.hpp"
+#include "fs/vfs.hpp"
 #include "input/keyboard.hpp"
 #include "input/keyboard_queue.hpp"
 #include "input/readline.hpp"
@@ -125,7 +126,9 @@ const Command* FindCommand(const char* name) {
 WaitQueue g_input_wait;
 
 void PrintPrompt() {
-  printk_console("> ");
+  char cwd[kVfsPathMax];
+  VfsGetCwd(cwd);
+  printk_console("%s> ", cwd);
 }
 
 constexpr size_t kLineMax = 256;
