@@ -36,4 +36,5 @@ PROGRAM shellrun
 PROGRAM cfgtest
 PROGRAM sockfault
 PROGRAM edit
+PROGRAM termtest
 PROGRAM agent
