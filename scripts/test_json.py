@@ -86,6 +86,8 @@ CASES = [
     ("ifconfig x", False),
     ("nicdiag", False),
     ("nicdiag x", False),
+    ("nettest", True),
+    ("nettest x", False),
     ("ping 10.0.2.2 1", True),
     ("ping 10.0.2", False),
     ("ping 10.0.2.2 0", False),

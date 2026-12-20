@@ -14,6 +14,7 @@
 #include "net/tcp.hpp"
 #include "net/tls.hpp"
 #include "shell/command.hpp"
+#include "shell/printk.hpp"
 
 namespace {
 
@@ -25,6 +26,9 @@ constexpr uint32_t kPingIntervalMs = 1000;
 constexpr uint32_t kTcpConnectTimeoutMs = 5000;
 constexpr uint32_t kTcpRecvTimeoutMs = 3000;
 constexpr size_t kHttpPreviewBytes = 512;
+constexpr uint32_t kNettestDhcpWaitMs = 10000;
+constexpr uint32_t kNettestPollMs = 100;
+constexpr const char* kNettestHost = "example.com";
 
 void FormatMac(const uint8_t mac[6], char out[18]) {
   static const char kHex[] = "0123456789abcdef";
@@ -460,6 +464,87 @@ Status CmdNicdiag(const char* args, Output& out) {
   return Ok();
 }
 
+void WriteStep(Output& out, const char* name, bool ok, const char* detail) {
+  out.BeginObject();
+  out.Str("name", name);
+  out.Bool("ok", ok);
+  out.Str("detail", detail);
+  out.EndObject();
+}
+
+Status CmdNettest(const char* args, Output& out) {
+  if (args[0] != '\0') {
+    return UsageError();
+  }
+  if (NetIfCount() == 0) {
+    return Failure("no network interface", ErrorKind::kNoDevice);
+  }
+  NetIf& n = NetIfAt(0);
+  char text[64];
+  out.BeginArray("steps");
+  const bool link = n.ops->link_up(n);
+  WriteStep(out, "link", link, n.name);
+
+  uint32_t waited = 0;
+  while (IpConfig().ip[0] == 0 && waited < kNettestDhcpWaitMs) {
+    SleepMs(kNettestPollMs);
+    waited += kNettestPollMs;
+  }
+  const Ipv4Config c = IpConfig();
+  const bool dhcp = c.ip[0] != 0;
+  FormatIp(c.ip, text);
+  WriteStep(out, "dhcp", dhcp, text);
+
+  bool gateway = false;
+  FormatIp(c.gateway, text);
+  if (dhcp) {
+    uint32_t ms = 0;
+    gateway = IcmpEcho(c.gateway, 0, kPingTimeoutMs, &ms) == PingResult::kReply;
+  }
+  WriteStep(out, "gateway", gateway, dhcp ? text : "skipped");
+
+  DnsResult dns_result;
+  const char* err = dhcp ? DnsResolve(kNettestHost, dns_result) : "skipped";
+  const bool dns = err == nullptr;
+  if (dns) {
+    FormatIp(dns_result.ip, text);
+  }
+  WriteStep(out, "dns", dns, dns ? text : err);
+
+  HttpResponse resp = {};
+  char headers[512];
+  uint8_t body[64];
+  resp.headers = headers;
+  resp.headers_cap = sizeof(headers);
+  resp.body = body;
+  resp.body_cap = sizeof(body);
+  err = dns ? HttpRequestTcp(dns_result.ip, "GET", kNettestHost, 80, "/", "",
+                             nullptr, 0, kHttpRecvTimeoutMs, resp)
+            : "skipped";
+  const bool http = err == nullptr && resp.status == 200;
+  if (err == nullptr) {
+    snprintk(text, sizeof(text), "status %d, %lu bytes", resp.status,
+             static_cast<unsigned long long>(resp.body_total));
+  }
+  WriteStep(out, "http", http, err == nullptr ? text : err);
+  out.EndArray();
+
+  out.Uint("passed", link + dhcp + gateway + dns + http);
+  out.Uint("total", 5);
+  out.BeginObject("counters");
+  out.Uint("rx_frames", n.stats.rx_frames);
+  out.Uint("tx_frames", n.stats.tx_frames);
+  out.Uint("ip_rx_packets", IpGetStats().rx_packets);
+  out.EndObject();
+  Rtl8168Diag d;
+  if (Rtl8168GetDiag(&d)) {
+    out.BeginObject("rtl8168");
+    WriteNicdiag(out, d);
+    out.EndObject();
+  }
+  return Ok();
+}
+
 const Command kCommands[] = {
     {"ifconfig", "show network interfaces", "ifconfig", CmdIfconfig},
     {"dhcp", "obtain the IPv4 configuration with DHCP", "dhcp", CmdDhcp},
@@ -473,6 +558,8 @@ const Command kCommands[] = {
      CmdArping},
     {"nicdiag", "show RTL8168 registers and tally counters", "nicdiag",
      CmdNicdiag},
+    {"nettest", "check link, DHCP, gateway ping, DNS and HTTP in one run",
+     "nettest", CmdNettest},
 };
 
 }  // namespace
