@@ -51,6 +51,8 @@ ErrorKind FsErrorKind(FsError e) {
       return ErrorKind::kBusy;
     case FsError::kIo:
       return ErrorKind::kIo;
+    case FsError::kDenied:
+      return ErrorKind::kRefused;
     default:
       return ErrorKind::kFailed;
   }

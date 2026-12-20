@@ -11,6 +11,7 @@ enum class FsError {
   kNoSpace,
   kInvalid,
   kIo,
+  kDenied,
 };
 
 inline const char* FsErrorMessage(FsError e) {
@@ -35,6 +36,8 @@ inline const char* FsErrorMessage(FsError e) {
       return "invalid argument";
     case FsError::kIo:
       return "i/o error";
+    case FsError::kDenied:
+      return "permission denied";
   }
   return "error";
 }

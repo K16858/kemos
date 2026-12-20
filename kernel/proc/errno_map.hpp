@@ -28,6 +28,8 @@ inline int ErrnoFromFs(FsError e) {
       return -EINVAL;
     case FsError::kIo:
       return -EIO;
+    case FsError::kDenied:
+      return -EACCES;
   }
   return -EIO;
 }

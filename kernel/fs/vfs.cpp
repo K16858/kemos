@@ -5,6 +5,7 @@
 #include "block/block.hpp"
 #include "block/partition.hpp"
 #include "drivers/rtc.hpp"
+#include "lib/config.hpp"
 #include "shell/printk.hpp"
 #include "task/task.hpp"
 
@@ -82,7 +83,17 @@ struct Resolved {
   char norm[kVfsPathMax];
 };
 
-FsError Resolve(const char* path, Resolved* r) {
+char Lower(char c) { return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c; }
+
+bool EqualNoCase(const char* a, const char* b) {
+  while (*a != '\0' && Lower(*a) == Lower(*b)) {
+    ++a;
+    ++b;
+  }
+  return *a == *b;
+}
+
+FsError Resolve(const char* path, Resolved* r, bool trusted) {
   const FsError e = Normalize(path, r->norm);
   if (e != FsError::kOk) {
     return e;
@@ -109,6 +120,10 @@ FsError Resolve(const char* path, Resolved* r) {
   r->rel = best->path_len == 1 ? r->norm : r->norm + best->path_len;
   if (*r->rel == '\0') {
     r->rel = "/";
+  }
+  if (!trusted && TaskCurrent()->owner != nullptr &&
+      EqualNoCase(r->rel, kConfigPath)) {
+    return FsError::kDenied;
   }
   return FsError::kOk;
 }
@@ -169,7 +184,7 @@ FsError MountLocked(const char* device, const char* path) {
   if (any || norm[1] != '\0') {
     FatEntry dir;
     Resolved r;
-    e = Resolve(norm, &r);
+    e = Resolve(norm, &r, false);
     if (e == FsError::kOk) {
       e = FatLookup(r.mount->vol, r.rel, &dir);
     }
@@ -199,7 +214,7 @@ FsError OpenLocked(const char* path, uint32_t flags, int* fd) {
     return FsError::kInvalid;
   }
   Resolved r;
-  FsError e = Resolve(path, &r);
+  FsError e = Resolve(path, &r, (flags & kVfsTrusted) != 0);
   if (e != FsError::kOk) {
     return e;
   }
@@ -217,7 +232,7 @@ FsError OpenLocked(const char* path, uint32_t flags, int* fd) {
   if (e == FsError::kNotFound && (flags & kVfsCreate) != 0) {
     e = FatCreate(r.mount->vol, r.rel, false, &f->entry);
   } else if (e == FsError::kOk && FatIsDir(f->entry)) {
-    if (flags != kVfsRead) {
+    if ((flags & ~kVfsTrusted) != kVfsRead) {
       return FsError::kIsDir;
     }
   }
@@ -322,7 +337,7 @@ bool VfsMountAt(int index, VfsMountInfo* out) {
 FsError VfsStat(const char* path, VfsStatInfo* out) {
   MutexLock lock(g_lock);
   Resolved r;
-  FsError e = Resolve(path, &r);
+  FsError e = Resolve(path, &r, false);
   if (e != FsError::kOk) {
     return e;
   }
@@ -340,7 +355,7 @@ FsError VfsStat(const char* path, VfsStatInfo* out) {
 FsError VfsMkdir(const char* path) {
   MutexLock lock(g_lock);
   Resolved r;
-  const FsError e = Resolve(path, &r);
+  const FsError e = Resolve(path, &r, false);
   if (e != FsError::kOk) {
     return e;
   }
@@ -351,7 +366,7 @@ FsError VfsMkdir(const char* path) {
 FsError VfsRemove(const char* path) {
   MutexLock lock(g_lock);
   Resolved r;
-  FsError e = Resolve(path, &r);
+  FsError e = Resolve(path, &r, false);
   if (e != FsError::kOk) {
     return e;
   }
@@ -476,10 +491,12 @@ FsError VfsReadDir(int fd, VfsDirEntry* out, bool* got) {
   return FsError::kOk;
 }
 
-FsError VfsReadFile(const char* path, void* buf, uint32_t max,
-                    uint32_t* size) {
+namespace {
+
+FsError ReadFileWithFlags(const char* path, uint32_t flags, void* buf,
+                          uint32_t max, uint32_t* size) {
   int fd;
-  FsError e = VfsOpen(path, kVfsRead, &fd);
+  FsError e = VfsOpen(path, flags, &fd);
   if (e != FsError::kOk) {
     return e;
   }
@@ -494,6 +511,18 @@ FsError VfsReadFile(const char* path, void* buf, uint32_t max,
   }
   VfsClose(fd);
   return e;
+}
+
+}  // namespace
+
+FsError VfsReadFile(const char* path, void* buf, uint32_t max,
+                    uint32_t* size) {
+  return ReadFileWithFlags(path, kVfsRead, buf, max, size);
+}
+
+FsError VfsReadFileTrusted(const char* path, void* buf, uint32_t max,
+                           uint32_t* size) {
+  return ReadFileWithFlags(path, kVfsRead | kVfsTrusted, buf, max, size);
 }
 
 FsError VfsWriteFile(const char* path, const void* buf, uint32_t n) {

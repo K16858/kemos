@@ -68,7 +68,7 @@ ConfigStatus WithFile(F use) {
     return ConfigStatus::kNoMemory;
   }
   uint32_t size = 0;
-  const FsError e = VfsReadFile(kConfigPath, buf, kConfigMaxBytes, &size);
+  const FsError e = VfsReadFileTrusted(kConfigPath, buf, kConfigMaxBytes, &size);
   ConfigStatus status;
   if (e == FsError::kOk) {
     status = use(buf, size);

@@ -7,6 +7,9 @@
 
 // Path-based file API over the mounted file systems. All functions are
 // thread safe (one global lock) and must be called from task context.
+// Code running in a user process (including shell commands it runs through
+// SYS_SHELL) cannot reach /etc/kemos.conf on any volume: path operations fail
+// with kDenied, whatever the spelling.
 // Paths are absolute; "." and ".." are resolved lexically and a path without
 // a leading '/' is taken relative to the root.
 
@@ -18,6 +21,8 @@ constexpr uint32_t kVfsWrite = 2;
 constexpr uint32_t kVfsCreate = 4;    // create the file if it does not exist
 constexpr uint32_t kVfsTruncate = 8;  // empty the file (needs kVfsWrite)
 constexpr uint32_t kVfsAppend = 16;   // every write goes to the end
+// Kernel-internal: open the protected config file even from a user process.
+constexpr uint32_t kVfsTrusted = 32;
 
 struct VfsStatInfo {
   bool is_dir;
@@ -73,4 +78,7 @@ FsError VfsReadDir(int fd, VfsDirEntry* out, bool* got);
 // Whole-file helpers. VfsReadFile fails with kNoSpace if the file does not
 // fit in max bytes; VfsWriteFile creates or replaces the file.
 FsError VfsReadFile(const char* path, void* buf, uint32_t max, uint32_t* size);
+// Like VfsReadFile, but also readable from a user process's context.
+FsError VfsReadFileTrusted(const char* path, void* buf, uint32_t max,
+                           uint32_t* size);
 FsError VfsWriteFile(const char* path, const void* buf, uint32_t n);
