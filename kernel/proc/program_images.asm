@@ -30,3 +30,4 @@ PROGRAM fsloop
 PROGRAM errtest
 PROGRAM nicdrv
 PROGRAM httpget
+PROGRAM svcdemo

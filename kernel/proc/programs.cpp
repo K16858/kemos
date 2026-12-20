@@ -21,6 +21,7 @@ DECLARE_PROGRAM(fsloop);
 DECLARE_PROGRAM(errtest);
 DECLARE_PROGRAM(nicdrv);
 DECLARE_PROGRAM(httpget);
+DECLARE_PROGRAM(svcdemo);
 
 #define PROGRAM_ENTRY(name) {#name, prog_##name##_start, prog_##name##_end}
 
@@ -36,6 +37,7 @@ const Program kPrograms[] = {
     PROGRAM_ENTRY(errtest),
     PROGRAM_ENTRY(nicdrv),
     PROGRAM_ENTRY(httpget),
+    PROGRAM_ENTRY(svcdemo),
 };
 
 bool Equal(const char* a, const char* b) {
