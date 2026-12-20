@@ -45,7 +45,7 @@ static_assert(OPEN_READ == kVfsRead && OPEN_WRITE == kVfsWrite &&
 static_assert(sizeof(UserDirent::name) == kVfsNameMax + 1);
 
 constexpr uint32_t kOpenFlagsMask = OPEN_READ | OPEN_WRITE | OPEN_CREATE | OPEN_TRUNC | OPEN_APPEND;
-constexpr size_t kFileChunk = 65536;
+constexpr size_t kFileChunk = 1 << 20;
 constexpr size_t kSocketChunk = 1024;
 constexpr size_t kArgBytesMax = 1024;
 constexpr size_t kWriteChunk = 128;
