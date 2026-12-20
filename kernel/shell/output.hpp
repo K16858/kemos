@@ -44,6 +44,15 @@ class Output {
     return out;
   }
 
+  // Text only, handed to sink(ctx, text) instead of the console (for
+  // redirection). Errors still go to the console.
+  static Output Sink(void (*sink)(void* ctx, const char* text), void* ctx) {
+    Output out(false);
+    out.sink_ = sink;
+    out.sink_ctx_ = ctx;
+    return out;
+  }
+
   bool json() const { return json_; }
   size_t captured() const { return capture_len_; }
   bool overflowed() const { return overflowed_; }
@@ -92,6 +101,8 @@ class Output {
   bool json_;
   bool text_;
   bool machine_ = false;
+  void (*sink_)(void* ctx, const char* text) = nullptr;
+  void* sink_ctx_ = nullptr;
   char* capture_ = nullptr;
   size_t capture_cap_ = 0;
   size_t capture_len_ = 0;

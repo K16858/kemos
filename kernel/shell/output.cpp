@@ -100,7 +100,9 @@ void Output::Quote(const char* s) {
 }
 
 void Output::TextPut(const char* s) {
-  if (machine_) {
+  if (sink_ != nullptr) {
+    sink_(sink_ctx_, s);
+  } else if (machine_) {
     printk_console("%s", s);
   } else {
     printk("%s", s);
@@ -376,7 +378,9 @@ const char* ErrorKindName(ErrorKind kind) {
 }
 
 void Output::Error(const char* message, ErrorKind kind) {
-  if (text_) {
+  if (sink_ != nullptr) {
+    printk("%s\n", message);
+  } else if (text_) {
     TextPut(message);
     TextPut("\n");
   }
