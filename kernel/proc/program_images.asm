@@ -38,4 +38,8 @@ PROGRAM sockfault
 PROGRAM edit
 PROGRAM termtest
 PROGRAM iobench
+PROGRAM cwdtest
+PROGRAM yes
+PROGRAM head
+PROGRAM wc
 PROGRAM agent
