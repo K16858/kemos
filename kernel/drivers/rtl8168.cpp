@@ -21,7 +21,6 @@ constexpr uint32_t kRegIsr = 0x3e;
 constexpr uint32_t kRegTcr = 0x40;
 constexpr uint32_t kRegRcr = 0x44;
 constexpr uint32_t kReg9346Cr = 0x50;
-constexpr uint32_t kRegPhyar = 0x60;
 constexpr uint32_t kRegPhyStatus = 0x6c;
 constexpr uint32_t kRegRms = 0xda;
 constexpr uint32_t kRegCpCmd = 0xe0;
@@ -49,11 +48,6 @@ constexpr uint16_t kCpCmdRxChkSum = 1u << 5;
 constexpr uint16_t kCpCmdRxVlan = 1u << 6;
 constexpr uint8_t kMtpsMax = 0x3b;
 
-constexpr uint32_t kPhyarFlag = 1u << 31;
-constexpr uint32_t kPhyBmcr = 0;
-constexpr uint16_t kBmcrPowerDown = 1u << 11;
-constexpr uint16_t kBmcrAutoNeg = 1u << 12;
-constexpr uint16_t kBmcrRestartAutoNeg = 1u << 9;
 
 constexpr uint32_t kDescOwn = 1u << 31;
 constexpr uint32_t kDescEor = 1u << 30;
@@ -113,28 +107,6 @@ bool Reset() {
   Write8(kRegCr, kCrRst);
   for (int i = 0; i < kSpin; ++i) {
     if ((Read8(kRegCr) & kCrRst) == 0) {
-      return true;
-    }
-  }
-  return false;
-}
-
-bool PhyRead(uint32_t reg, uint16_t* value) {
-  Write32(kRegPhyar, reg << 16);
-  for (int i = 0; i < kSpin; ++i) {
-    const uint32_t v = Read32(kRegPhyar);
-    if (v & kPhyarFlag) {
-      *value = static_cast<uint16_t>(v);
-      return true;
-    }
-  }
-  return false;
-}
-
-bool PhyWrite(uint32_t reg, uint16_t value) {
-  Write32(kRegPhyar, kPhyarFlag | (reg << 16) | value);
-  for (int i = 0; i < kSpin; ++i) {
-    if ((Read32(kRegPhyar) & kPhyarFlag) == 0) {
       return true;
     }
   }
@@ -296,20 +268,6 @@ void InitializeRtl8168() {
   printk("rtl8168: mac %02x:%02x:%02x:%02x:%02x:%02x\n", g_netif.mac[0],
          g_netif.mac[1], g_netif.mac[2], g_netif.mac[3], g_netif.mac[4],
          g_netif.mac[5]);
-
-  uint16_t bmcr;
-  if (!PhyRead(kPhyBmcr, &bmcr)) {
-    printk("rtl8168: PHY read timed out\n");
-    return;
-  }
-  // Firmware may have left the PHY powered down or without autonegotiation.
-  if ((bmcr & kBmcrPowerDown) != 0 || (bmcr & kBmcrAutoNeg) == 0) {
-    if (!PhyWrite(kPhyBmcr, kBmcrAutoNeg | kBmcrRestartAutoNeg)) {
-      printk("rtl8168: PHY write timed out\n");
-      return;
-    }
-  }
-  printk("rtl8168: phy bmcr %04x\n", bmcr);
 
   if (!SetupRings()) {
     printk("rtl8168: out of memory\n");
