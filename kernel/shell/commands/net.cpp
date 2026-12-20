@@ -335,55 +335,76 @@ void Sanitize(char* s, size_t len) {
   }
 }
 
-Status CmdHttp(const char* args, Output& out) {
+struct Url {
+  bool tls;
+  char host[128];
+  uint16_t port;
+  const char* path;
+};
+
+bool ParseUrl(const char* text, Url& url) {
   constexpr char kHttp[] = "http://";
   constexpr char kHttps[] = "https://";
-  const bool tls = strncmp(args, kHttps, sizeof(kHttps) - 1) == 0;
-  if (!tls && strncmp(args, kHttp, sizeof(kHttp) - 1) != 0) {
-    return UsageError();
+  url.tls = strncmp(text, kHttps, sizeof(kHttps) - 1) == 0;
+  if (!url.tls && strncmp(text, kHttp, sizeof(kHttp) - 1) != 0) {
+    return false;
   }
-  const char* p = args + (tls ? sizeof(kHttps) : sizeof(kHttp)) - 1;
-  char host[128];
+  const char* p = text + (url.tls ? sizeof(kHttps) : sizeof(kHttp)) - 1;
   size_t n = 0;
   while (*p != '\0' && *p != ':' && *p != '/') {
-    if (n + 1 >= sizeof(host)) {
-      return UsageError();
+    if (n + 1 >= sizeof(url.host)) {
+      return false;
     }
-    host[n++] = *p++;
+    url.host[n++] = *p++;
   }
-  host[n] = '\0';
-  unsigned port = tls ? 443 : 80;
+  url.host[n] = '\0';
+  unsigned port = url.tls ? 443 : 80;
   if (*p == ':') {
     port = 0;
     ++p;
     if (*p < '0' || *p > '9') {
-      return UsageError();
+      return false;
     }
     for (; *p >= '0' && *p <= '9'; ++p) {
       port = port * 10 + static_cast<unsigned>(*p - '0');
       if (port > 65535) {
-        return UsageError();
+        return false;
       }
     }
   }
   if (n == 0 || port == 0 || (*p != '\0' && *p != '/')) {
+    return false;
+  }
+  url.port = static_cast<uint16_t>(port);
+  url.path = *p == '\0' ? "/" : p;
+  for (const char* c = url.path; *c != '\0'; ++c) {
+    if (*c == ' ') {
+      return false;
+    }
+  }
+  return true;
+}
+
+const char* ResolveHost(const char* host, uint8_t ip[4]) {
+  if (ParseIp(host, ip)) {
+    return nullptr;
+  }
+  DnsResult result;
+  const char* err = DnsResolve(host, result);
+  if (err == nullptr) {
+    NetCopy(ip, result.ip, 4);
+  }
+  return err;
+}
+
+Status CmdHttp(const char* args, Output& out) {
+  Url url;
+  if (!ParseUrl(args, url)) {
     return UsageError();
   }
-  const char* path = *p == '\0' ? "/" : p;
-  for (const char* c = path; *c != '\0'; ++c) {
-    if (*c == ' ') {
-      return UsageError();
-    }
-  }
-
   uint8_t ip[4];
-  if (!ParseIp(host, ip)) {
-    DnsResult result;
-    const char* err = DnsResolve(host, result);
-    if (err != nullptr) {
-      return Failure(err);
-    }
-    NetCopy(ip, result.ip, 4);
+  if (const char* err = ResolveHost(url.host, ip)) {
+    return Failure(err);
   }
   char headers[1024];
   char preview[kHttpPreviewBytes + 1];
@@ -395,10 +416,9 @@ Status CmdHttp(const char* args, Output& out) {
   resp.body_cap = kHttpPreviewBytes;
   resp.on_body = CrcUpdate;
   resp.on_body_ctx = &crc;
-  const auto request = tls ? HttpRequestTls : HttpRequestTcp;
-  const char* err =
-      request(ip, "GET", host, static_cast<uint16_t>(port), path, "", nullptr,
-              0, kHttpRecvTimeoutMs, resp);
+  const auto request = url.tls ? HttpRequestTls : HttpRequestTcp;
+  const char* err = request(ip, "GET", url.host, url.port, url.path, "",
+                            nullptr, 0, kHttpRecvTimeoutMs, resp);
   if (err != nullptr) {
     return Failure(err);
   }
