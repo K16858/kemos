@@ -514,7 +514,10 @@ def https_checks(k, report):
     report.run("https example.com", fetch("https://example.com/"))
     report.run("httpget dns+tls", case_runner(
         k, "run httpget https://example.com/", True,
-        {"exit_code": 0, "output": "HTTP/1.0 200 OK"}))
+        {"exit_code": 0, "output": " 200 OK\n"}))
+    report.run("httpget expired cert", case_runner(
+        k, "run httpget https://expired.badssl.com/", True,
+        {"exit_code": 1, "output": "certificate rejected"}))
     report.run("httpget dns failure", case_runner(
         k, "run httpget http://nonexistent.invalid/", True,
         {"exit_code": 1, "output": "httpget: resolve:"}))
