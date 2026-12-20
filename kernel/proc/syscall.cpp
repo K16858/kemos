@@ -90,10 +90,11 @@ int64_t CopyString(const Process* proc, uint64_t user, char* out, size_t max) {
 }
 
 int* FileSlot(Process* proc, uint64_t fd) {
-  if (fd < kFirstFileFd || fd >= kMaxFds || proc->files[fd] < 0) {
+  if (fd < kFirstFileFd || fd >= kMaxFds ||
+      proc->fds[fd].kind != FdKind::kFile) {
     return nullptr;
   }
-  return &proc->files[fd];
+  return &proc->fds[fd].handle;
 }
 
 
@@ -107,7 +108,7 @@ int64_t SysOpen(Process* proc, uint64_t path_addr, uint64_t flags) {
     return -EINVAL;
   }
   int slot = kFirstFileFd;
-  while (slot < kMaxFds && proc->files[slot] >= 0) {
+  while (slot < kMaxFds && proc->fds[slot].kind != FdKind::kFree) {
     ++slot;
   }
   if (slot == kMaxFds) {
@@ -118,7 +119,7 @@ int64_t SysOpen(Process* proc, uint64_t path_addr, uint64_t flags) {
   if (err != FsError::kOk) {
     return ErrnoFromFs(err);
   }
-  proc->files[slot] = vfd;
+  proc->fds[slot] = {FdKind::kFile, vfd};
   return slot;
 }
 
@@ -127,9 +128,8 @@ int64_t SysClose(Process* proc, uint64_t fd) {
   if (slot == nullptr) {
     return -EBADF;
   }
-  const int vfd = *slot;
-  *slot = -1;
-  return ErrnoFromFs(VfsClose(vfd));
+  proc->fds[fd].kind = FdKind::kFree;
+  return ErrnoFromFs(VfsClose(*slot));
 }
 
 int64_t SysFileRead(Process* proc, int vfd, uint64_t buf, uint64_t len) {

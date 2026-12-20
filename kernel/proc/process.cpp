@@ -50,8 +50,8 @@ Process* AllocSlot() {
       p.faulted = false;
       p.capture = nullptr;
       p.drv = nullptr;
-      for (int& fd : p.files) {
-        fd = -1;
+      for (FdEntry& fd : p.fds) {
+        fd.kind = FdKind::kFree;
       }
       p.as = nullptr;
       return &p;
@@ -61,11 +61,11 @@ Process* AllocSlot() {
 }
 
 void CloseFiles(Process* p) {
-  for (int& fd : p->files) {
-    if (fd >= 0) {
-      VfsClose(fd);
-      fd = -1;
+  for (FdEntry& fd : p->fds) {
+    if (fd.kind == FdKind::kFile) {
+      VfsClose(fd.handle);
     }
+    fd.kind = FdKind::kFree;
   }
 }
 

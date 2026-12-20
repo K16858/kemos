@@ -29,6 +29,13 @@ struct ProcessResult {
   bool faulted;
 };
 
+enum class FdKind : uint8_t { kFree, kFile };
+
+struct FdEntry {
+  FdKind kind;
+  int handle;
+};
+
 struct Process {
   bool in_use;
   bool exited;
@@ -42,8 +49,8 @@ struct Process {
   ProcessCapture* capture;
   // 割り当てられたPCIデバイスの状態。無ければnullptr
   UserDriver* drv;
-  // ユーザfd(3以降)に対応するVFSのfd。未使用は-1
-  int files[kMaxFds];
+  // ユーザfd(3以降)の実体
+  FdEntry fds[kMaxFds];
   AddressSpace* as;
   uint64_t entry;
   uint64_t user_rsp;
