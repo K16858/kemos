@@ -127,6 +127,24 @@ Status CmdArping(const char* args, Output& out) {
   return Ok();
 }
 
+void BeginPing(Output& out, const char* host, uint32_t count) {
+  out.Str("host", host);
+  out.Uint("sent", count);
+  out.Uint("resolution_ms", 1000 / TimerFrequency());
+  out.BeginArray("replies");
+}
+
+void PingReply(Output& out, uint32_t seq, int32_t rtt) {
+  out.BeginObject();
+  out.Uint("seq", seq);
+  out.Bool("ok", rtt >= 0);
+  out.Str("result", rtt >= 0 ? "reply" : rtt == -1 ? "timeout" : "send_failed");
+  if (rtt >= 0) {
+    out.Uint("rtt_ms", static_cast<uint32_t>(rtt));
+  }
+  out.EndObject();
+}
+
 Status CmdPing(const char* args, Output& out) {
   uint8_t ip[4];
   char host[16];
@@ -163,6 +181,10 @@ Status CmdPing(const char* args, Output& out) {
   uint32_t received = 0;
   char ip_text[16];
   FormatIp(ip, ip_text);
+  const bool stream = !out.json();
+  if (stream) {
+    BeginPing(out, ip_text, count);
+  }
   for (uint32_t seq = 0; seq < count; ++seq) {
     if (seq > 0) {
       SleepMs(kPingIntervalMs);
@@ -180,28 +202,21 @@ Status CmdPing(const char* args, Output& out) {
         rtt[seq] = -2;
         break;
     }
-  }
-  if (received == 0) {
-    return Failure("no reply", ErrorKind::kTimeout);
-  }
-  out.Str("host", ip_text);
-  out.Uint("sent", count);
-  out.Uint("received", received);
-  out.Uint("resolution_ms", 1000 / TimerFrequency());
-  out.BeginArray("replies");
-  for (uint32_t i = 0; i < count; ++i) {
-    out.BeginObject();
-    out.Uint("seq", i);
-    out.Bool("ok", rtt[i] >= 0);
-    out.Str("result", rtt[i] >= 0   ? "reply"
-                      : rtt[i] == -1 ? "timeout"
-                                     : "send_failed");
-    if (rtt[i] >= 0) {
-      out.Uint("rtt_ms", static_cast<uint32_t>(rtt[i]));
+    if (stream) {
+      PingReply(out, seq, rtt[seq]);
     }
-    out.EndObject();
+  }
+  if (!stream) {
+    if (received == 0) {
+      return Failure("no reply", ErrorKind::kTimeout);
+    }
+    BeginPing(out, ip_text, count);
+    for (uint32_t seq = 0; seq < count; ++seq) {
+      PingReply(out, seq, rtt[seq]);
+    }
   }
   out.EndArray();
+  out.Uint("received", received);
   return Ok();
 }
 
