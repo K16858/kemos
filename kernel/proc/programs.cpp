@@ -19,6 +19,7 @@ DECLARE_PROGRAM(rm);
 DECLARE_PROGRAM(tail);
 DECLARE_PROGRAM(fsloop);
 DECLARE_PROGRAM(errtest);
+DECLARE_PROGRAM(nicdrv);
 
 #define PROGRAM_ENTRY(name) {#name, prog_##name##_start, prog_##name##_end}
 
@@ -32,6 +33,7 @@ const Program kPrograms[] = {
     PROGRAM_ENTRY(mkdir),     PROGRAM_ENTRY(rm),      PROGRAM_ENTRY(tail),
     PROGRAM_ENTRY(fsloop),
     PROGRAM_ENTRY(errtest),
+    PROGRAM_ENTRY(nicdrv),
 };
 
 bool Equal(const char* a, const char* b) {

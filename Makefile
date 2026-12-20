@@ -31,7 +31,7 @@ FONT_DATA_CPP := $(GRAPHICS_DIR)/font/terminus_data.cpp
 
 USER_DIR := $(PROJECT_ROOT)/user
 USER_BUILD := $(USER_DIR)/build
-USER_PROGS := hello fault sleeper spin ask fpu cat ls writefile launch mkdir rm tail fsloop errtest
+USER_PROGS := hello fault sleeper spin ask fpu cat ls writefile launch mkdir rm tail fsloop errtest nicdrv
 USER_ELFS := $(USER_PROGS:%=$(USER_BUILD)/%.elf)
 USER_LIB_OBJS := $(USER_BUILD)/crt0.o $(USER_BUILD)/ulib.o
 USER_CFLAGS := --target=x86_64-elf -O2 -Wall -ffreestanding -nostdlib -static \
