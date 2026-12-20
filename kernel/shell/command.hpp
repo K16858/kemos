@@ -52,6 +52,7 @@ extern const CommandTable kProcCommands;
 extern const CommandTable kFsCommands;
 extern const CommandTable kDisplayCommands;
 extern const CommandTable kEditionCommands;
+extern const char* const kEditionName;
 extern const CommandTable kRandomCommands;
 extern const CommandTable kJsonCommands;
 extern const CommandTable kConfigCommands;

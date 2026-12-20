@@ -32,6 +32,7 @@ Status CmdHello(const char* args, Output& out) {
   out.Str("name", "KEMOS");
   out.Str("version", kOsVersion);
   out.Uint("protocol", kProtocolVersion);
+  out.Str("edition", kEditionName);
   out.BeginArray("commands");
   for (size_t i = 0; i < CommandCount(); ++i) {
     const Command& command = CommandAt(i);

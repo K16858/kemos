@@ -35,3 +35,5 @@ const Command kCommands[] = {
 
 const CommandTable kEditionCommands = {kCommands,
                                      sizeof(kCommands) / sizeof(kCommands[0])};
+
+extern const char* const kEditionName = "desktop";
