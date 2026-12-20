@@ -38,6 +38,7 @@
 #include "net/tcp.hpp"
 #include "shell/printk.hpp"
 #include "shell/shell.hpp"
+#include "svc/svc.hpp"
 #include "task/task.hpp"
 #include "usb/xhci.hpp"
 
@@ -142,6 +143,7 @@ void DevicePollMain(void* /*arg*/) {
   InitializeVfs();
   printk("boot: shell\n");
   InitializeShell(&console);
+  SvcInit();
 
   TaskCreate("devpoll", DevicePollMain, nullptr);
   StartDhcp();
