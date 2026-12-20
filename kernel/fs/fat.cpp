@@ -32,6 +32,7 @@ struct FatVolume {
 
   uint8_t* fat_buf;  // cached FAT sector
   uint32_t fat_buf_index;
+  bool fat_dirty;  // fat_buf is newer than the medium
   uint8_t* dir_buf;  // cached directory sector
   uint64_t dir_buf_lba;
   uint8_t* io_buf;  // bounce sector for partial data I/O and FSInfo
@@ -109,9 +110,28 @@ void Now(uint16_t* date, uint16_t* time) {
 
 // --- FAT table ---------------------------------------------------------
 
+// Writes the cached FAT sector to every FAT copy that is in use.
+bool FlushFat(FatVolume* v) {
+  if (!v->fat_dirty) {
+    return true;
+  }
+  for (uint32_t k = 0; k < v->nfats; ++k) {
+    if ((v->mirrored || k == v->active_fat) &&
+        !WriteSectors(v, v->reserved + k * v->fat_sectors + v->fat_buf_index,
+                      1, v->fat_buf)) {
+      return false;
+    }
+  }
+  v->fat_dirty = false;
+  return true;
+}
+
 bool LoadFatSector(FatVolume* v, uint32_t index) {
   if (v->fat_buf_index == index) {
     return true;
+  }
+  if (!FlushFat(v)) {
+    return false;
   }
   v->fat_buf_index = kInvalid;
   if (!ReadSectors(v, v->reserved + v->active_fat * v->fat_sectors + index, 1,
@@ -139,10 +159,12 @@ bool FatGet(FatVolume* v, uint32_t cluster, uint32_t* next) {
   return true;
 }
 
+// Only changes the cached sector: it reaches the medium through FlushFat,
+// which runs before any other sector is loaded, before a directory slot is
+// stored and when the operation ends (Sync).
 bool FatSet(FatVolume* v, uint32_t cluster, uint32_t value) {
   const uint32_t byte = cluster * (v->fat16 ? 2 : 4);
-  const uint32_t index = byte / v->ss;
-  if (!LoadFatSector(v, index)) {
+  if (!LoadFatSector(v, byte / v->ss)) {
     return false;
   }
   uint8_t* p = v->fat_buf + byte % v->ss;
@@ -151,13 +173,7 @@ bool FatSet(FatVolume* v, uint32_t cluster, uint32_t value) {
   } else {
     Put32(p, (Le32(p) & ~kFatMask) | (value & kFatMask));
   }
-  for (uint32_t k = 0; k < v->nfats; ++k) {
-    if ((v->mirrored || k == v->active_fat) &&
-        !WriteSectors(v, v->reserved + k * v->fat_sectors + index, 1,
-                      v->fat_buf)) {
-      return false;
-    }
-  }
+  v->fat_dirty = true;
   return true;
 }
 
@@ -166,7 +182,8 @@ bool ZeroCluster(FatVolume* v, uint32_t cluster) {
   return WriteSectors(v, ClusterLba(v, cluster), v->spc, v->zero_buf);
 }
 
-// Allocates a zeroed cluster and links it after `prev` (0: not linked).
+// Allocates a cluster and links it after `prev` (0: not linked). Its content
+// is whatever the medium held: callers overwrite it or zero it.
 FsError AllocCluster(FatVolume* v, uint32_t prev, uint32_t* out) {
   if (v->free_count == 0) {
     return FsError::kNoSpace;
@@ -178,7 +195,7 @@ FsError AllocCluster(FatVolume* v, uint32_t prev, uint32_t* out) {
       return FsError::kIo;
     }
     if (value == 0) {
-      if (!FatSet(v, c, kEndOfChain) || !ZeroCluster(v, c) ||
+      if (!FatSet(v, c, kEndOfChain) ||
           (prev != 0 && !FatSet(v, prev, c))) {
         return FsError::kIo;
       }
@@ -191,6 +208,14 @@ FsError AllocCluster(FatVolume* v, uint32_t prev, uint32_t* out) {
     c = c + 1 < v->cluster_count + 2 ? c + 1 : 2;
   }
   return FsError::kNoSpace;
+}
+
+FsError AllocZeroedCluster(FatVolume* v, uint32_t prev, uint32_t* out) {
+  const FsError r = AllocCluster(v, prev, out);
+  if (r != FsError::kOk) {
+    return r;
+  }
+  return ZeroCluster(v, *out) ? FsError::kOk : FsError::kIo;
 }
 
 FsError FreeChain(FatVolume* v, uint32_t cluster) {
@@ -215,8 +240,9 @@ FsError FreeChain(FatVolume* v, uint32_t cluster) {
 
 // Ends a modifying operation: pushes the device's write cache to the medium.
 FsError Sync(FatVolume* v, FsError result) {
-  return FlushBlockDevice(v->dev) || result != FsError::kOk ? result
-                                                            : FsError::kIo;
+  return (FlushFat(v) && FlushBlockDevice(v->dev)) || result != FsError::kOk
+             ? result
+             : FsError::kIo;
 }
 
 FsError FlushFsInfo(FatVolume* v) {
@@ -264,7 +290,7 @@ bool StoreSlot(FatVolume* v, FatDirLoc loc, const uint8_t* in) {
   uint32_t off;
   SlotAddress(v, loc, &lba, &off);
   uint8_t unused[kSlotSize];
-  if (!LoadSlot(v, loc, unused)) {
+  if (!FlushFat(v) || !LoadSlot(v, loc, unused)) {
     return false;
   }
   memcpy(v->dir_buf + off, in, kSlotSize);
@@ -883,7 +909,7 @@ FsError FindFreeSlots(FatVolume* v, const FatEntry& dir, uint32_t need,
         return FsError::kNoSpace;
       }
       uint32_t fresh;
-      const FsError r = AllocCluster(v, last, &fresh);
+      const FsError r = AllocZeroedCluster(v, last, &fresh);
       if (r != FsError::kOk) {
         return r;
       }
@@ -1180,7 +1206,7 @@ FsError FatCreate(FatVolume* vol, const char* path, bool directory,
 
   uint32_t cluster = 0;
   if (directory) {
-    r = AllocCluster(vol, 0, &cluster);
+    r = AllocZeroedCluster(vol, 0, &cluster);
     if (r != FsError::kOk) {
       return r;
     }
