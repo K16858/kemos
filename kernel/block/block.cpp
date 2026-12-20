@@ -23,6 +23,18 @@ bool RegisterBlockDevice(BlockDevice* dev) {
   return true;
 }
 
+void UnregisterBlockDevice(BlockDevice* dev) {
+  for (int i = 0; i < g_count; ++i) {
+    if (g_devices[i] == dev) {
+      for (int j = i + 1; j < g_count; ++j) {
+        g_devices[j - 1] = g_devices[j];
+      }
+      --g_count;
+      return;
+    }
+  }
+}
+
 int BlockDeviceCount() { return g_count; }
 
 BlockDevice* BlockDeviceAt(int index) { return g_devices[index]; }

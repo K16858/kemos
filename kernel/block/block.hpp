@@ -16,6 +16,7 @@ struct BlockDevice {
 };
 
 bool RegisterBlockDevice(BlockDevice* dev);
+void UnregisterBlockDevice(BlockDevice* dev);
 int BlockDeviceCount();
 BlockDevice* BlockDeviceAt(int index);
 BlockDevice* FindBlockDevice(const char* name);

@@ -16,6 +16,7 @@ constexpr uint32_t kGptEntryMin = 128;
 constexpr uint8_t kMbrTypeProtective = 0xee;
 
 struct Partition {
+  bool used;
   char name[24];
   BlockDevice dev;
   BlockDevice* parent;
@@ -23,7 +24,6 @@ struct Partition {
 };
 
 Partition g_partitions[kMaxPartitions];
-int g_partition_count = 0;
 
 uint8_t g_buf[kChunkBytes];
 
@@ -68,12 +68,22 @@ void AppendUint(char* out, int* n, unsigned v) {
 
 void AddPartition(BlockDevice* disk, unsigned slot, uint64_t first,
                   uint64_t sectors) {
-  if (g_partition_count >= kMaxPartitions || sectors == 0 ||
-      first >= disk->sector_count || sectors > disk->sector_count - first) {
+  if (sectors == 0 || first >= disk->sector_count ||
+      sectors > disk->sector_count - first) {
     printk("part: %s slot %u ignored (bad range)\n", disk->name, slot);
     return;
   }
-  Partition* p = &g_partitions[g_partition_count];
+  Partition* p = nullptr;
+  for (Partition& c : g_partitions) {
+    if (!c.used) {
+      p = &c;
+      break;
+    }
+  }
+  if (p == nullptr) {
+    printk("part: partition table full\n");
+    return;
+  }
   int n = 0;
   for (const char* s = disk->name; *s != '\0' && n < 16; ++s) {
     p->name[n++] = *s;
@@ -88,7 +98,7 @@ void AddPartition(BlockDevice* disk, unsigned slot, uint64_t first,
     printk("part: block device table full\n");
     return;
   }
-  ++g_partition_count;
+  p->used = true;
   printk("%s: lba %lu + %lu sectors\n", p->name, first, sectors);
 }
 
@@ -206,21 +216,43 @@ bool HasProtectiveMbr(BlockDevice* disk) {
   return false;
 }
 
+void ScanDisk(BlockDevice* disk) {
+  if (disk->sector_count < 3) {
+    return;
+  }
+  if (HasProtectiveMbr(disk)) {
+    if (!ScanGpt(disk)) {
+      printk("part: %s has an invalid GPT\n", disk->name);
+    }
+  } else {
+    ScanMbr(disk);
+  }
+}
+
 }  // namespace
 
 void InitializePartitions() {
   const int disks = BlockDeviceCount();
   for (int i = 0; i < disks; ++i) {
-    BlockDevice* disk = BlockDeviceAt(i);
-    if (disk->sector_count < 3) {
-      continue;
-    }
-    if (HasProtectiveMbr(disk)) {
-      if (!ScanGpt(disk)) {
-        printk("part: %s has an invalid GPT\n", disk->name);
-      }
-    } else {
-      ScanMbr(disk);
+    ScanDisk(BlockDeviceAt(i));
+  }
+}
+
+void RescanPartitions(BlockDevice* disk) {
+  for (Partition& p : g_partitions) {
+    if (p.used && p.parent == disk) {
+      UnregisterBlockDevice(&p.dev);
+      p.used = false;
     }
   }
+  ScanDisk(disk);
+}
+
+const BlockDevice* PartitionParent(const BlockDevice* dev) {
+  for (const Partition& p : g_partitions) {
+    if (p.used && &p.dev == dev) {
+      return p.parent;
+    }
+  }
+  return nullptr;
 }
