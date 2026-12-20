@@ -13,6 +13,6 @@ typedef struct {
   int approval_required;
 } Config;
 
-// 必須キーがすべて設定されていなければ、キー名を含む理由を返す。成功ならNULL
+// pathがNULLならカーネルのconfig_get、あればそのファイルから読む。必須キーがすべて設定されていなければ、キー名を含む理由を返す。成功ならNULL
 const char* config_load(const char* path, Config* cfg);
 const char* provider_name(Provider provider);

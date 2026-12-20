@@ -8,7 +8,6 @@
 #include "provider.h"
 #include "tools.h"
 
-#define CONFIG_PATH "/etc/kemos.conf"
 #define ROUNDS_MAX 20
 #define SHOW_RESULT_MAX 160
 
@@ -97,7 +96,7 @@ static int usage(void) {
 }
 
 int main(int argc, char** argv) {
-  const char* config_path = CONFIG_PATH;
+  const char* config_path = NULL;
   int first_prompt_arg = argc;
   for (int i = 1; i < argc; ++i) {
     if (strcmp(argv[i], "-c") == 0 && i + 1 < argc) {
@@ -116,7 +115,9 @@ int main(int argc, char** argv) {
     printf("agent: %s\n", error);
     return 1;
   }
-  tool_protect(config_path);
+  if (config_path != NULL) {
+    tool_protect(config_path);
+  }
   Conversation conversation = {0};
 
   if (first_prompt_arg < argc) {

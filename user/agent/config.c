@@ -4,7 +4,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "ulib.h"
+
 #define CONFIG_MAX 4096
+#define VALUE_MAX 512
 
 static char g_error[160];
 
@@ -69,31 +72,58 @@ const char* provider_name(Provider provider) {
   return "";
 }
 
+// textがNULLならカーネルから、そうでなければtextから取る
+static char* get_value(const char* text, const char* key) {
+  if (text != NULL) {
+    return find_value(text, key);
+  }
+  char* value = malloc(VALUE_MAX);
+  if (value != NULL && config_get(key, value, VALUE_MAX) < 0) {
+    free(value);
+    return NULL;
+  }
+  return value;
+}
+
 static char* required(const char* text, const char* key, const char** error) {
-  char* value = find_value(text, key);
+  char* value = get_value(text, key);
   if (value == NULL && *error == NULL) {
     *error = fail("%s is not set", key);
   }
   return value;
 }
 
-const char* config_load(const char* path, Config* cfg) {
+static const char* read_file(const char* path, char** text) {
   FILE* f = fopen(path, "r");
   if (f == NULL) {
     return fail("cannot read %s", path);
   }
-  char* text = malloc(CONFIG_MAX + 1);
-  if (text == NULL) {
+  *text = malloc(CONFIG_MAX + 1);
+  if (*text == NULL) {
     fclose(f);
     return "out of memory";
   }
-  size_t n = fread(text, 1, CONFIG_MAX + 1, f);
+  size_t n = fread(*text, 1, CONFIG_MAX + 1, f);
   fclose(f);
   if (n > CONFIG_MAX) {
-    free(text);
+    free(*text);
     return fail("%s is too large", path);
   }
-  text[n] = '\0';
+  (*text)[n] = '\0';
+  return NULL;
+}
+
+const char* config_load(const char* path, Config* cfg) {
+  char* text = NULL;
+  char probe[VALUE_MAX];
+  if (path != NULL) {
+    const char* read_error = read_file(path, &text);
+    if (read_error != NULL) {
+      return read_error;
+    }
+  } else if (config_get("ai_provider", probe, sizeof(probe)) == -EACCES) {
+    return "the config is only available to the agent started from the console";
+  }
 
   const char* error = NULL;
   char* provider = required(text, "ai_provider", &error);

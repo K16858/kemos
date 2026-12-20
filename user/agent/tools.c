@@ -93,15 +93,7 @@ void tool_describe(const ToolCall* call, Buf* out) {
 }
 
 static int is_protected(const char* path) {
-  if (g_protected != NULL && strcasecmp(path, g_protected) == 0) {
-    return 1;
-  }
-  for (const char* p = path; *p != '\0'; ++p) {
-    if (strncasecmp(p, "kemos.con", 9) == 0) {
-      return 1;
-    }
-  }
-  return 0;
+  return g_protected != NULL && strcasecmp(path, g_protected) == 0;
 }
 
 static char* run_shell(const Json* args, int* is_error) {
