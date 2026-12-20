@@ -38,10 +38,6 @@ Status CmdRandom(const char* args, Output& out) {
   }
   hex[2 * n] = '\0';
   const RandomStatus s = RandomGetStatus();
-  out.Text("%s\n", hex);
-  out.Text("entropy %u bits, rdseed %s, rdrand %s, reseeds %lu\n",
-           s.entropy_bits, s.rdseed ? "yes" : "no", s.rdrand ? "yes" : "no",
-           s.reseeds);
   out.Str("hex", hex);
   out.Uint("bytes", n);
   out.Uint("entropy_bits", s.entropy_bits);
