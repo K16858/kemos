@@ -11,6 +11,7 @@ import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SDK_TAR = os.path.join(ROOT, "build", "sdk.tar")
 MACHINES = ["pc", "q35", "q35-full", "q35-fs", "q35-sata"]
 
 
@@ -31,7 +32,7 @@ def qemu_args(machine, tmp, esp_drive, disk_image=None):
         elif machine == "q35-fs":
             subprocess.run([sys.executable,
                             os.path.join(ROOT, "scripts", "make_disk.py"),
-                            image], check=True, stderr=subprocess.DEVNULL,
+                            image, "--sdk", SDK_TAR], check=True, stderr=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL)
         else:
             with open(image, "wb") as f:
@@ -45,7 +46,7 @@ def qemu_args(machine, tmp, esp_drive, disk_image=None):
         if not disk_image:
             subprocess.run([sys.executable,
                             os.path.join(ROOT, "scripts", "make_disk.py"),
-                            image], check=True, stderr=subprocess.DEVNULL,
+                            image, "--sdk", SDK_TAR], check=True, stderr=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL)
         qargs += ["-drive", "file=%s,if=none,id=sata,format=raw" % image,
                   "-device", "ide-hd,drive=sata,bus=ide.1"]
@@ -86,7 +87,8 @@ class Vm:
                             "--file", "EFI/BOOT/BOOTX64.EFI="
                             + os.path.join(ROOT, "Loader.efi"),
                             "--file", "kernel.elf="
-                            + os.path.join(ROOT, "kernel.elf")],
+                            + os.path.join(ROOT, "kernel.elf"),
+                            "--file", "sdk.tar=" + SDK_TAR],
                            check=True, stderr=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL)
         shutil.copy(os.path.join(ROOT, "scripts", "OVMF_VARS.fd"), tmp)
