@@ -129,3 +129,7 @@ long config_get(const char* key, char* buf, unsigned long cap) {
 }
 
 long svc_heartbeat(void) { return syscall3(SYS_SVC_HEARTBEAT, 0, 0, 0); }
+
+long term_raw(int on) { return syscall3(SYS_TERM_RAW, on, 0, 0); }
+
+long term_size(void) { return syscall3(SYS_TERM_SIZE, 0, 0, 0); }

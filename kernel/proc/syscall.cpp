@@ -9,6 +9,8 @@
 #include "drivers/rtc.hpp"
 #include "lib/config.hpp"
 #include "fs/vfs.hpp"
+#include "graphics/console.hpp"
+#include "input/readline.hpp"
 #include "proc/errno_map.hpp"
 #include "interrupt/timer.hpp"
 #include "memory/frame.hpp"
@@ -50,6 +52,7 @@ constexpr size_t kWriteChunk = 128;
 constexpr size_t kConfigKeyMax = 64;
 constexpr size_t kConfigValueMax = 512;
 constexpr size_t kReadMax = 4096;
+constexpr size_t kRawReadMax = 128;
 
 // syscall_entry.asm が積む並びと一致させる
 struct SyscallFrame {
@@ -429,10 +432,33 @@ int64_t SysWrite(Process* proc, uint64_t fd, uint64_t buf, uint64_t len) {
         continue;
       }
     }
-    printk("%s", chunk);
+    if (proc->raw_mode) {
+      printk_console("%s", chunk);
+    } else {
+      printk("%s", chunk);
+    }
     done += n;
   }
   return static_cast<int64_t>(done);
+}
+
+int64_t SysReadRaw(Process* proc, uint64_t buf, uint64_t len) {
+  if (len == 0) {
+    return 0;
+  }
+  char data[kRawReadMax];
+  const size_t n = ShellReadRaw(data, len < kRawReadMax ? len : kRawReadMax);
+  if (n == 0) {
+    return -EINTR;
+  }
+  return UserCopy(proc->as, buf, data, n, true) ? static_cast<int64_t>(n)
+                                                : -EFAULT;
+}
+
+int64_t SysTermRaw(Process* proc, uint64_t on) {
+  proc->raw_mode = on != 0;
+  ReadLineSetRaw(proc->raw_mode);
+  return 0;
 }
 
 // 1行読む。行末の '\n' を含めて返し、len に収まらない分は捨てる
@@ -447,6 +473,9 @@ int64_t SysRead(Process* proc, uint64_t fd, uint64_t buf, uint64_t len) {
   }
   if (fd != 0) {
     return -EBADF;
+  }
+  if (proc->raw_mode) {
+    return SysReadRaw(proc, buf, len);
   }
   char* line = static_cast<char*>(KMalloc(kReadMax + 1));
   if (line == nullptr) {
@@ -649,6 +678,12 @@ extern "C" void SyscallDispatch(SyscallFrame* frame) {
       break;
     case SYS_CONFIG_GET:
       result = SysConfigGet(proc, frame->rdi, frame->rsi, frame->rdx);
+      break;
+    case SYS_TERM_RAW:
+      result = SysTermRaw(proc, frame->rdi);
+      break;
+    case SYS_TERM_SIZE:
+      result = (Console::kRows << 16) | Console::kColumns;
       break;
     case SYS_SVC_HEARTBEAT:
       ProcessHeartbeat();

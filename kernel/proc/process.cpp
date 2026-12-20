@@ -5,6 +5,7 @@
 #include "cpu/interrupt_guard.hpp"
 #include "cpu/segment.hpp"
 #include "fs/vfs.hpp"
+#include "input/readline.hpp"
 #include "interrupt/asmfunc.h"
 #include "interrupt/timer.hpp"
 #include "memory/frame.hpp"
@@ -53,6 +54,7 @@ Process* AllocSlot() {
       p.parent = nullptr;
       p.exit_code = 0;
       p.faulted = false;
+      p.raw_mode = false;
       p.capture = nullptr;
       p.heartbeat_tick = 0;
       p.config_access = false;
@@ -327,6 +329,9 @@ void ProcessKillPoint() {
 }
 
 void ProcessExit(int exit_code) {
+  if (ProcessCurrent()->raw_mode) {
+    ReadLineSetRaw(false);
+  }
   CloseFiles(ProcessCurrent());
   UdrvRelease(ProcessCurrent());
   {

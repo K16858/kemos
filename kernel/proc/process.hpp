@@ -61,6 +61,8 @@ struct Process {
   Process* parent;
   int exit_code;
   bool faulted;
+  // コンソールをrawモードにしている。終了時に解除する
+  bool raw_mode;
   ProcessCapture* capture;
   // 最後にSYS_SVC_HEARTBEATを呼んだ時刻(起動時もここに記録する)
   uint64_t heartbeat_tick;

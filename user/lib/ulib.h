@@ -41,5 +41,11 @@ long config_get(const char* key, char* buf, unsigned long cap);
 
 long svc_heartbeat(void);
 
+// 1でコンソールをrawモードにする: read(0)は行編集なしのバイト列(矢印はESC [ A など、Enterは\r、Backspaceは0x7f)を返し、
+// 出力はVT100の一部(CSI H/J/K/m/?25h/?25l)を解釈する。プロセス終了で解除される
+long term_raw(int on);
+// コンソールの大きさ。rows<<16|cols
+long term_size(void);
+
 // シェルの1行を実行し、結果のJSONをbuf(cap<=SHELL_BUF_MAX)へ書いて長さを返す。収まらなければ-ERANGE
 long shell_run(const char* line, char* buf, unsigned long cap);

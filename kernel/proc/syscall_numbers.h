@@ -7,7 +7,7 @@
 enum SyscallNumber {
   SYS_EXIT = 0,      // exit(code)
   SYS_WRITE = 1,     // write(fd, buf, len): fd 1/2 はコンソール、3以降はファイルまたはソケット。書いたバイト数を返す
-  SYS_READ = 2,      // read(fd, buf, len): fd 0 はコンソールから1行('\n'込み)、3以降はファイルまたはソケット(読めるまで待つ。タイムアウトは-ETIMEDOUT)。読んだバイト数を返す(0はEOF)
+  SYS_READ = 2,      // read(fd, buf, len): fd 0 はコンソールから1行('\n'込み。rawモードでは読めたバイト列)、3以降はファイルまたはソケット(読めるまで待つ。タイムアウトは-ETIMEDOUT)。読んだバイト数を返す(0はEOF)
   SYS_GETPID = 3,    // getpid()
   SYS_SLEEP_MS = 4,  // sleep_ms(ms)
   SYS_UPTIME_MS = 5, // uptime_ms()
@@ -25,6 +25,8 @@ enum SyscallNumber {
   SYS_TLS_CONNECT = 17,  // tls_connect(ip, port, host, timeout_ms): TLS 1.2。証明書をhostに対して検証し、fdを返す。受信タイムアウトでfdは使えなくなる
   SYS_SHELL = 70,        // shell(line, buf, cap): シェルの1行を実行し、結果のJSONをbufへ書いて長さを返す。一部コマンドは拒否される(JSONのcode=refused)。収まらなければ-ERANGE、capの上限は SHELL_BUF_MAX
   SYS_CONFIG_GET = 90,   // config_get(key, buf, cap): /etc/kemos.conf の値をNUL終端でbufへ書き、長さを返す。コンソールの run で起動したエージェントだけが使え、他は-EACCES。無いキーは-ENOENT、収まらなければ-ERANGE
+  SYS_TERM_RAW = 100,    // term_raw(on): 1でrawモード(fd 0の読みが行編集なしのバイト列になり、出力はログに出さない)。プロセス終了で解除される
+  SYS_TERM_SIZE = 101,   // term_size(): rows<<16 | cols
   SYS_SVC_HEARTBEAT = 50, // svc_heartbeat(): サービスマネージャへ生存を知らせる
   SYS_BRK = 60,          // brk(addr): ヒープ末尾をaddrへ動かして新しい末尾を返す。0なら現在の末尾を返すだけ。範囲外やメモリ不足は-ENOMEM
   SYS_TIME = 61          // time(): UNIX秒
