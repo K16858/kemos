@@ -13,7 +13,7 @@ enum SyscallNumber {
   SYS_UPTIME_MS = 5, // uptime_ms()
   SYS_OPEN = 6,      // open(path, flags): OPEN_* の組み合わせ。fd(3以降)を返す。ディレクトリはOPEN_READのみ
   SYS_CLOSE = 7,     // close(fd)
-  SYS_LSEEK = 8,     // lseek(fd, offset): 絶対位置へ移す。offsetを返す
+  SYS_LSEEK = 8,     // lseek(fd, offset, whence): whenceはSEEK_*。移動後の位置を返す
   SYS_STAT = 9,      // stat(path, UserStat*)
   SYS_READDIR = 10,  // readdir(fd, UserDirent*): ディレクトリfdから1件。1=取得 0=終端
   SYS_MKDIR = 11,    // mkdir(path)
@@ -25,6 +25,8 @@ enum SyscallNumber {
   SYS_TLS_CONNECT = 17,  // tls_connect(ip, port, host, timeout_ms): TLS 1.2。証明書をhostに対して検証し、fdを返す。受信タイムアウトでfdは使えなくなる
   SYS_SVC_HEARTBEAT = 50 // svc_heartbeat(): サービスマネージャへ生存を知らせる
 };
+
+enum { SEEK_SET = 0, SEEK_CUR = 1, SEEK_END = 2 };
 
 enum Errno {
   EPERM = 1,

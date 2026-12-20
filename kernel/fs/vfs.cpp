@@ -427,13 +427,27 @@ FsError VfsTruncate(int fd, uint32_t size) {
   return FatTruncate(f->mount->vol, &f->entry, size);
 }
 
-FsError VfsSeek(int fd, uint64_t offset) {
+FsError VfsSeek(int fd, int64_t offset, int whence, uint64_t* pos) {
   MutexLock lock(g_lock);
   File* f = GetFile(fd);
   if (f == nullptr || FatIsDir(f->entry)) {
     return FsError::kInvalid;
   }
-  f->pos = offset;
+  int64_t base;
+  if (whence == 0) {
+    base = 0;
+  } else if (whence == 1) {
+    base = static_cast<int64_t>(f->pos);
+  } else if (whence == 2) {
+    base = f->entry.size;
+  } else {
+    return FsError::kInvalid;
+  }
+  if (offset < -base) {
+    return FsError::kInvalid;
+  }
+  f->pos = static_cast<uint64_t>(base + offset);
+  *pos = f->pos;
   return FsError::kOk;
 }
 

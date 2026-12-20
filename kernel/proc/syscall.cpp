@@ -291,13 +291,14 @@ int64_t SysConnect(Process* proc, FdKind kind, uint64_t ip_value, uint64_t port,
   return slot;
 }
 
-int64_t SysLseek(Process* proc, uint64_t fd, uint64_t offset) {
+int64_t SysLseek(Process* proc, uint64_t fd, int64_t offset, uint64_t whence) {
   const int* slot = FileSlot(proc, fd);
   if (slot == nullptr) {
     return -EBADF;
   }
-  const FsError err = VfsSeek(*slot, offset);
-  return err == FsError::kOk ? static_cast<int64_t>(offset) : ErrnoFromFs(err);
+  uint64_t pos;
+  const FsError err = VfsSeek(*slot, offset, static_cast<int>(whence), &pos);
+  return err == FsError::kOk ? static_cast<int64_t>(pos) : ErrnoFromFs(err);
 }
 
 int64_t SysStat(Process* proc, uint64_t path_addr, uint64_t out_addr) {
@@ -489,7 +490,7 @@ extern "C" void SyscallDispatch(SyscallFrame* frame) {
       result = SysClose(proc, frame->rdi);
       break;
     case SYS_LSEEK:
-      result = SysLseek(proc, frame->rdi, frame->rsi);
+      result = SysLseek(proc, frame->rdi, static_cast<int64_t>(frame->rsi), frame->rdx);
       break;
     case SYS_STAT:
       result = SysStat(proc, frame->rdi, frame->rsi);
