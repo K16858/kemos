@@ -18,7 +18,7 @@ import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-from kemos import Crash, Kemos, KemosError
+from kemos import Crash, Kemos, KemosError, VmDied
 import mock_ai
 import mock_web
 from vm import MACHINES, StartError, sdk_args
@@ -28,7 +28,7 @@ EDITIONS = ("server", "desktop")
 ERROR_CODES = {"failed", "usage", "not_found", "io", "busy", "no_device",
                "timeout", "no_memory", "refused"}
 # commands the meta-check must not run, or runs with fixed arguments
-META_SKIP = {"fault", "mode", "clear", "gui"}
+META_SKIP = {"fault", "mode", "clear", "gui", "reboot", "shutdown"}
 META_ARGS = {"echo": "hello", "lspci": "", "memmap": ""}
 
 # (command, expected "ok"); NEEDS_MSI = ok only on machines whose NIC has MSI
@@ -1339,6 +1339,63 @@ def agent_internet_checks(report):
         report.run("agent real %s dummy key" % provider, fn)
 
 
+def power_checks(report, machine):
+    def shutdown():
+        with Kemos(machine) as k:
+            try:
+                k.call("shutdown")
+            except VmDied:
+                return "QEMU exited"
+            raise AssertionError("still running")
+    report.run("shutdown", shutdown)
+
+    def reboot():
+        with Kemos(machine, qemu_arg=["-action", "reboot=reset"]) as k:
+            check_doc(k.call("sleep 1"), True)
+            assert k.call("uptime")["ms"] >= 1000
+            k.send(b"99 reboot\n")
+            k.read_until(b"\n> ")
+            k.reenter_machine_mode()
+            doc = k.call("uptime")
+            assert doc["ms"] < 1000, doc
+            return "uptime restarted: %d ms" % doc["ms"]
+    report.run("reboot", reboot)
+
+
+def locale_checks(report):
+    def date(config, want_ok=True, **expect):
+        with tempfile.TemporaryDirectory() as tmp:
+            image = os.path.join(tmp, "disk.img")
+            make_disk(image, config)
+            with Kemos("q35-fs", image) as k:
+                doc = k.call("date")
+                check_doc(doc, want_ok, expect)
+                return doc, k.call("kbd")["layout"]
+
+    def no_config():
+        return str(date([], timezone="Z"))
+    report.run("locale: none set", no_config)
+
+    def jp_tokyo():
+        doc, layout = date(["keyboard_layout=jp", "timezone=+09:00"],
+                           timezone="+09:00")
+        assert layout == "jp", layout
+        return str(doc)
+    report.run("locale: jp +09:00", jp_tokyo)
+
+    def west():
+        return str(date(["keyboard_layout=us", "timezone=-03:30"],
+                        timezone="-03:30"))
+    report.run("locale: us -03:30", west)
+
+    def invalid():
+        doc, layout = date(["keyboard_layout=dvorak", "timezone=tokyo"], False)
+        assert "timezone" in doc["error"], doc
+        assert layout == "us", layout
+        return str(doc)
+    report.run("locale: invalid values", invalid)
+
+
 def stack_overflow_check(report):
     def overflow():
         with Kemos("pc") as k:
@@ -1683,6 +1740,9 @@ def main():
         if args.internet:
             agent_internet_checks(report)
         svc_persistence(report)
+        locale_checks(report)
+    if args.machine in ("pc", "q35-full"):
+        power_checks(report, args.machine)
     mocks.shutdown()
     if args.machine == "pc":
         stack_overflow_check(report)
