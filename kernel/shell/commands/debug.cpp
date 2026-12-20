@@ -118,9 +118,6 @@ Status CmdIrqTest(const char* args, Output& out) {
   const uint32_t icr = regs[kRegIcr / 4];
 
   const bool fired = after != before;
-  out.Text("irqtest %s: vector 0x%x count %u -> %u icr=0x%x %s\n",
-           msix ? "msix" : "msi", g_irq_vector, before, after, icr,
-           fired ? "OK" : "FAILED");
   out.Str("mode", msix ? "msix" : "msi");
   out.Uint("vector", g_irq_vector);
   out.Uint("before", before);
