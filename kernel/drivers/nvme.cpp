@@ -1,6 +1,7 @@
 #include "drivers/nvme.hpp"
 
 #include <cstdint>
+#include <cstring>
 
 #include "block/block.hpp"
 #include "interrupt/timer.hpp"
@@ -30,6 +31,7 @@ constexpr uint32_t kCstsCfs = 1u << 1;
 constexpr uint8_t kAdminCreateSq = 0x01;
 constexpr uint8_t kAdminCreateCq = 0x05;
 constexpr uint8_t kAdminIdentify = 0x06;
+constexpr uint8_t kIoFlush = 0x00;
 constexpr uint8_t kIoWrite = 0x01;
 constexpr uint8_t kIoRead = 0x02;
 
@@ -68,6 +70,7 @@ struct Controller {
   unsigned long long data_phys[2];
   uint8_t* data_virt[2];
   char name[8];
+  char model[41];
   BlockDevice device;
   // Execute とバウンスバッファは再入不可なので、転送全体を直列化する
   Mutex io_mutex;
@@ -244,6 +247,13 @@ bool BlockWrite(BlockDevice* dev, uint64_t lba, uint32_t count,
                   true);
 }
 
+bool BlockFlush(BlockDevice* dev) {
+  Controller* c = static_cast<Controller*>(dev->ctx);
+  MutexLock lock(c->io_mutex);
+  Command cmd = MakeCommand(kIoFlush, c->nsid, 0, 0);
+  return Execute(c, &c->io, &cmd) == 0;
+}
+
 bool ResetAndEnable(Controller* c) {
   if ((Read32(c, kRegCc) & kCcEn) != 0) {
     Write32(c, kRegCc, 0);
@@ -338,6 +348,11 @@ bool InitController(const PciDevice* dev, Controller* c) {
     printk("nvme: identify controller failed\n");
     return false;
   }
+  memcpy(c->model, id + 24, 40);
+  c->model[40] = '\0';
+  for (int i = 39; i >= 0 && (c->model[i] == ' ' || c->model[i] == '\0'); --i) {
+    c->model[i] = '\0';
+  }
   const uint8_t mdts = id[77];
   c->max_transfer = kMaxTransfer;
   if (mdts != 0 && (kPageSize << mdts) < kMaxTransfer) {
@@ -380,7 +395,8 @@ bool InitController(const PciDevice* dev, Controller* c) {
   c->name[5] = 'n';
   c->name[6] = '1';
   c->name[7] = '\0';
-  c->device = {c->name, 1u << lbads, nsze, BlockRead, BlockWrite, c};
+  c->device = {c->name,  1u << lbads, nsze,        BlockRead,
+               BlockWrite, c,          BlockFlush, c->model};
   RegisterBlockDevice(&c->device);
   printk("%s: nsid=%u %lu sectors x %u B, mqes=%u\n", c->name, c->nsid,
          nsze, c->device.sector_size, mqes);

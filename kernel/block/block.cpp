@@ -47,3 +47,7 @@ BlockDevice* FindBlockDevice(const char* name) {
   }
   return nullptr;
 }
+
+bool FlushBlockDevice(BlockDevice* dev) {
+  return dev->flush == nullptr || dev->flush(dev);
+}

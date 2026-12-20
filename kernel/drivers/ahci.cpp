@@ -74,6 +74,7 @@ struct Disk {
   unsigned long long data_phys[kMaxPrdt];
   uint8_t* data_virt[kMaxPrdt];
   char name[4];
+  char model[41];
   BlockDevice device;
   // Execute とバウンスバッファは再入不可なので、転送全体を直列化する
   Mutex io_mutex;
@@ -251,12 +252,16 @@ bool BlockWrite(BlockDevice* dev, uint64_t lba, uint32_t count,
                 const void* buf) {
   Disk* d = static_cast<Disk*>(dev->ctx);
   MutexLock lock(d->io_mutex);
-  // Flush after every write: the kernel has no sync, so a write must be on
-  // the medium when it returns.
   return Transfer(d, lba, count,
                   const_cast<uint8_t*>(static_cast<const uint8_t*>(buf)),
                   true) &&
          Execute(d, kAtaFlushCacheExt, 0, 0, 0, false);
+}
+
+bool BlockFlush(BlockDevice* dev) {
+  Disk* d = static_cast<Disk*>(dev->ctx);
+  MutexLock lock(d->io_mutex);
+  return Execute(d, kAtaFlushCacheExt, 0, 0, 0, false);
 }
 
 void CopyModel(const uint16_t* words, char* model) {
@@ -304,7 +309,7 @@ bool InitDisk(volatile uint8_t* port) {
   Write32(port, kPxIs, 0xffffffffu);
   StartPort(port);
 
-  d->device = {d->name, 512, 0, BlockRead, BlockWrite, d};
+  d->device = {d->name, 512, 0, BlockRead, BlockWrite, d, BlockFlush, d->model};
   if (!Execute(d, kAtaIdentify, 0, 0, 512, false)) {
     printk("ahci: %s identify failed\n", d->name);
     return false;
@@ -325,8 +330,7 @@ bool InitDisk(volatile uint8_t* port) {
   const uint64_t sectors = id[100] | static_cast<uint64_t>(id[101]) << 16 |
                            static_cast<uint64_t>(id[102]) << 32 |
                            static_cast<uint64_t>(id[103]) << 48;
-  char model[41];
-  CopyModel(id, model);
+  CopyModel(id, d->model);
   d->device.sector_size = sector_size;
   d->device.sector_count = sectors;
   RegisterBlockDevice(&d->device);
@@ -336,7 +340,7 @@ bool InitDisk(volatile uint8_t* port) {
   } else {
     printk("ahci: %s %lu MB", d->name, mb);
   }
-  printk(" model \"%s\" (%lu sectors x %u B)\n", model, sectors, sector_size);
+  printk(" model \"%s\" (%lu sectors x %u B)\n", d->model, sectors, sector_size);
   return true;
 }
 

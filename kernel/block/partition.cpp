@@ -54,6 +54,11 @@ bool PartWrite(BlockDevice* dev, uint64_t lba, uint32_t count,
   return p->parent->write(p->parent, p->first_lba + lba, count, buf);
 }
 
+bool PartFlush(BlockDevice* dev) {
+  const Partition* p = static_cast<Partition*>(dev->ctx);
+  return FlushBlockDevice(p->parent);
+}
+
 void AppendUint(char* out, int* n, unsigned v) {
   char tmp[10];
   int len = 0;
@@ -93,7 +98,8 @@ void AddPartition(BlockDevice* disk, unsigned slot, uint64_t first,
   p->name[n] = '\0';
   p->parent = disk;
   p->first_lba = first;
-  p->dev = {p->name, disk->sector_size, sectors, PartRead, PartWrite, p};
+  p->dev = {p->name, disk->sector_size, sectors, PartRead, PartWrite, p,
+            PartFlush};
   if (!RegisterBlockDevice(&p->dev)) {
     printk("part: block device table full\n");
     return;
