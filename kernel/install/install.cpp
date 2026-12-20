@@ -23,6 +23,7 @@ constexpr uint32_t kMaxPath = 64;
 
 BootFile g_kernel;
 BootFile g_loader;
+BootFile g_sdk;
 uint8_t g_compare[kCompareChunk];
 
 struct Image {
@@ -31,9 +32,19 @@ struct Image {
   uint32_t size;
 };
 
-constexpr int kMaxImages = 40;
+constexpr int kMaxImages = 128;
 Image g_images[kMaxImages];
 int g_image_count = 0;
+
+constexpr int kMaxSdkDirs = 16;
+char g_sdk_dirs[kMaxSdkDirs][kMaxPath];
+int g_sdk_dir_count = 0;
+
+constexpr uint32_t kTarBlock = 512;
+constexpr uint32_t kTarSizeOffset = 124;
+constexpr uint32_t kTarTypeOffset = 156;
+constexpr uint32_t kTarMagicOffset = 257;
+constexpr uint32_t kTarNameBytes = 100;
 
 void AddImage(const char* dir, const char* name, const uint8_t* data,
               uint64_t size) {
@@ -41,6 +52,57 @@ void AddImage(const char* dir, const char* name, const uint8_t* data,
   snprintk(image.path, kMaxPath, "%s%s", dir, name);
   image.data = data;
   image.size = static_cast<uint32_t>(size);
+}
+
+bool TarSize(const uint8_t* header, uint32_t* size) {
+  uint64_t value = 0;
+  for (uint32_t i = 0; i < 11; ++i) {
+    const uint8_t c = header[kTarSizeOffset + i];
+    if (c < '0' || c > '7') {
+      return false;
+    }
+    value = value * 8 + (c - '0');
+  }
+  *size = static_cast<uint32_t>(value);
+  return value <= 0xffffffffu;
+}
+
+bool CollectSdk() {
+  g_sdk_dir_count = 0;
+  const uint8_t* tar = static_cast<const uint8_t*>(PhysToVirt(g_sdk.phys));
+  uint64_t pos = 0;
+  while (pos + kTarBlock <= g_sdk.size && tar[pos] != 0) {
+    const uint8_t* header = tar + pos;
+    uint32_t size;
+    char name[kTarNameBytes + 1];
+    memcpy(name, header, kTarNameBytes);
+    name[kTarNameBytes] = '\0';
+    const size_t name_len = strlen(name);
+    const char type = static_cast<char>(header[kTarTypeOffset]);
+    if (memcmp(header + kTarMagicOffset, "ustar", 5) != 0 ||
+        !TarSize(header, &size) || name_len + 2 > kMaxPath) {
+      return false;
+    }
+    pos += kTarBlock;
+    if (type == '5') {
+      if (g_sdk_dir_count == kMaxSdkDirs) {
+        return false;
+      }
+      if (name[name_len - 1] == '/') {
+        name[name_len - 1] = '\0';
+      }
+      snprintk(g_sdk_dirs[g_sdk_dir_count++], kMaxPath, "/%s", name);
+    } else if (type == '0') {
+      if (g_image_count == kMaxImages || pos + size > g_sdk.size) {
+        return false;
+      }
+      AddImage("/", name, tar + pos, size);
+      pos += (size + kTarBlock - 1) / kTarBlock * kTarBlock;
+    } else {
+      return false;
+    }
+  }
+  return true;
 }
 
 bool CollectImages() {
@@ -58,7 +120,7 @@ bool CollectImages() {
     const Program& program = ProgramAt(i);
     AddImage("/bin/", program.name, program.begin, program.size());
   }
-  return true;
+  return CollectSdk();
 }
 
 void MarkRandomGuid(uint8_t* guid) {
@@ -110,9 +172,11 @@ const char* Fail(ErrorKind* kind, ErrorKind value, const char* message) {
 
 }  // namespace
 
-void InstallSetImages(const BootFile& kernel, const BootFile& loader) {
+void InstallSetImages(const BootFile& kernel, const BootFile& loader,
+                      const BootFile& sdk) {
   g_kernel = kernel;
   g_loader = loader;
+  g_sdk = sdk;
 }
 
 const char* Install(BlockDevice* disk, InstallReport* report,
@@ -126,7 +190,8 @@ const char* Install(BlockDevice* disk, InstallReport* report,
   if (disk->sector_count * disk->sector_size < kMinDiskBytes) {
     return Fail(kind, ErrorKind::kFailed, "disk too small (need 1 GiB)");
   }
-  if (g_kernel.size == 0 || g_loader.size == 0 || !CollectImages()) {
+  if (g_kernel.size == 0 || g_loader.size == 0 || g_sdk.size == 0 ||
+      !CollectImages()) {
     return Fail(kind, ErrorKind::kFailed, "boot images not available");
   }
   uint8_t random[36];
@@ -173,10 +238,15 @@ const char* Install(BlockDevice* disk, InstallReport* report,
   }
   FatEntry dir;
   const char* error = nullptr;
-  static const char* const kDirs[] = {"/EFI", "/EFI/BOOT", "/bin"};
+  static const char* const kDirs[] = {"/EFI", "/EFI/BOOT"};
   for (const char* path : kDirs) {
     if (error == nullptr &&
         FatCreate(vol, path, true, &dir) != FsError::kOk) {
+      error = "mkdir failed";
+    }
+  }
+  for (int i = 0; error == nullptr && i < g_sdk_dir_count; ++i) {
+    if (FatCreate(vol, g_sdk_dirs[i], true, &dir) != FsError::kOk) {
       error = "mkdir failed";
     }
   }

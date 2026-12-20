@@ -60,7 +60,8 @@ void DevicePollMain(void* /*arg*/) {
   FrameBufferConfig frame_buffer_config = g_boot_info.frame_buffer_config;
   InitializePaging(frame_buffer_config, g_boot_info.acpi_rsdp);
   ReleaseBootMemory(g_boot_info.kernel_file.phys);
-  InstallSetImages(g_boot_info.kernel_file, g_boot_info.loader_file);
+  InstallSetImages(g_boot_info.kernel_file, g_boot_info.loader_file,
+                   g_boot_info.sdk_file);
   frame_buffer_config.frame_buffer = static_cast<uint8_t*>(PhysToVirt(
       reinterpret_cast<unsigned long long>(frame_buffer_config.frame_buffer)));
 
