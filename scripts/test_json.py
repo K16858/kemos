@@ -21,7 +21,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 from kemos import Crash, Kemos, KemosError, VmDied
 import mock_ai
 import mock_web
-from vm import MACHINES, StartError, sdk_args
+from vm import MACHINES, SDK_TAR, StartError, sdk_args
 
 DUMMY_KEY = "dummy-not-a-real-key"
 EDITIONS = ("server", "desktop")
@@ -291,6 +291,11 @@ CASES = [
     ("install", False),
     ("install sda", False),
     ("install nope nope", False),
+    ("upgrade", False),
+    ("upgrade nope", False),
+    ("setup now", False),
+    ("run shellrun upgrade sda", True, {"output": "\"code\":\"refused\""}),
+    ("run shellrun setup", True, {"output": "\"code\":\"refused\""}),
     ("bogus", False),
 ]
 
@@ -1496,13 +1501,17 @@ def sata_checks(k, report, image):
     report.run("write and read back", write_read)
 
 
-INSTALL_DISK_MIB = 2048
+INSTALL_DISK_MIB = 1100
 ESP_FIRST_LBA = 2048
 ESP_SECTORS = 512 * 1024 * 2
+DATA_FIRST_LBA = ESP_FIRST_LBA + ESP_SECTORS
+DATA_SECTORS = (INSTALL_DISK_MIB * 2048 - 34 - DATA_FIRST_LBA) // 2048 * 2048
 ESP_TYPE = bytes.fromhex("28732ac11ff8d211ba4b00a0c93ec93b")
+DATA_TYPE = bytes.fromhex("a2a0d0ebe5b9334487c068b6b72699c7")
 
 
 def check_gpt(path, total):
+    """Validates both GPT copies; returns the ESP and data partition bytes."""
     with open(path, "rb") as image:
         image.seek(0)
         mbr = image.read(512)
@@ -1528,13 +1537,17 @@ def check_gpt(path, total):
         assert entries[0] == entries[1], "backup entries differ"
         used = [entries[0][i:i + 128] for i in range(0, 128 * 128, 128)
                 if any(entries[0][i:i + 16])]
-        assert len(used) == 1, "%d partitions" % len(used)
-        assert used[0][:16] == ESP_TYPE, "not an EFI System Partition"
-        first, last = struct.unpack_from("<QQ", used[0], 32)
-        assert (first, last) == (ESP_FIRST_LBA,
-                                 ESP_FIRST_LBA + ESP_SECTORS - 1), (first, last)
-        image.seek(ESP_FIRST_LBA * 512)
-        return image.read(ESP_SECTORS * 512)
+        assert len(used) == 2, "%d partitions" % len(used)
+        parts = []
+        for entry, kind, first, sectors in (
+                (used[0], ESP_TYPE, ESP_FIRST_LBA, ESP_SECTORS),
+                (used[1], DATA_TYPE, DATA_FIRST_LBA, DATA_SECTORS)):
+            assert entry[:16] == kind, "wrong partition type"
+            got = struct.unpack_from("<QQ", entry, 32)
+            assert got == (first, first + sectors - 1), got
+            image.seek(first * 512)
+            parts.append(image.read(sectors * 512))
+        return parts
 
 
 def fat_file(part, path):
@@ -1545,10 +1558,13 @@ def fat_file(part, path):
     data_start = reserved + nfats * fat_sectors
     cluster_bytes = bps * spc
 
+    view = memoryview(part)
+
     def chain(first):
         out = []
         while first < 0x0FFFFFF8:
-            out.append(part[(data_start + (first - 2) * spc) * bps:][:cluster_bytes])
+            start = (data_start + (first - 2) * spc) * bps
+            out.append(view[start:start + cluster_bytes])
             first = struct.unpack_from("<I", fat, first * 4)[0] & 0x0FFFFFFF
         return b"".join(out)
 
@@ -1586,94 +1602,241 @@ def fsck_part(part, path):
     return result.stdout.strip().split("\n")[-1]
 
 
+SETUP_CONF = ("keyboard_layout=jp\ntimezone=+09:00\nai_provider=claude\n"
+              "ai_model=dummy-model\nai_endpoint=http://10.0.2.2:9999\n"
+              "ai_api_key=%s\nai_max_tokens=256\nai_tool_approval=none\n"
+              % DUMMY_KEY)
+
+
+def setup_answers(disk, confirm_disk, final):
+    return [(b"Keyboard layout (us/jp): ", "xx"),
+            (b"please type one of:", None),
+            (b"Keyboard layout (us/jp): ", "jp"),
+            (b"Install to which disk? ", "nope"),
+            (b"no such disk", None),
+            (b"Install to which disk? ", disk),
+            (b"confirm: ", confirm_disk)] + final
+
+
+SETUP_FULL = [
+    (b"for example +09:00, -05:00): ", "9"),
+    (b"minutes 00, 15, 30 or 45)", None),
+    (b"for example +09:00, -05:00): ", "+09:00"),
+    (b"AI agent now? (yes/no) ", "yes"),
+    (b"openai_compat): ", "claude"),
+    (b"Model name: ", "dummy-model"),
+    (b"URL): ", "http://10.0.2.2:9999"),
+    (b"openai_compat): ", DUMMY_KEY),
+    (b"reply: ", "256"),
+    (b"none): ", "none"),
+    (b"begin: ", "install"),
+    (b"Reboot now? (yes/no) ", "no")]
+
+
+def read_to(k, marker):
+    """Console text up to and including marker; later text stays queued."""
+    data = k.read_until(marker, timeout=120)
+    end = data.index(marker) + len(marker)
+    k._buf[:0] = data[end:]
+    return data[:end]
+
+
+def run_dialog(k, answers, tail):
+    """Runs setup in human mode; returns all console text up to `tail`.
+    An answer of None only waits for the text."""
+    check_doc(k.call("mode human"), True)
+    k.send(b"setup\r")
+    out = b""
+    for expect, answer in answers:
+        out += read_to(k, expect)
+        if answer is not None:
+            k.send(answer.encode() + b"\r")
+    out += read_to(k, tail)
+    k.reenter_machine_mode()
+    return out
+
+
 def install_checks(report):
     tmp = tempfile.TemporaryDirectory()
     blank = os.path.join(tmp.name, "blank.img")
     size = INSTALL_DISK_MIB * 1024 * 1024
     with open(blank, "wb") as f:
         f.truncate(size)
+    empty = os.path.join(tmp.name, "empty")
+    os.makedirs(empty)
+    kernel = os.path.join(ROOT, "kernel.elf")
+    padded = os.path.join(tmp.name, "kernel-new.elf")
+    with open(kernel, "rb") as f, open(padded, "wb") as g:
+        g.write(f.read() + bytes(4099))
+
+    def live_image(name, kernel_path):
+        path = os.path.join(tmp.name, name)
+        subprocess.run([sys.executable,
+                        os.path.join(ROOT, "scripts", "make_disk.py"), path,
+                        "--size-mib", "48", "--bin-dir", empty, "--live",
+                        "--file", "EFI/BOOT/BOOTX64.EFI="
+                        + os.path.join(ROOT, "Loader.efi"),
+                        "--file", "kernel.elf=" + kernel_path,
+                        "--file", "sdk.tar=" + SDK_TAR],
+                       check=True, capture_output=True)
+        return path
+    live = live_image("live.img", kernel)
+    live_new = live_image("live-new.img", padded)
+    esp_file = os.path.join(tmp.name, "esp.part")
+    data_file = os.path.join(tmp.name, "data.part")
     disk = []
-    try:
-        with Kemos("q35-sata", blank, timeout=60) as k:
-            def find_disk():
-                doc = k.call("lsblk")
-                check_doc(doc, True)
-                names = [d["name"] for d in doc["devices"]
-                         if d["bytes"] == size and d["name"].startswith("sd")]
-                assert len(names) == 1, doc
-                disk.append(names[0])
-                return names[0]
-            report.run("install: find blank disk", find_disk)
-            if not disk:
-                return
-            name = disk[0]
 
-            def usage():
-                for cmd in ("install", "install " + name,
-                            "install %s %sx" % (name, name),
-                            "install %s %s extra" % (name, name)):
-                    doc = k.call(cmd)
-                    check_doc(doc, False)
-                    assert doc["code"] == "usage", (cmd, doc)
-                doc = k.call("install nope nope")
+    def guarded(label, fn):
+        try:
+            report.run(label, fn)
+        except (StartError, KemosError) as e:
+            report.failed += 1
+            print("FAIL %s: %s" % (label, e))
+
+    def host_check(conf):
+        def check():
+            esp, data = check_gpt(blank, size // 512)
+            fsck = fsck_part(esp, esp_file) + " | " + fsck_part(data, data_file)
+            for path, built in (("kernel.elf", "kernel.elf"),
+                                ("EFI/BOOT/BOOTX64.EFI", "Loader.efi"),
+                                ("sdk.tar", "build/sdk.tar")):
+                with open(os.path.join(ROOT, built), "rb") as f:
+                    assert fat_file(esp, path) == f.read(), path + " differs"
+            if conf is None:
+                try:
+                    fat_file(esp, "etc/kemos.conf")
+                except AssertionError:
+                    pass
+                else:
+                    raise AssertionError("install wrote a config file")
+            else:
+                assert fat_file(esp, "etc/kemos.conf") == conf.encode()
+            return fsck
+        return check
+
+    def plain_install():
+        with Kemos("q35-sata", blank, timeout=60, boot_image=live) as k:
+            doc = k.call("hello")
+            check_doc(doc, True, {"live": True})
+            doc = k.call("lsblk")
+            check_doc(doc, True)
+            names = [d["name"] for d in doc["devices"]
+                     if d["bytes"] == size and d["name"].startswith("sd")]
+            assert len(names) == 1, doc
+            assert all(d.get("model") for d in doc["devices"]
+                       if d["name"] in names), doc
+            disk.append(names[0])
+            name = names[0]
+            for cmd in ("install", "install " + name,
+                        "install %s %sx" % (name, name),
+                        "install %s %s extra" % (name, name), "upgrade",
+                        "upgrade a b", "setup now"):
+                doc = k.call(cmd)
+                check_doc(doc, False)
+                assert doc["code"] == "usage", (cmd, doc)
+            for cmd in ("install nope nope", "upgrade nope",
+                        "install %sp1 %sp1" % (name, name)):
+                doc = k.call(cmd)
                 check_doc(doc, False)
                 assert doc["code"] == "no_device", doc
-                doc = k.call("install %sp1 %sp1" % (name, name))
-                check_doc(doc, False)
-                assert doc["code"] == "no_device", doc
-                assert not any(d["name"] != name and d["bytes"] == size
-                               for d in k.call("lsblk")["devices"])
-            report.run("install: usage errors", usage)
-
-            def run_install():
-                doc = k.call("install %s %s" % (name, name))
-                check_doc(doc, True, {"disk": name, "partition": name + "p1",
-                                      "esp_lba": ESP_FIRST_LBA,
-                                      "esp_sectors": ESP_SECTORS,
-                                      "verified": True})
-                assert doc["files"] >= 3, doc
-                lsblk = k.call("lsblk")
-                assert any(d["name"] == name + "p1"
-                           and d["sector_count"] == ESP_SECTORS
-                           for d in lsblk["devices"]), lsblk
-                return str(doc)
-            report.run("install: run", run_install)
-    except (StartError, KemosError) as e:
-        report.failed += 1
-        print("FAIL install: %s" % e)
+            doc = k.call("upgrade " + name)
+            check_doc(doc, False)
+            assert doc["code"] == "not_found", doc
+            doc = k.call("setup")
+            check_doc(doc, False)
+            assert doc["code"] == "refused", doc
+            doc = k.call("install %s %s" % (name, name), timeout=120)
+            check_doc(doc, True, {"disk": name, "partition": name + "p1",
+                                  "esp_lba": ESP_FIRST_LBA,
+                                  "esp_sectors": ESP_SECTORS,
+                                  "data_partition": name + "p2",
+                                  "data_lba": DATA_FIRST_LBA,
+                                  "data_sectors": DATA_SECTORS,
+                                  "verified": True})
+            assert doc["files"] >= 3, doc
+            sizes = {d["name"]: d["sector_count"]
+                     for d in k.call("lsblk")["devices"]}
+            assert sizes[name + "p1"] == ESP_SECTORS, sizes
+            assert sizes[name + "p2"] == DATA_SECTORS, sizes
+            return str(doc)
+    guarded("install: usage, refusals, run", plain_install)
+    if not disk:
         return
+    name = disk[0]
+    guarded("install: GPT, fsck, file bytes", lambda: host_check(None)())
 
-    def host_check():
-        part = check_gpt(blank, size // 512)
-        fsck = fsck_part(part, os.path.join(tmp.name, "esp.part"))
-        for path, built in (("kernel.elf", "kernel.elf"),
-                            ("EFI/BOOT/BOOTX64.EFI", "Loader.efi"),
-                            ("sdk.tar", "build/sdk.tar")):
-            with open(os.path.join(ROOT, built), "rb") as f:
-                assert fat_file(part, path) == f.read(), path + " differs"
-        return fsck
-    report.run("install: GPT, fsck, file bytes", host_check)
+    def cancelled_setup():
+        with Kemos("q35-sata", blank, timeout=60, boot_image=live) as k:
+            out = run_dialog(k, setup_answers(name, "other", []),
+                             b"setup cancelled, nothing was changed")
+            assert b"EVERYTHING on %s will be erased" % name.encode() in out, out
+            doc = k.call("lsblk")
+            assert any(d["name"] == name + "p1" for d in doc["devices"]), doc
+            return "cancelled"
+    guarded("setup: wrong confirmation changes nothing", cancelled_setup)
+    guarded("setup: still the plain install", lambda: host_check(None)())
+
+    def full_setup():
+        with Kemos("q35-sata", blank, timeout=60, boot_image=live) as k:
+            out = run_dialog(k, setup_answers(name, name, SETUP_FULL),
+                             b"\n> ")
+            assert DUMMY_KEY.encode() not in out, "API key echoed"
+            assert b"KEMOS is installed on " + name.encode() in out, out
+            assert b"AI agent:   configured" in out, out
+            return "installed"
+    guarded("setup: scripted answers", full_setup)
+    guarded("setup: GPT, fsck, config", lambda: host_check(SETUP_CONF)())
 
     def boot_alone():
         with Kemos("q35", timeout=60, boot_image=blank) as k:
             hello = k.call("hello")
-            check_doc(hello, True)
+            check_doc(hello, True, {"live": False})
             doc = k.call("mount")
             check_doc(doc, True)
             assert [(m["device"], m["path"]) for m in doc["mounts"]] == \
-                [(disk[0] + "p1", "/")], doc
+                [(name + "p1", "/"), (name + "p2", "/data")], doc
             doc = k.call("run /bin/hello")
             check_doc(doc, True, {"output": "hello from pid"})
+            check_doc(k.call("write /data/marker.txt keep me"), True)
             check_doc(k.call("write /tcc_main.c int main(void){return 7;}"), True)
             check_doc(k.call("run /bin/tcc -o /tcc_main.elf /tcc_main.c"), True,
                       {"exit_code": 0, "output": ""})
             check_doc(k.call("run /tcc_main.elf"), True, {"exit_code": 7})
+            doc = k.call("ls /data")
+            check_doc(doc, True)
+            assert [e["name"] for e in doc["entries"]] == ["marker.txt"], doc
             return hello["name"]
-    try:
-        report.run("install: boot from installed disk", boot_alone)
-    except (StartError, KemosError) as e:
-        report.failed += 1
-        print("FAIL install boot: %s" % e)
+    guarded("install: boot from installed disk, /data mounted", boot_alone)
+
+    def upgrade():
+        with Kemos("q35-sata", blank, timeout=60, boot_image=live_new) as k:
+            doc = k.call("upgrade " + name, timeout=120)
+            check_doc(doc, True, {"disk": name, "partition": name + "p1",
+                                  "verified": True})
+            doc = k.call("mount")
+            check_doc(doc, True)
+            assert sorted(m["path"] for m in doc["mounts"]) == ["/", "/data"], doc
+            return str(doc)
+    guarded("upgrade: run", upgrade)
+
+    def upgraded_disk():
+        esp, data = check_gpt(blank, size // 512)
+        fsck = fsck_part(esp, esp_file) + " | " + fsck_part(data, data_file)
+        with open(padded, "rb") as f:
+            assert fat_file(esp, "kernel.elf") == f.read(), "kernel not replaced"
+        assert fat_file(esp, "etc/kemos.conf") == SETUP_CONF.encode(), "config changed"
+        assert fat_file(data, "marker.txt") == b"keep me", "data changed"
+        return fsck
+    guarded("upgrade: kernel replaced, config and data kept, fsck", upgraded_disk)
+
+    def boot_upgraded():
+        with Kemos("q35", timeout=60, boot_image=blank) as k:
+            check_doc(k.call("hello"), True, {"live": False})
+            check_doc(k.call("cat /data/marker.txt"), True,
+                      {"content": "keep me"})
+            check_doc(k.call("run /bin/hello"), True, {"output": "hello from pid"})
+            return "ok"
+    guarded("upgrade: boot again", boot_upgraded)
 
 
 def main():
