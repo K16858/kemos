@@ -438,6 +438,8 @@ void WriteNicdiag(Output& out, const Rtl8168Diag& d) {
   out.Uint("rx_ipv4", d.rx_ipv4);
   out.Uint("rx_arp", d.rx_arp);
   out.Uint("rx_other", d.rx_other);
+  out.Uint("last_ipv4_len", d.last_ipv4_len);
+  out.Uint("last_ipv4_total", d.last_ipv4_total);
   out.Bool("tally_ok", d.tally_ok);
   out.Uint("tx_ok", d.tx_ok);
   out.Uint("rx_ok", d.rx_ok);

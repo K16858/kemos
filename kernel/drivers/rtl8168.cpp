@@ -94,6 +94,8 @@ struct Rtl8168 {
   uint64_t rx_ipv4;
   uint64_t rx_arp;
   uint64_t rx_other;
+  uint32_t last_ipv4_len;
+  uint32_t last_ipv4_total;
   bool ready;
 };
 
@@ -223,6 +225,8 @@ void Poll(NetIf& netif) {
       const uint16_t type = static_cast<uint16_t>(frame[12] << 8 | frame[13]);
       if (type == kEtherIpv4) {
         ++g_nic.rx_ipv4;
+        g_nic.last_ipv4_len = static_cast<uint32_t>(len);
+        g_nic.last_ipv4_total = static_cast<uint32_t>(frame[16] << 8 | frame[17]);
       } else if (type == kEtherArp) {
         ++g_nic.rx_arp;
       } else {
@@ -344,6 +348,8 @@ bool Rtl8168GetDiag(Rtl8168Diag* diag) {
   diag->rx_ipv4 = g_nic.rx_ipv4;
   diag->rx_arp = g_nic.rx_arp;
   diag->rx_other = g_nic.rx_other;
+  diag->last_ipv4_len = g_nic.last_ipv4_len;
+  diag->last_ipv4_total = g_nic.last_ipv4_total;
   if (g_nic.tally_phys == 0) {
     return true;
   }
