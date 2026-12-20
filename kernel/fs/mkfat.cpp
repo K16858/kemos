@@ -4,7 +4,7 @@
 
 namespace {
 
-constexpr uint32_t kClusterBytes = 4096;
+constexpr uint64_t kGiB = 1024ull * 1024 * 1024;
 constexpr uint32_t kReserved = 32;
 constexpr uint32_t kFsInfoSector = 1;
 constexpr uint32_t kBackupSector = 6;
@@ -23,6 +23,18 @@ void Put16(uint8_t* p, uint32_t v) {
 void Put32(uint8_t* p, uint32_t v) {
   Put16(p, v);
   Put16(p + 2, v >> 16);
+}
+
+// Keeps the FAT small: 4 KiB clusters up to 32 GiB, then doubling per
+// doubling of the device up to 32 KiB. The 28-bit cluster limit then holds up
+// to the 2 TiB a 32-bit sector count addresses.
+uint32_t ClusterBytes(uint64_t device_bytes) {
+  uint32_t bytes = 4096;
+  for (uint64_t limit = 32 * kGiB; device_bytes > limit && bytes < 32768;
+       limit *= 2) {
+    bytes *= 2;
+  }
+  return bytes;
 }
 
 bool WriteZeros(BlockDevice* dev, uint64_t lba, uint64_t sectors) {
@@ -44,11 +56,11 @@ bool WriteZeros(BlockDevice* dev, uint64_t lba, uint64_t sectors) {
 bool FatFormat(BlockDevice* dev, uint32_t hidden_sectors, const char* label,
                uint32_t serial) {
   const uint32_t ss = dev->sector_size;
-  if (ss < 512 || ss > kClusterBytes || dev->sector_count > 0xffffffffull) {
+  if (ss < 512 || ss > 4096 || dev->sector_count > 0xffffffffull) {
     return false;
   }
   const uint32_t total = static_cast<uint32_t>(dev->sector_count);
-  const uint32_t spc = kClusterBytes / ss;
+  const uint32_t spc = ClusterBytes(dev->sector_count * ss) / ss;
 
   uint32_t fat_sectors = 1;
   uint32_t clusters;
