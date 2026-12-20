@@ -1,6 +1,7 @@
 #include "drivers/i2c_dw.hpp"
 #include "drivers/input/hid_report.hpp"
 #include "drivers/input/i2c_hid.hpp"
+#include "drivers/input/i2c_touchpad.hpp"
 #include "interrupt/timer.hpp"
 #include "shell/command.hpp"
 
@@ -171,6 +172,16 @@ Status CmdI2cScan(const char* args, Output& out) {
     out.EndObject();
   }
   out.EndArray();
+
+  const I2cTouchpadStatus tp = I2cTouchpadGetStatus();
+  out.BeginObject("touchpad");
+  out.Str("state", tp.state);
+  out.Uint("ctrl", tp.ctrl);
+  out.Hex("addr", tp.addr);
+  out.Hex("vendor", tp.vendor);
+  out.Hex("product", tp.product);
+  out.Uint("read_errors", tp.read_errors);
+  out.EndObject();
 
   out.BeginArray("acks");
   for (int i = 0; i < I2cControllerCount(); ++i) {
