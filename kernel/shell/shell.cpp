@@ -42,7 +42,6 @@ const Group kGroups[] = {
     {"random", &kRandomCommands},
     {"test", &kJsonCommands},
     {"config", &kConfigCommands},
-    {"ai", &kAiCommands},
     {"service", &kSvcCommands},
 };
 

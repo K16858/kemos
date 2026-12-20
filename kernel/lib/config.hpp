@@ -7,7 +7,7 @@
 // are taken literally (no quotes or escapes). The file is read on every call
 // (no cache), so edits take effect immediately.
 //
-// Values may be secrets (anthropic_api_key): copy them only into the caller's
+// Values may be secrets (ai_api_key): copy them only into the caller's
 // buffer, and never print or log them.
 constexpr const char* kConfigPath = "/etc/kemos.conf";
 constexpr size_t kConfigMaxBytes = 4096;
