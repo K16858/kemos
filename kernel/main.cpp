@@ -7,6 +7,7 @@
 #include "cpu/segment.hpp"
 #include "crypto/random.hpp"
 #include "drivers/e1000.hpp"
+#include "drivers/rtl8168.hpp"
 #include "fs/vfs.hpp"
 #include "block/partition.hpp"
 #include "drivers/nvme.hpp"
@@ -116,6 +117,8 @@ void DevicePollMain(void* /*arg*/) {
   InitializeNet();
   printk("boot: e1000\n");
   InitializeE1000();
+  printk("boot: rtl8168\n");
+  InitializeRtl8168();
   printk("boot: clock\n");
   InitializeWallClock();
   printk("boot: random\n");
