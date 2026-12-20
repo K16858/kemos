@@ -10,7 +10,6 @@ BUILD_DIR := $(EDK2_DIR)/Build/LoaderX64/DEBUG_CLANG38/X64
 LOADER_EFI := $(BUILD_DIR)/Loader.efi
 KERNEL_ELF := kernel.elf
 DISK_IMG := disk.img
-MOUNT_POINT := mnt
 
 # ソースディレクトリ
 LOADER_DIR := $(PROJECT_ROOT)/LoaderPkg
@@ -176,13 +175,10 @@ build: loader kernel
 disk: build $(DISK_IMG)
 	@echo "[DONE] Disk image created"
 
-$(DISK_IMG): Loader.efi $(KERNEL_ELF)
+$(DISK_IMG): Loader.efi $(KERNEL_ELF) $(USER_ELFS) $(SCRIPTS_DIR)/make_disk.py
 	@echo "[BUILD] Creating disk image..."
-	@if [ ! -f $(SCRIPTS_DIR)/make_image.sh ]; then \
-		echo "[ERROR] Script not found: $(SCRIPTS_DIR)/make_image.sh"; \
-		exit 1; \
-	fi
-	@bash $(SCRIPTS_DIR)/make_image.sh $(DISK_IMG) $(MOUNT_POINT) Loader.efi $(KERNEL_ELF) || \
+	@python3 $(SCRIPTS_DIR)/make_disk.py $(DISK_IMG) --size-mib 64 \
+		--file EFI/BOOT/BOOTX64.EFI=Loader.efi --file kernel.elf=$(KERNEL_ELF) || \
 		(echo "[ERROR] Disk image creation failed"; exit 1)
 
 # === QEMU実行 ===
@@ -226,7 +222,6 @@ clean:
 	@rm -f $(KERNEL_OBJS) $(KERNEL_OBJS:.o=.d)
 	@rm -f $(FONT_BIN) $(FONT_DATA_CPP)
 	@rm -rf $(USER_BUILD) $(BEARSSL_BUILD)
-	@rm -rf $(MOUNT_POINT)
 	@if [ -d $(BUILD_DIR) ]; then \
 		echo "  Cleaning EDK2 build directory..."; \
 		rm -rf $(EDK2_DIR)/Build/LoaderX64; \
