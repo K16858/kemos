@@ -26,5 +26,6 @@ struct DynamicVector {
 // Allocates a free vector in [kDynamicVectorFirst, kDynamicVectorLast] and
 // binds `handler` to it. Returns the vector, or -1 if none is free.
 int AllocateInterruptVector(InterruptHandler handler, void* ctx);
+void FreeInterruptVector(int vector);
 // `vector` must be in the dynamic range. handler == nullptr means free.
 const DynamicVector& DynamicVectorAt(int vector);

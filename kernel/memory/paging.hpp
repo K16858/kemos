@@ -57,6 +57,8 @@ void AddressSpaceDestroy(AddressSpace* as);
 // 全階層にUserビットを立ててマップする。マップ済みなら失敗
 bool MapUserPage(AddressSpace* as, uint64_t virt, uint64_t phys,
                  uint64_t flags);
+// virt のページのマップを外す。フレームは解放しない(所有者が別にある時用)
+void UnmapUserPage(AddressSpace* as, uint64_t virt);
 // ユーザ空間の virt がUserビット付きでマップされているか。write なら書込可も要求
 bool UserTranslate(const AddressSpace* as, uint64_t virt, bool write,
                    uint64_t* phys);

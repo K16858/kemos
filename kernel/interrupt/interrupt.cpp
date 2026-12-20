@@ -86,6 +86,10 @@ int AllocateInterruptVector(InterruptHandler handler, void* ctx) {
   return -1;
 }
 
+void FreeInterruptVector(int vector) {
+  g_dynamic[vector - kDynamicVectorFirst].handler = nullptr;
+}
+
 const DynamicVector& DynamicVectorAt(int vector) {
   return g_dynamic[vector - kDynamicVectorFirst];
 }

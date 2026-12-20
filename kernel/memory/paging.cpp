@@ -348,6 +348,15 @@ bool MapUserPage(AddressSpace* as, uint64_t virt, uint64_t phys,
   return MapPageIn(pml4, virt, phys, flags | kPageUser, false);
 }
 
+void UnmapUserPage(AddressSpace* as, uint64_t virt) {
+  uint64_t size = 0;
+  PageMapEntry* entry = FindLeaf(PhysToTable(as->pml4_phys), virt, &size);
+  if (entry != nullptr) {
+    entry->data = 0;
+    Invalidate(virt);
+  }
+}
+
 bool UserTranslate(const AddressSpace* as, uint64_t virt, bool write,
                    uint64_t* phys) {
   if (virt >= kUserSpaceEnd) {
