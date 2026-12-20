@@ -1636,6 +1636,96 @@ def cwd_checks(k, report, machine):
     report.run("cwd cleanup", cleanup)
 
 
+def pipe_checks(k, report, machine):
+    if machine != "q35-fs":
+        return
+
+    def ok(cmd, expect=None):
+        doc = k.call(cmd)
+        check_doc(doc, True, expect)
+        return doc
+
+    def fails(cmd, text):
+        doc = k.call(cmd)
+        check_doc(doc, False)
+        assert text in doc["error"], doc
+
+    def redirect_files():
+        ok("write /pp.txt hello")
+        ok("run cat /pp.txt > /pp_out.txt", {"exit_code": 0})
+        ok("cat /pp_out.txt", {"content": "hello"})
+        ok("run cat /pp.txt >> /pp_out.txt")
+        ok("cat /pp_out.txt", {"content": "hellohello"})
+        ok("run cat /pp.txt > /pp_out.txt")
+        ok("cat /pp_out.txt", {"content": "hello"})
+        doc = ok("run cat /pp.txt > /pp_out.txt")
+        assert doc["output"] == "", doc
+        ok("run wc < /pp.txt", {"output": "0 5\n"})
+        ok("run wc < /pp.txt > /pp_wc.txt")
+        ok("cat /pp_wc.txt", {"content": "0 5\n"})
+        fails("run wc < /none", "not found")
+        return "run with < > >>"
+    report.run("redirect program", redirect_files)
+
+    def redirect_builtin():
+        ok("echo hi there > /pp_echo.txt")
+        assert "hi there" in ok("cat /pp_echo.txt")["content"]
+        ok("ls / > /pp_ls.txt")
+        assert "pp.txt" in ok("cat /pp_ls.txt")["content"]
+        fails("cat /nosuch > /pp_err.txt", "not found")
+        return "built-in text output goes to the file"
+    report.run("redirect built-in", redirect_builtin)
+
+    def pipes():
+        ok("run cat /pp.txt | run wc", {"exit_code": 0, "output": "0 5\n"})
+        ok("run yes | run head 3", {"exit_code": 0, "output": "y\ny\ny\n"})
+        ok("run yes abc | run head 2 | run wc", {"output": "2 8\n"})
+        ok("run yes | run head 1 > /pp_head.txt")
+        ok("cat /pp_head.txt", {"content": "y\n"})
+        doc = ok("echo hello | run wc")
+        assert doc["output"].split()[1] == "13" or doc["output"].split()[0] == "1", doc
+        ok("ls / | run wc")
+        deadline = time.time() + 5
+        while len(task_ids(k)) > 8:
+            assert time.time() < deadline, "pipeline processes left over"
+            time.sleep(0.05)
+        return "pipes: EOF and EPIPE"
+    report.run("pipes", pipes)
+
+    def pipe_errors():
+        fails("echo a >", "missing file name")
+        fails("echo a |", "empty command")
+        fails("run cat | echo", "built in")
+        fails("run yes | run nosuchprog", "no such program")
+        fails("run -b yes | run head", "-b")
+        fails("echo a > /x > /y", "duplicate")
+        fails("echo a > /x | run wc", "last command")
+        fails("run cat < /pp.txt < /pp.txt", "duplicate")
+        fails("run cat \"x", "unterminated")
+        ok("run cat \"no such file\"", {"output": "cannot open no such file"})
+        return "bad pipelines are rejected"
+    report.run("pipe errors", pipe_errors)
+
+    def long_lines():
+        text = "x" * 3000
+        doc = ok("echo " + text)
+        assert text in str(doc), doc
+        args = " ".join("a%d" % i for i in range(15))
+        ok("run cat " + args, {"exit_code": 1})
+        doc = k.call_raw("90 echo " + "y" * 4200, 90)
+        check_doc(doc, False)
+        assert "too long" in doc["error"], doc
+        fails("run cat " + " ".join("a" for _ in range(17)), "too many")
+        return "4096 byte lines; longer ones are rejected"
+    report.run("long lines", long_lines)
+
+    def cleanup():
+        for name in ("pp.txt", "pp_out.txt", "pp_wc.txt", "pp_echo.txt",
+                     "pp_ls.txt", "pp_head.txt"):
+            ok("rm /" + name)
+    report.run("pipe cleanup", cleanup)
+
+
 def stack_overflow_check(report):
     def overflow():
         with Kemos("pc") as k:
@@ -2137,6 +2227,7 @@ def main():
                 edit_checks(k, report)
                 io_checks(k, report)
             cwd_checks(k, report, args.machine)
+            pipe_checks(k, report, args.machine)
             kill_checks(k, report, args.machine)
             udrv_checks(k, report, args.machine)
             svc_checks(k, report, args.machine)
