@@ -1,4 +1,8 @@
-#include "ulib.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
 
 int main(int argc, char** argv) {
   if (argc < 2) {
@@ -6,9 +10,9 @@ int main(int argc, char** argv) {
     return 2;
   }
   for (int i = 1; i < argc; ++i) {
-    long fd = open(argv[i], OPEN_READ);
+    int fd = open(argv[i], O_RDONLY);
     if (fd < 0) {
-      printf("cat: cannot open %s: %s\n", argv[i], strerror(fd));
+      printf("cat: cannot open %s: %s\n", argv[i], strerror(errno));
       return 1;
     }
     char buf[256];
@@ -18,7 +22,7 @@ int main(int argc, char** argv) {
     }
     close((int)fd);
     if (n < 0) {
-      printf("cat: read error %s: %s\n", argv[i], strerror(n));
+      printf("cat: read error %s: %s\n", argv[i], strerror(errno));
       return 1;
     }
   }

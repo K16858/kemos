@@ -49,6 +49,8 @@ enum Errno {
   EMFILE = 24,
   ENOSPC = 28,
   EPIPE = 32,
+  EDOM = 33,
+  ERANGE = 34,
   ENOSYS = 38,
   ENOTEMPTY = 39,
   EPROTO = 71,

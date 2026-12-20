@@ -1,16 +1,13 @@
-#include "ulib.h"
+#include <stdio.h>
+#include <string.h>
 
 int main(void) {
   char line[64];
   printf("name? ");
-  long n = read(0, line, sizeof(line) - 1);
-  if (n < 0) {
+  if (fgets(line, sizeof(line), stdin) == NULL) {
     return 1;
   }
-  if (n > 0 && line[n - 1] == '\n') {
-    --n;
-  }
-  line[n] = '\0';
+  line[strcspn(line, "\n")] = '\0';
   printf("hi, %s!\n", line);
   return 0;
 }

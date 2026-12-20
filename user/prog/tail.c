@@ -1,4 +1,8 @@
-#include "ulib.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
 
 static unsigned long Parse(const char* s) {
   unsigned long v = 0;
@@ -13,20 +17,19 @@ int main(int argc, char** argv) {
     printf("usage: tail <path> <offset>\n");
     return 2;
   }
-  long fd = open(argv[1], OPEN_READ);
-  long err = fd < 0 ? fd : lseek((int)fd, Parse(argv[2]));
-  if (err < 0) {
-    printf("tail: cannot read %s: %s\n", argv[1], strerror(err));
+  int fd = open(argv[1], O_RDONLY);
+  if (fd < 0 || lseek(fd, (off_t)Parse(argv[2]), SEEK_SET) < 0) {
+    printf("tail: cannot read %s: %s\n", argv[1], strerror(errno));
     return 1;
   }
   char buf[256];
   long n;
-  while ((n = read((int)fd, buf, sizeof(buf))) > 0) {
+  while ((n = read(fd, buf, sizeof(buf))) > 0) {
     write(1, buf, (size_t)n);
   }
-  close((int)fd);
+  close(fd);
   if (n < 0) {
-    printf("tail: read error %s: %s\n", argv[1], strerror(n));
+    printf("tail: read error %s: %s\n", argv[1], strerror(errno));
     return 1;
   }
   return 0;

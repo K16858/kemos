@@ -1,3 +1,6 @@
+#include <stdio.h>
+#include <unistd.h>
+
 #include "ulib.h"
 
 #define STEPS 600000

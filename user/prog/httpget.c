@@ -1,3 +1,8 @@
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
 #include "ulib.h"
 
 #define TIMEOUT_MS 10000
@@ -121,7 +126,7 @@ int main(int argc, char** argv) {
   }
   long n = write((int)fd, request, (size_t)(r - request));
   if (n < 0) {
-    return Fail("send", n);
+    return Fail("send", errno);
   }
 
   long header_len = 0;
@@ -153,7 +158,7 @@ int main(int argc, char** argv) {
   }
   close((int)fd);
   if (n < 0) {
-    return Fail("receive", n);
+    return Fail("receive", errno);
   }
   if (!in_body) {
     printf("httpget: no complete response header\n");

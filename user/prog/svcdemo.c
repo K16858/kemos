@@ -1,3 +1,5 @@
+#include <stdio.h>
+
 #include "ulib.h"
 
 // 動作は argv[0] の名前(拡張子を除く)で決まる: crash(例外で死ぬ) fail(exit 3) hang(心拍を止める)。それ以外は心拍を送り続ける

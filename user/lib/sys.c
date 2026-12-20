@@ -1,0 +1,113 @@
+#include <errno.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "ulib.h"
+
+int errno;
+
+static long Result(long r) {
+  if (r < 0) {
+    errno = (int)-r;
+    return -1;
+  }
+  return r;
+}
+
+void _exit(int code) {
+  syscall3(SYS_EXIT, code, 0, 0);
+  for (;;) {
+  }
+}
+
+ssize_t write(int fd, const void* buf, size_t len) {
+  return Result(syscall3(SYS_WRITE, fd, (long)buf, (long)len));
+}
+
+ssize_t read(int fd, void* buf, size_t len) {
+  return Result(syscall3(SYS_READ, fd, (long)buf, (long)len));
+}
+
+long getpid(void) { return syscall3(SYS_GETPID, 0, 0, 0); }
+
+long sleep_ms(unsigned long ms) {
+  return syscall3(SYS_SLEEP_MS, (long)ms, 0, 0);
+}
+
+unsigned long uptime_ms(void) {
+  return (unsigned long)syscall3(SYS_UPTIME_MS, 0, 0, 0);
+}
+
+int open(const char* path, int flags, ...) {
+  int kernel_flags = (flags & O_CREAT ? OPEN_CREATE : 0) |
+                     (flags & O_TRUNC ? OPEN_TRUNC : 0) |
+                     (flags & O_APPEND ? OPEN_APPEND : 0);
+  switch (flags & 3) {
+    case O_RDONLY:
+      kernel_flags |= OPEN_READ;
+      break;
+    case O_WRONLY:
+      kernel_flags |= OPEN_WRITE;
+      break;
+    default:
+      kernel_flags |= OPEN_READ | OPEN_WRITE;
+      break;
+  }
+  return (int)Result(syscall3(SYS_OPEN, (long)path, kernel_flags, 0));
+}
+
+int close(int fd) { return (int)Result(syscall3(SYS_CLOSE, fd, 0, 0)); }
+
+off_t lseek(int fd, off_t offset, int whence) {
+  return Result(syscall3(SYS_LSEEK, fd, offset, whence));
+}
+
+int stat(const char* path, struct stat* st) {
+  struct UserStat raw;
+  if (Result(syscall3(SYS_STAT, (long)path, (long)&raw, 0)) < 0) {
+    return -1;
+  }
+  st->st_size = raw.size;
+  st->st_mode = raw.is_dir ? S_IFDIR | 0755 : S_IFREG | 0644;
+  return 0;
+}
+
+long readdir(int fd, struct UserDirent* entry) {
+  return syscall3(SYS_READDIR, fd, (long)entry, 0);
+}
+
+int mkdir(const char* path, unsigned int mode) {
+  (void)mode;
+  return (int)Result(syscall3(SYS_MKDIR, (long)path, 0, 0));
+}
+
+int unlink(const char* path) {
+  return (int)Result(syscall3(SYS_UNLINK, (long)path, 0, 0));
+}
+
+int isatty(int fd) { return fd >= 0 && fd <= 2; }
+
+long spawn(const char* path, const char* const* argv) {
+  return syscall3(SYS_SPAWN, (long)path, (long)argv, 0);
+}
+
+long wait(long pid) { return syscall3(SYS_WAIT, pid, 0, 0); }
+
+long dns_resolve(const char* name) {
+  return syscall3(SYS_DNS_RESOLVE, (long)name, 0, 0);
+}
+
+long tcp_connect(unsigned long ip, unsigned port, unsigned long timeout_ms) {
+  return syscall3(SYS_TCP_CONNECT, (long)ip, (long)port, (long)timeout_ms);
+}
+
+long tls_connect(unsigned long ip, unsigned port, const char* host,
+                 unsigned long timeout_ms) {
+  return syscall4(SYS_TLS_CONNECT, (long)ip, (long)port, (long)host,
+                  (long)timeout_ms);
+}
+
+long svc_heartbeat(void) { return syscall3(SYS_SVC_HEARTBEAT, 0, 0, 0); }

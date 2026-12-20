@@ -33,10 +33,11 @@ USER_DIR := $(PROJECT_ROOT)/user
 USER_BUILD := $(USER_DIR)/build
 USER_PROGS := hello fault sleeper spin ask fpu cat ls writefile launch mkdir rm tail fsloop errtest nicdrv httpget svcdemo
 USER_ELFS := $(USER_PROGS:%=$(USER_BUILD)/%.elf)
-USER_LIB_OBJS := $(USER_BUILD)/crt0.o $(USER_BUILD)/ulib.o
+USER_LIBC_SRCS := $(filter-out $(USER_DIR)/lib/crt0.c,$(wildcard $(USER_DIR)/lib/*.c))
+USER_LIBC := $(USER_BUILD)/libc.a
 USER_CFLAGS := --target=x86_64-elf -O2 -Wall -ffreestanding -nostdlib -static \
 	-fno-pic -fno-stack-protector \
-	-I$(KERNEL_DIR)/proc -I$(USER_DIR)/lib -MMD -MP
+	-I$(KERNEL_DIR)/proc -I$(USER_DIR)/lib/include -I$(USER_DIR)/lib -MMD -MP
 
 EDITION ?= server
 ifeq ($(filter $(EDITION),server desktop),)
@@ -143,8 +144,12 @@ $(USER_BUILD)/%.o: $(USER_DIR)/lib/%.c Makefile
 	@mkdir -p $(USER_BUILD)
 	@clang $(USER_CFLAGS) -c $< -o $@
 
-$(USER_BUILD)/%.elf: $(USER_BUILD)/%.o $(USER_LIB_OBJS) $(USER_DIR)/user.ld
-	@ld.lld -T $(USER_DIR)/user.ld -z norelro --static -o $@ $< $(USER_LIB_OBJS)
+$(USER_LIBC): $(USER_LIBC_SRCS:$(USER_DIR)/lib/%.c=$(USER_BUILD)/%.o)
+	@rm -f $@
+	@llvm-ar rcs $@ $^
+
+$(USER_BUILD)/%.elf: $(USER_BUILD)/%.o $(USER_BUILD)/crt0.o $(USER_LIBC) $(USER_DIR)/user.ld
+	@ld.lld -T $(USER_DIR)/user.ld -z norelro --static -o $@ $< $(USER_BUILD)/crt0.o $(USER_LIBC)
 
 .SECONDARY:
 

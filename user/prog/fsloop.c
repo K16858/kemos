@@ -1,4 +1,8 @@
-#include "ulib.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
 
 int main(int argc, char** argv) {
   if (argc != 2) {
@@ -7,19 +11,19 @@ int main(int argc, char** argv) {
   }
   char buf[64];
   for (unsigned long i = 0;; ++i) {
-    long fd = open(argv[1], OPEN_WRITE | OPEN_CREATE | OPEN_TRUNC);
-    long n = fd < 0 ? fd : write((int)fd, "fsloop-data-0123456789", 22);
+    int fd = open(argv[1], O_WRONLY | O_CREAT | O_TRUNC);
+    long n = fd < 0 ? -1 : write(fd, "fsloop-data-0123456789", 22);
     if (n != 22) {
-      printf("fsloop: write failed at %lu: %s\n", i, strerror(n));
+      printf("fsloop: write failed at %lu: %s\n", i, strerror(errno));
       return 1;
     }
-    close((int)fd);
-    fd = open(argv[1], OPEN_READ);
-    n = fd < 0 ? fd : read((int)fd, buf, sizeof(buf));
+    close(fd);
+    fd = open(argv[1], O_RDONLY);
+    n = fd < 0 ? -1 : read(fd, buf, sizeof(buf));
     if (n != 22) {
-      printf("fsloop: read failed at %lu: %s\n", i, strerror(n));
+      printf("fsloop: read failed at %lu: %s\n", i, strerror(errno));
       return 1;
     }
-    close((int)fd);
+    close(fd);
   }
 }
