@@ -8,6 +8,7 @@
 #include "net/bytes.hpp"
 #include "net/dns.hpp"
 #include "net/http.hpp"
+#include "net/tls.hpp"
 #include "shell/printk.hpp"
 
 namespace {
@@ -22,6 +23,8 @@ constexpr size_t kArenaMax = 32768;
 constexpr uint32_t kRecvTimeoutMs = 120000;
 constexpr uint32_t kMaxTokensLimit = 8192;
 constexpr char kPath[] = "/v1/messages";
+constexpr char kApiHost[] = "api.anthropic.com";
+constexpr uint16_t kApiPort = 443;
 
 struct Session {
   char key[kKeyMax];
@@ -215,13 +218,15 @@ bool Run(Session& s, const char* prompt, ClaudeReply& reply) {
                &present)) {
     return false;
   }
-  if (!present) {
-    return Fail(reply, "TLS not available: cannot reach api.anthropic.com");
-  }
-  char* host;
-  uint16_t port;
-  if (!ParseEndpoint(s.endpoint, &host, &port)) {
-    return Fail(reply, "ai_endpoint must be http://host[:port]");
+  const bool use_tls = !present;
+  const char* host = kApiHost;
+  uint16_t port = kApiPort;
+  if (present) {
+    char* endpoint_host;
+    if (!ParseEndpoint(s.endpoint, &endpoint_host, &port)) {
+      return Fail(reply, "ai_endpoint must be http://host[:port]");
+    }
+    host = endpoint_host;
   }
   if (!ReadKey(reply, "anthropic_api_key", s.key, sizeof(s.key), false,
                &present)) {
@@ -249,10 +254,11 @@ bool Run(Session& s, const char* prompt, ClaudeReply& reply) {
   resp.headers_cap = sizeof(s.response_headers);
   resp.body = s.response;
   resp.body_cap = kResponseMax;
+  const auto request = use_tls ? HttpRequestTls : HttpRequestTcp;
   const char* err =
-      HttpRequestTcp(ip, "POST", host, port, kPath, s.headers,
-                     reinterpret_cast<const uint8_t*>(s.body), strlen(s.body),
-                     kRecvTimeoutMs, resp);
+      request(ip, "POST", host, port, kPath, s.headers,
+              reinterpret_cast<const uint8_t*>(s.body), strlen(s.body),
+              kRecvTimeoutMs, resp);
   if (err != nullptr) {
     return Fail(reply, "request failed: %s", err);
   }
