@@ -14,11 +14,11 @@ Status MemmapSummary(Output& out) {
     return Failure("no memory map");
   }
 
-  out.Uint("total_ram", summary.total_ram);
-  out.Uint("usable", summary.usable);
-  out.Uint("reserved", summary.reserved);
-  out.Uint("acpi", summary.acpi);
-  out.Uint("runtime", summary.runtime);
+  out.Size("total_ram", summary.total_ram);
+  out.Size("usable", summary.usable);
+  out.Size("reserved", summary.reserved);
+  out.Size("acpi", summary.acpi);
+  out.Size("runtime", summary.runtime);
   out.Uint("descriptors", summary.descriptors);
   return Ok();
 }
@@ -61,7 +61,7 @@ Status CmdMemmap(const char* args, Output& out) {
 Status CmdPages(const char* /*args*/, Output& out) {
   const unsigned long long free_pages = FrameFreePages();
   out.Uint("free_pages", free_pages);
-  out.Uint("free_bytes", free_pages * kPageSize);
+  out.Size("free_bytes", free_pages * kPageSize);
   out.Uint("used_pages", FrameUsedPages());
   return Ok();
 }
@@ -190,8 +190,8 @@ Status CmdMap(const char* args, Output& out) {
 void HeapStatsLine(Output& out, const char* key) {
   const HeapStats stats = GetHeapStats();
   out.BeginObject(key);
-  out.Uint("used", stats.used_bytes);
-  out.Uint("free", stats.free_bytes);
+  out.Size("used", stats.used_bytes);
+  out.Size("free", stats.free_bytes);
   out.Uint("blocks", stats.free_blocks);
   out.Uint("frames", FrameFreePages());
   out.EndObject();

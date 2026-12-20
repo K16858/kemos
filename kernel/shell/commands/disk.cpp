@@ -90,7 +90,7 @@ Status CmdLsblk(const char* args, Output& out) {
     out.Str("name", d->name);
     out.Uint("sector_size", d->sector_size);
     out.Uint("sector_count", d->sector_count);
-    out.Uint("bytes", bytes);
+    out.Size("bytes", bytes);
     out.EndObject();
   }
   out.EndArray();

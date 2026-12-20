@@ -85,10 +85,10 @@ Status CmdIfconfig(const char* args, Output& out) {
     out.Str("irq_mode", mode);
     out.Uint("irq_count", E1000IrqCount());
     out.Uint("rx_frames", n.stats.rx_frames);
-    out.Uint("rx_bytes", n.stats.rx_bytes);
+    out.Size("rx_bytes", n.stats.rx_bytes);
     out.Uint("rx_dropped", n.stats.rx_dropped);
     out.Uint("tx_frames", n.stats.tx_frames);
-    out.Uint("tx_bytes", n.stats.tx_bytes);
+    out.Size("tx_bytes", n.stats.tx_bytes);
     out.Uint("tx_errors", n.stats.tx_errors);
     out.EndObject();
   }

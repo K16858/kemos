@@ -26,7 +26,7 @@ Status CmdProgs(const char* /*args*/, Output& out) {
     const Program& program = ProgramAt(i);
     out.BeginObject();
     out.Str("name", program.name);
-    out.Uint("size", program.size());
+    out.Size("size", program.size());
     out.EndObject();
   }
   out.EndArray();

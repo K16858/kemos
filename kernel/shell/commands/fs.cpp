@@ -85,8 +85,8 @@ Status CmdLs(const char* args, Output& out) {
     out.BeginObject();
     out.Str("name", entry.name);
     out.Str("type", entry.is_dir ? "dir" : "file");
-    out.Uint("size", entry.size);
-    out.Uint("mtime", entry.mtime);
+    out.Size("size", entry.size);
+    out.Time("mtime", entry.mtime);
     out.EndObject();
   }
   out.EndArray();
@@ -164,7 +164,7 @@ Status CmdWrite(const char* args, Output& out) {
     return Fail(e);
   }
   out.Str("path", path);
-  out.Uint("bytes", n);
+  out.Size("bytes", n);
   return Ok();
 }
 
@@ -209,7 +209,7 @@ Status CmdCp(const char* args, Output& out) {
   }
   out.Str("src", src);
   out.Str("dst", dst);
-  out.Uint("bytes", total);
+  out.Size("bytes", total);
   return Ok();
 }
 
@@ -251,8 +251,8 @@ Status CmdStat(const char* args, Output& out) {
   }
   out.Str("path", path);
   out.Str("type", st.is_dir ? "dir" : "file");
-  out.Uint("size", st.size);
-  out.Uint("mtime", st.mtime);
+  out.Size("size", st.size);
+  out.Time("mtime", st.mtime);
   return Ok();
 }
 
@@ -301,9 +301,9 @@ Status CmdDf(const char* args, Output& out) {
     out.BeginObject();
     out.Str("device", m.device);
     out.Str("path", m.path);
-    out.Uint("cluster_bytes", m.cluster_bytes);
-    out.Uint("total_bytes", total * 1024);
-    out.Uint("free_bytes", free * 1024);
+    out.Size("cluster_bytes", m.cluster_bytes);
+    out.Size("total_bytes", total * 1024);
+    out.Size("free_bytes", free * 1024);
     out.EndObject();
   }
   out.EndArray();
