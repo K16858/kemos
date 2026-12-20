@@ -393,6 +393,7 @@ def udrv_checks(k, report, machine):
     report.run("udrv kernel-owned device", kernel_claimed)
 
     def sample_driver():
+        drvrun("nicdrv", True)
         before = free_pages()
         drvrun("nicdrv", True, {
             "exit_code": 0, "output": "nicdrv: io match\n"
