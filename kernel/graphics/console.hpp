@@ -13,18 +13,35 @@ class Console {
         void Repaint();
         void BlinkCursor();
         void HideCursor();
+        void ResetTerminal();
+        const char* Row(int row) const { return buffer_[row]; }
+        int CursorRow() const { return cursor_row_; }
+        int CursorColumn() const { return cursor_column_; }
+        bool CursorEnabled() const { return cursor_enabled_; }
         void SetUpdateHook(void (*hook)()) { update_hook_ = hook; }
 
     private:
         void NewLine();
         void Backspace();
         void DrawCursorGlyph(bool show);
+        void DrawCell(int row, int col);
+        void ClearCells(int row, int from, int to);
+        void PutEscapeChar(char c);
+        void ExecuteCsi(char final);
         void NotifyUpdate();
 
         PixelWriter& writer_;
         const PixelColor fg_color_, bg_color_;
         int cursor_row_, cursor_column_;
         bool cursor_visible_;
+        bool cursor_enabled_;
+        bool reverse_;
+        enum class EscState : uint8_t { kPlain, kEsc, kCsi };
+        EscState esc_state_;
+        int param_count_;
+        int params_[2];
+        bool csi_private_;
         void (*update_hook_)();
         char buffer_[kRows][kColumns + 1];
+        bool reverse_cells_[kRows][kColumns];
 };
