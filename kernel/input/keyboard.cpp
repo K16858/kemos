@@ -15,40 +15,87 @@ namespace {
 constexpr uint16_t kKeyboardDataPort = 0x0060;
 constexpr uint8_t kKeyLeftShift = 0x2a;
 constexpr uint8_t kKeyRightShift = 0x36;
+constexpr uint8_t kKeyCtrl = 0x1d;
+constexpr uint8_t kKeyExtended = 0xe0;
+constexpr uint8_t kKeyRelease = 0x80;
 
 void (*g_key_listener)(char) = nullptr;
 bool shift_pressed = false;
+bool ctrl_pressed = false;
+bool extended = false;
 
 const KeyLayout* g_layout = nullptr;
 
-char KeycodeToChar(uint8_t keycode) {
-  if (keycode >= 0x80) {
-    return 0;
+void Emit(char c) {
+  if (g_key_listener != nullptr) {
+    g_key_listener(c);
   }
-  return KeyboardUsageChar(Ps2ScancodeToUsage(keycode), shift_pressed);
 }
 
-bool UpdateShiftState(uint8_t keycode) {
-  if (keycode == kKeyLeftShift || keycode == kKeyRightShift) {
-    shift_pressed = true;
-    return true;
+void EmitString(const char* s) {
+  for (; *s != '\0'; ++s) {
+    Emit(*s);
   }
-  if (keycode == static_cast<uint8_t>(kKeyLeftShift | 0x80) ||
-      keycode == static_cast<uint8_t>(kKeyRightShift | 0x80)) {
-    shift_pressed = false;
-    return true;
+}
+
+// VT100 sequence for a navigation key, or nullptr.
+const char* NavigationSequence(uint8_t usage) {
+  switch (usage) {
+    case 0x49: return "\x1b[2~";
+    case 0x4a: return "\x1b[H";
+    case 0x4b: return "\x1b[5~";
+    case 0x4c: return "\x1b[3~";
+    case 0x4d: return "\x1b[F";
+    case 0x4e: return "\x1b[6~";
+    case 0x4f: return "\x1b[C";
+    case 0x50: return "\x1b[D";
+    case 0x51: return "\x1b[B";
+    case 0x52: return "\x1b[A";
+    default: return nullptr;
   }
-  return false;
+}
+
+uint8_t Ps2ExtendedToUsage(uint8_t scancode) {
+  switch (scancode) {
+    case 0x1c: return kUsageEnter;
+    case 0x35: return 0x38;
+    case 0x47: return 0x4a;
+    case 0x48: return 0x52;
+    case 0x49: return 0x4b;
+    case 0x4b: return 0x50;
+    case 0x4d: return 0x4f;
+    case 0x4f: return 0x4d;
+    case 0x50: return 0x51;
+    case 0x51: return 0x4e;
+    case 0x52: return 0x49;
+    case 0x53: return 0x4c;
+    default: return 0;
+  }
 }
 
 void ProcessScancode(uint8_t keycode) {
-  if (UpdateShiftState(keycode)) {
+  if (keycode == kKeyExtended) {
+    extended = true;
     return;
   }
-  const char c = KeycodeToChar(keycode);
-  if (c != 0 && g_key_listener != nullptr) {
-    g_key_listener(c);
+  const bool was_extended = extended;
+  extended = false;
+  const bool release = (keycode & kKeyRelease) != 0;
+  const uint8_t code = keycode & static_cast<uint8_t>(~kKeyRelease);
+  if (code == kKeyCtrl) {
+    ctrl_pressed = !release;
+    return;
   }
+  if (!was_extended && (code == kKeyLeftShift || code == kKeyRightShift)) {
+    shift_pressed = !release;
+    return;
+  }
+  if (release) {
+    return;
+  }
+  KeyboardEmitUsage(was_extended ? Ps2ExtendedToUsage(code)
+                                 : Ps2ScancodeToUsage(code),
+                    shift_pressed, ctrl_pressed);
   ShellWake();
 }
 
@@ -62,6 +109,8 @@ extern "C" void IntHandlerKeyboard_C() {
 
 void InitializeKeyboard() {
   shift_pressed = false;
+  ctrl_pressed = false;
+  extended = false;
   g_layout = &DefaultKeyLayout();
   if (!IoApicRouteIsaIrq(1, kInterruptVectorKeyboard)) {
     printk("keyboard IRQ routing failed\n");
@@ -79,8 +128,26 @@ bool KeyboardSetLayout(const char* name) {
   return true;
 }
 
-char KeyboardUsageChar(uint8_t usage, bool shift) {
-  return KeyLayoutChar(*g_layout, usage, shift);
+void KeyboardEmitUsage(uint8_t usage, bool shift, bool ctrl) {
+  const char* seq = NavigationSequence(usage);
+  if (seq != nullptr) {
+    EmitString(seq);
+    return;
+  }
+  if (usage == kUsageEscape) {
+    Emit('\x1b');
+    return;
+  }
+  if (usage == kUsageTab) {
+    Emit('\t');
+    return;
+  }
+  const char c = KeyLayoutChar(*g_layout, usage, shift);
+  if (ctrl && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) {
+    Emit(static_cast<char>(c & 0x1f));
+  } else if (c != 0) {
+    Emit(c);
+  }
 }
 
 void KeyboardApplyConfig() {
@@ -106,11 +173,5 @@ void KeyboardPoll() {
   uint8_t keycode;
   while (KeyboardQueuePop(&keycode)) {
     ProcessScancode(keycode);
-  }
-}
-
-void KeyboardInjectChar(char c) {
-  if (g_key_listener != nullptr) {
-    g_key_listener(c);
   }
 }

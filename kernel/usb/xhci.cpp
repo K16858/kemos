@@ -264,14 +264,14 @@ void HandleReport(Device* d, const volatile uint8_t* report) {
     return;
   }
   const bool shift = (cur[0] & 0x22) != 0;
+  const bool ctrl = (cur[0] & 0x11) != 0;
   for (int i = 2; i < 8; ++i) {
     bool held = false;
     for (int j = 2; j < 8; ++j) {
       held = held || d->prev_report[j] == cur[i];
     }
-    const char c = KeyboardUsageChar(cur[i], shift);
-    if (!held && c != 0) {
-      KeyboardInjectChar(c);
+    if (!held && cur[i] != 0) {
+      KeyboardEmitUsage(cur[i], shift, ctrl);
     }
   }
   for (int i = 0; i < 8; ++i) {
