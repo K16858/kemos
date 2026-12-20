@@ -253,7 +253,7 @@ disk: build $(DISK_IMG)
 $(DISK_IMG): Loader.efi $(KERNEL_ELF) $(USER_ELFS) $(SDK_TAR) $(SCRIPTS_DIR)/make_disk.py
 	@echo "[BUILD] Creating disk image..."
 	@python3 $(SCRIPTS_DIR)/make_disk.py $(DISK_IMG) --size-mib 64 \
-		--file EFI/BOOT/BOOTX64.EFI=Loader.efi --file kernel.elf=$(KERNEL_ELF) --file sdk.tar=$(SDK_TAR) || \
+		--file EFI/BOOT/BOOTX64.EFI=Loader.efi --file kernel.elf=$(KERNEL_ELF) --file sdk.tar=$(SDK_TAR) --live || \
 		(echo "[ERROR] Disk image creation failed"; exit 1)
 
 # === QEMU実行 ===

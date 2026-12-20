@@ -3,7 +3,7 @@
 
 usage: make_disk.py IMAGE [--size-mib N] [--mbr] [--bin-dir DIR]
                          [--file DEST=SRC ...] [--sdk TAR]
-                         [--config KEY=VALUE ...]
+                         [--config KEY=VALUE ...] [--live]
 
 The image has a protective MBR + GPT (primary and backup) by default, or a
 plain MBR with --mbr. The single partition starts at LBA 2048 and is formatted
@@ -14,6 +14,9 @@ partition (dd bs=512 skip=2048 count=SECTORS) and running fsck.fat -n on it.
 kernel.elf or EFI/BOOT/BOOTX64.EFI.
 
 --sdk TAR (from make_sdk.py) unpacks the on-device toolchain files.
+
+--live stores the /kemos-live marker: the loader tells the kernel it booted
+from live media, which then offers `setup` instead of acting as an install.
 
 Every *.elf in --bin-dir (default user/build) is stored as /bin/<name without
 .elf>. There is no mtools here, so the FAT32 structures are written directly:
@@ -258,6 +261,8 @@ def main():
     ap.add_argument("--config", action="append", default=[], metavar="KEY=VALUE",
                     help="write /etc/kemos.conf with these lines (test values "
                          "only, never a real key)")
+    ap.add_argument("--live", action="store_true",
+                    help="mark the image as live media (/kemos-live)")
     args = ap.parse_args()
 
     total = args.size_mib * 1024 * 1024 // SECTOR
@@ -282,6 +287,8 @@ def main():
                 for member in tar:
                     if member.isfile():
                         files[member.name] = tar.extractfile(member).read()
+        if args.live:
+            files["kemos-live"] = b"KEMOS live media\n"
         if args.config:
             files["etc/kemos.conf"] = "".join(l + "\n" for l in args.config).encode()
         populate(f, FIRST_LBA * SECTOR, files)

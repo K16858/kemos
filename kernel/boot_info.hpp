@@ -24,4 +24,5 @@ struct BootInfo {
   struct BootFile kernel_file;
   struct BootFile loader_file;
   struct BootFile sdk_file;
+  uint64_t live;  // 1 when booted from live media (\kemos-live exists)
 };

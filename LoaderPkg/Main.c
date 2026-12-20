@@ -99,6 +99,14 @@ EFI_STATUS EFIAPI UefiMain(EFI_HANDLE image_handle,
     Halt();
   }
 
+  EFI_FILE_PROTOCOL *live_file;
+  UINT64 live = !EFI_ERROR(root_dir->Open(root_dir, &live_file,
+                                          L"\\kemos-live",
+                                          EFI_FILE_MODE_READ, 0));
+  if (live) {
+    live_file->Close(live_file);
+  }
+
   EFI_FILE_PROTOCOL *memmap_file;
   status = root_dir->Open(
       root_dir, &memmap_file, L"\\memmap",
@@ -319,7 +327,8 @@ EFI_STATUS EFIAPI UefiMain(EFI_HANDLE image_handle,
                                  block + block_pages * PAGE_SIZE,
                                  {kernel_file_base, kernel_file_size},
                                  {loader_file_base, loader_file_size},
-                                 {sdk_file_base, sdk_file_size}};
+                                 {sdk_file_base, sdk_file_size},
+                                 live};
 
   __asm__ volatile("cli\n"
                    "mov %[cr3], %%cr3\n"
