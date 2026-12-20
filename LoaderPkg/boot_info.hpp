@@ -23,4 +23,5 @@ struct BootInfo {
   uint64_t boot_mem_last;
   struct BootFile kernel_file;
   struct BootFile loader_file;
+  struct BootFile sdk_file;
 };

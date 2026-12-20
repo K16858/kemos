@@ -195,11 +195,20 @@ EFI_STATUS EFIAPI UefiMain(EFI_HANDLE image_handle,
     Halt();
   }
 
+  EFI_FILE_PROTOCOL *sdk_file;
+  UINTN sdk_file_size;
+  status = OpenFile(root_dir, L"\\sdk.tar", &sdk_file, &sdk_file_size);
+  if (EFI_ERROR(status)) {
+    Print(L"failed to read file '\\sdk.tar': %r\n", status);
+    Halt();
+  }
+
   UINTN table_pages = CountPageTablePages(CalcRamEnd(&memmap));
   UINTN kernel_file_pages = (kernel_file_size + PAGE_SIZE - 1) / PAGE_SIZE;
   UINTN loader_file_pages = (loader_file_size + PAGE_SIZE - 1) / PAGE_SIZE;
+  UINTN sdk_file_pages = (sdk_file_size + PAGE_SIZE - 1) / PAGE_SIZE;
   UINTN block_pages = kStackPages + kMemmapPages + 1 + table_pages +
-                      kernel_file_pages + loader_file_pages;
+                      kernel_file_pages + loader_file_pages + sdk_file_pages;
   EFI_PHYSICAL_ADDRESS block;
   status = gBS->AllocatePages(AllocateAnyPages, EfiLoaderData, block_pages,
                               &block);
@@ -213,6 +222,7 @@ EFI_STATUS EFIAPI UefiMain(EFI_HANDLE image_handle,
   UINT64 table_base = info_base + PAGE_SIZE;
   UINT64 kernel_file_base = table_base + table_pages * PAGE_SIZE;
   UINT64 loader_file_base = kernel_file_base + kernel_file_pages * PAGE_SIZE;
+  UINT64 sdk_file_base = loader_file_base + loader_file_pages * PAGE_SIZE;
 
   CopyMem((VOID *)kernel_file_base, kernel_buffer, kernel_file_size);
   status = gBS->FreePool(kernel_buffer);
@@ -234,6 +244,17 @@ EFI_STATUS EFIAPI UefiMain(EFI_HANDLE image_handle,
   status = loader_file->Close(loader_file);
   if (EFI_ERROR(status)) {
     Print(L"failed to close loader file: %r\n", status);
+    Halt();
+  }
+
+  status = sdk_file->Read(sdk_file, &sdk_file_size, (VOID *)sdk_file_base);
+  if (EFI_ERROR(status)) {
+    Print(L"failed to read sdk file: %r\n", status);
+    Halt();
+  }
+  status = sdk_file->Close(sdk_file);
+  if (EFI_ERROR(status)) {
+    Print(L"failed to close sdk file: %r\n", status);
     Halt();
   }
 
@@ -297,7 +318,8 @@ EFI_STATUS EFIAPI UefiMain(EFI_HANDLE image_handle,
                                  block,
                                  block + block_pages * PAGE_SIZE,
                                  {kernel_file_base, kernel_file_size},
-                                 {loader_file_base, loader_file_size}};
+                                 {loader_file_base, loader_file_size},
+                                 {sdk_file_base, sdk_file_size}};
 
   __asm__ volatile("cli\n"
                    "mov %[cr3], %%cr3\n"
