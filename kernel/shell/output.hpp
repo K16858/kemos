@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "lib/timezone.hpp"
+
 enum class ErrorKind {
   kFailed,
   kUsage,
@@ -54,7 +56,8 @@ class Output {
   void Uint(const char* key, uint64_t value);
   // JSON: raw integer. Text: human readable ("12.3 MiB").
   void Size(const char* key, uint64_t bytes);
-  // JSON: unix seconds. Text: "2026-12-20 17:04:05" ("-" for 0 = unknown).
+  // JSON: unix seconds. Text: local time, "2026-12-20 17:04:05 +09:00" ("-" for 0
+  // = unknown).
   void Time(const char* key, uint64_t unix_seconds);
   void Hex(const char* key, uint64_t value);
   void Bool(const char* key, bool value);
@@ -93,6 +96,8 @@ class Output {
   size_t capture_cap_ = 0;
   size_t capture_len_ = 0;
   bool overflowed_ = false;
+  bool tz_loaded_ = false;
+  TimeZone tz_ = {};
   int64_t id_ = -1;
   bool opened_ = false;
   int depth_ = 0;

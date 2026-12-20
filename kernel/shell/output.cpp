@@ -1,6 +1,6 @@
 #include "shell/output.hpp"
 
-#include "drivers/rtc.hpp"
+#include "lib/timezone.hpp"
 #include "shell/machine.hpp"
 #include "shell/printk.hpp"
 
@@ -266,12 +266,13 @@ void Output::Time(const char* key, uint64_t unix_seconds) {
     if (unix_seconds == 0) {
       TextValue(key, "-");
     } else {
-      const DateTime dt = UnixToDateTime(unix_seconds);
-      snprintk(buf, sizeof(buf), "%04u-%02u-%02u %02u:%02u:%02u", static_cast<unsigned>(dt.year),
-               static_cast<unsigned>(dt.month), static_cast<unsigned>(dt.day),
-               static_cast<unsigned>(dt.hour), static_cast<unsigned>(dt.minute),
-               static_cast<unsigned>(dt.second));
-      TextValue(key, buf);
+      if (!tz_loaded_) {
+        tz_ = LoadTimeZone();
+        tz_loaded_ = true;
+      }
+      char local[64];
+      FormatLocalTime(unix_seconds, tz_, local, sizeof(local));
+      TextValue(key, local);
     }
   }
 }
