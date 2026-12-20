@@ -1,6 +1,7 @@
 #include <cstddef>
 #include <cstring>
 
+#include "input/readline.hpp"
 #include "interrupt/timer.hpp"
 #include "install/install.hpp"
 #include "shell/command.hpp"
@@ -150,6 +151,21 @@ Status CmdSleep(const char* args, Output& out) {
   return Ok();
 }
 
+Status CmdHistory(const char* args, Output& out) {
+  if (*args != '\0') {
+    return UsageError();
+  }
+  out.BeginArray("history");
+  for (size_t i = 0; i < ReadLineHistoryCount(); ++i) {
+    out.BeginObject();
+    out.Uint("n", i + 1);
+    out.Str("line", ReadLineHistoryAt(i));
+    out.EndObject();
+  }
+  out.EndArray();
+  return Ok();
+}
+
 const Command kCommands[] = {
     {"help", "list commands or show one command's usage", "help [command]",
      CmdHelp},
@@ -159,6 +175,8 @@ const Command kCommands[] = {
      CmdMode},
     {"clear", "clear the screen", "clear", CmdClear},
     {"echo", "print arguments", "echo [text]", CmdEcho},
+    {"history", "list the commands typed at the console", "history",
+     CmdHistory},
     {"uptime", "show time since boot", "uptime", CmdUptime},
     {"sleep", "wait for N seconds", "sleep <seconds>", CmdSleep},
 };
