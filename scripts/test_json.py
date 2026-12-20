@@ -20,7 +20,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 from kemos import Crash, Kemos, KemosError
 import mock_ai
 import mock_web
-from vm import MACHINES, StartError
+from vm import MACHINES, StartError, sdk_args
 
 DUMMY_KEY = "dummy-not-a-real-key"
 EDITIONS = ("server", "desktop")
@@ -729,9 +729,38 @@ def svc_persistence(report):
 def make_disk(path, config, files=()):
     subprocess.run([sys.executable,
                     os.path.join(ROOT, "scripts", "make_disk.py"), path]
-                   + ["--config=" + line for line in config]
+                   + sdk_args() + ["--config=" + line for line in config]
                    + ["--file=%s=%s" % item for item in files],
                    check=True, capture_output=True)
+
+
+def tcc_checks(k, report):
+    def run(label, cmd, expect=None, want_ok=True):
+        report.run(label, case_runner(k, cmd, want_ok, expect))
+
+    run("tcc mkdir", "run mkdir /tcc_out", {"exit_code": 0})
+    run("tcc version", "run /bin/tcc -v", {"exit_code": 0, "output": "tcc version"})
+    run("tcc compile hello", "run /bin/tcc -o /tcc_out/hello.elf /tcctest/hello.c",
+        {"exit_code": 0, "output": ""})
+    run("tcc run hello", "run /tcc_out/hello.elf a b",
+        {"exit_code": 0, "output": "hello from tcc argc=3\n"})
+    run("tcc compile big", "run /bin/tcc -o /tcc_out/big.elf /tcctest/big.c",
+        {"exit_code": 0, "output": ""})
+    run("tcc run big", "run /tcc_out/big.elf", {
+        "exit_code": 0,
+        "output": "sum=55\nsorted=1,3,5,7,9\nfloat=2.000000 0.667 1\n"
+                  "ldexp=24.000000 u64=18446744073709551615\n"
+                  "file=line 42 text\n"})
+    run("tcc compile spawn", "run /bin/tcc -o /tcc_out/spawn.elf /tcctest/spawn.c",
+        {"exit_code": 0, "output": ""})
+    run("tcc run spawn", "run /tcc_out/spawn.elf",
+        {"exit_code": 0, "output": "argv[1] = x\nspawned=1 exit=0\n"})
+    run("tcc broken source", "run /bin/tcc -o /tcc_out/broken.elf /tcctest/broken.c",
+        {"exit_code": 1,
+         "output": "/tcctest/broken.c:2: error: 'missing_symbol' undeclared\n"})
+    run("tcc missing source", "run /bin/tcc -o /tcc_out/none.elf /tcctest/none.c",
+        {"exit_code": 1, "output": "file '/tcctest/none.c' not found"})
+    run("tcc no output on error", "run /tcc_out/broken.elf", want_ok=False)
 
 
 AGENT_KEYS = ("ai_provider", "ai_model", "ai_endpoint", "ai_api_key",
@@ -1448,6 +1477,7 @@ def main():
                 https_checks(k, report)
             agent_checks(k, report, args.machine, mocks)
             if args.machine == "q35-fs":
+                tcc_checks(k, report)
                 fetch_checks(k, report)
             socket_checks(k, report, web.server_address[1],
                           web_tls.server_address[1])
