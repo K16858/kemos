@@ -6,14 +6,7 @@
 #include "net/tcp.hpp"
 #include "net/trust_anchors.hpp"
 
-namespace {
-
-constexpr uint32_t kConnectTimeoutMs = 5000;
-constexpr uint32_t kSecondsPerDay = 86400;
-constexpr uint32_t kDaysToUnixEpoch = 719528;
-constexpr size_t kSeedBytes = 32;
-
-struct TlsConn {
+struct TlsStream {
   br_ssl_client_context client;
   br_x509_minimal_context x509;
   br_sslio_context io;
@@ -24,7 +17,14 @@ struct TlsConn {
   bool timed_out;
 };
 
-void InitProfile(TlsConn& c) {
+namespace {
+
+constexpr uint32_t kConnectTimeoutMs = 5000;
+constexpr uint32_t kSecondsPerDay = 86400;
+constexpr uint32_t kDaysToUnixEpoch = 719528;
+constexpr size_t kSeedBytes = 32;
+
+void InitProfile(TlsStream& c) {
   static const uint16_t kSuites[] = {
       BR_TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
       BR_TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
@@ -68,7 +68,7 @@ void InitProfile(TlsConn& c) {
 }
 
 int LowRead(void* ctx, unsigned char* buf, size_t len) {
-  TlsConn& c = *static_cast<TlsConn*>(ctx);
+  TlsStream& c = *static_cast<TlsStream*>(ctx);
   const int n = TcpRecv(c.tcp, buf, len, c.timeout_ms);
   if (n > 0) {
     return n;
@@ -79,11 +79,11 @@ int LowRead(void* ctx, unsigned char* buf, size_t len) {
 }
 
 int LowWrite(void* ctx, const unsigned char* buf, size_t len) {
-  const int n = TcpSend(static_cast<TlsConn*>(ctx)->tcp, buf, len);
+  const int n = TcpSend(static_cast<TlsStream*>(ctx)->tcp, buf, len);
   return n > 0 ? n : -1;
 }
 
-const char* ErrorMessage(const TlsConn& c) {
+const char* ErrorMessage(const TlsStream& c) {
   const int error = br_ssl_engine_last_error(&c.client.eng);
   if (error >= BR_ERR_RECV_FATAL_ALERT && error < BR_ERR_SEND_FATAL_ALERT) {
     return "TLS: server sent a fatal alert";
@@ -137,7 +137,7 @@ const char* ErrorMessage(const TlsConn& c) {
 }
 
 int TlsSend(void* ctx, const uint8_t* buf, size_t len) {
-  TlsConn& c = *static_cast<TlsConn*>(ctx);
+  TlsStream& c = *static_cast<TlsStream*>(ctx);
   if (br_sslio_write_all(&c.io, buf, len) < 0 || br_sslio_flush(&c.io) < 0) {
     return -1;
   }
@@ -145,7 +145,7 @@ int TlsSend(void* ctx, const uint8_t* buf, size_t len) {
 }
 
 int TlsRecv(void* ctx, uint8_t* buf, size_t max, uint32_t timeout_ms) {
-  TlsConn& c = *static_cast<TlsConn*>(ctx);
+  TlsStream& c = *static_cast<TlsStream*>(ctx);
   c.timeout_ms = timeout_ms;
   const int n = br_sslio_read(&c.io, buf, max);
   if (n >= 0) {
@@ -156,26 +156,26 @@ int TlsRecv(void* ctx, uint8_t* buf, size_t max, uint32_t timeout_ms) {
 
 }  // namespace
 
-const char* HttpRequestTls(const uint8_t ip[4], const char* method,
-                           const char* host, uint16_t port, const char* path,
-                           const char* headers, const uint8_t* body,
-                           size_t body_len, uint32_t recv_timeout_ms,
-                           HttpResponse& response) {
+int TlsOpen(const uint8_t ip[4], uint16_t port, const char* host,
+            uint32_t timeout_ms, TlsStream** out, const char** message) {
   uint8_t seed[kSeedBytes];
   if (!RandomBytes(seed, sizeof(seed))) {
-    return "TLS: random generator not seeded";
+    *message = "TLS: random generator not seeded";
+    return kTlsErrNoEntropy;
   }
-  TlsConn* c = static_cast<TlsConn*>(KMalloc(sizeof(TlsConn)));
+  TlsStream* c = static_cast<TlsStream*>(KMalloc(sizeof(TlsStream)));
   if (c == nullptr) {
-    return "out of memory";
+    *message = "out of memory";
+    return kTlsErrNoMemory;
   }
   c->tcp = TcpConnect(ip, port, kConnectTimeoutMs);
   if (c->tcp < 0) {
     const int tcp_error = c->tcp;
     KFree(c);
-    return TcpErrorName(tcp_error);
+    *message = TcpErrorName(tcp_error);
+    return tcp_error;
   }
-  c->timeout_ms = recv_timeout_ms;
+  c->timeout_ms = timeout_ms;
   c->peer_closed = false;
   c->timed_out = false;
   InitProfile(*c);
@@ -185,23 +185,59 @@ const char* HttpRequestTls(const uint8_t ip[4], const char* method,
       &c->x509, static_cast<uint32_t>(now / kSecondsPerDay) + kDaysToUnixEpoch,
       static_cast<uint32_t>(now % kSecondsPerDay));
   br_sslio_init(&c->io, &c->client.eng, LowRead, c, LowWrite, c);
-
-  const char* error = nullptr;
   if (!br_ssl_client_reset(&c->client, host, 0) || br_sslio_flush(&c->io) < 0) {
-    error = ErrorMessage(*c);
-  } else {
-    const HttpTransport transport = {TlsSend, TlsRecv, c, 443};
-    error = HttpRequest(transport, method, host, port, path, headers, body,
-                        body_len, recv_timeout_ms, response);
-    if (error != nullptr && br_ssl_engine_last_error(&c->client.eng) != 0) {
-      error = ErrorMessage(*c);
+    *message = ErrorMessage(*c);
+    const int error = br_ssl_engine_last_error(&c->client.eng);
+    const bool timed_out = c->timed_out;
+    TlsClose(c);
+    if (timed_out) {
+      return kTcpErrTimeout;
     }
+    return error >= BR_ERR_X509_OK && error < BR_ERR_RECV_FATAL_ALERT
+               ? kTlsErrCertificate
+               : kTlsErrHandshake;
   }
+  *out = c;
+  return 0;
+}
+
+int TlsRead(TlsStream* c, uint8_t* buf, size_t max, uint32_t timeout_ms) {
+  const int n = TlsRecv(c, buf, max, timeout_ms);
+  if (n >= 0) {
+    return n;
+  }
+  return c->timed_out ? kTcpErrTimeout : kTcpErrClosed;
+}
+
+int TlsWrite(TlsStream* c, const uint8_t* buf, size_t len) {
+  return TlsSend(c, buf, len) < 0 ? kTcpErrClosed : static_cast<int>(len);
+}
+
+void TlsClose(TlsStream* c) {
   if (br_ssl_engine_last_error(&c->client.eng) == BR_ERR_OK) {
     br_ssl_engine_close(&c->client.eng);
     br_sslio_flush(&c->io);
   }
   TcpClose(c->tcp);
   KFree(c);
+}
+
+const char* HttpRequestTls(const uint8_t ip[4], const char* method,
+                           const char* host, uint16_t port, const char* path,
+                           const char* headers, const uint8_t* body,
+                           size_t body_len, uint32_t recv_timeout_ms,
+                           HttpResponse& response) {
+  TlsStream* c;
+  const char* error;
+  if (TlsOpen(ip, port, host, recv_timeout_ms, &c, &error) != 0) {
+    return error;
+  }
+  const HttpTransport transport = {TlsSend, TlsRecv, c, 443};
+  error = HttpRequest(transport, method, host, port, path, headers, body,
+                      body_len, recv_timeout_ms, response);
+  if (error != nullptr && br_ssl_engine_last_error(&c->client.eng) != 0) {
+    error = ErrorMessage(*c);
+  }
+  TlsClose(c);
   return error;
 }
