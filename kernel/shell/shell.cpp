@@ -11,6 +11,7 @@
 #include "interrupt/timer.hpp"
 #include "shell/command.hpp"
 #include "shell/machine.hpp"
+#include "shell/pipeline.hpp"
 #include "shell/program_policy.hpp"
 #include "shell/printk.hpp"
 #include "task/task.hpp"
@@ -112,7 +113,9 @@ size_t Append(char* buf, size_t size, size_t len, const char* s) {
   return len;
 }
 
-const Command* FindCommand(const char* name) {
+}  // namespace
+
+const Command* ShellFindCommand(const char* name) {
   for (const Group& group : kGroups) {
     for (size_t i = 0; i < group.table->count; ++i) {
       if (StrEq(name, group.table->commands[i].name)) {
@@ -122,6 +125,8 @@ const Command* FindCommand(const char* name) {
   }
   return nullptr;
 }
+
+namespace {
 
 WaitQueue g_input_wait;
 
@@ -136,24 +141,15 @@ constexpr int kModeNone = -1;
 
 int g_mode_request = kModeNone;
 
-void Dispatch(const char* cmd, const char* args, Output& out) {
+void Report(const Status& status, const char* usage, Output& out) {
   char message[96];
-  const Command* command = FindCommand(cmd);
-  if (command == nullptr) {
-    size_t len = Append(message, sizeof(message), 0, "unknown: ");
-    Append(message, sizeof(message), len, cmd);
-    out.Error(message, ErrorKind::kNotFound);
-    return;
-  }
-
-  const Status status = command->handler(args, out);
   switch (status.code) {
     case StatusCode::kOk:
       out.Finish();
       break;
     case StatusCode::kUsage: {
       size_t len = Append(message, sizeof(message), 0, "usage: ");
-      Append(message, sizeof(message), len, command->usage);
+      Append(message, sizeof(message), len, usage);
       out.Error(message, ErrorKind::kUsage);
       break;
     }
@@ -163,12 +159,33 @@ void Dispatch(const char* cmd, const char* args, Output& out) {
   }
 }
 
-void Execute(char* line, bool machine, int64_t id) {
-  char cmd[32];
-  char* args = SplitLine(line, cmd, sizeof(cmd));
-  const bool json = ExtractJsonFlag(args);
-  Output out = machine ? Output::Machine(id) : Output(json);
+void Dispatch(const char* cmd, const char* args, Output& out) {
+  const Command* command = ShellFindCommand(cmd);
+  if (command == nullptr) {
+    char message[96];
+    size_t len = Append(message, sizeof(message), 0, "unknown: ");
+    Append(message, sizeof(message), len, cmd);
+    out.Error(message, ErrorKind::kNotFound);
+    return;
+  }
+  Report(command->handler(args, out), command->usage, out);
+}
 
+void Execute(char* line, bool machine, int64_t id) {
+  const bool json = ExtractJsonFlag(line);
+  Output out = machine ? Output::Machine(id) : Output(json);
+  Pipeline pipeline;
+  if (const char* error = PipelineParse(line, &pipeline)) {
+    out.Error(error, ErrorKind::kUsage);
+    return;
+  }
+  if (!pipeline.plain()) {
+    Report(RunPipeline(pipeline, out), nullptr, out);
+    return;
+  }
+
+  char cmd[32];
+  const char* args = SplitLine(pipeline.stages[0].text, cmd, sizeof(cmd));
   if (cmd[0] == '\0') {
     if (machine) {
       out.Error("empty command", ErrorKind::kUsage);

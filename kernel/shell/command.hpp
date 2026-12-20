@@ -64,6 +64,7 @@ extern const CommandTable kPowerCommands;
 
 size_t CommandCount();
 const Command& CommandAt(size_t index);
+const Command* ShellFindCommand(const char* name);
 size_t CommandGroupCount();
 const char* CommandGroupName(size_t group);
 const CommandTable& CommandGroupTable(size_t group);
