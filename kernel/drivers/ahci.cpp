@@ -54,6 +54,7 @@ constexpr uint32_t kSigAta = 0x00000101;
 constexpr uint8_t kAtaIdentify = 0xec;
 constexpr uint8_t kAtaReadDmaExt = 0x25;
 constexpr uint8_t kAtaWriteDmaExt = 0x35;
+constexpr uint8_t kAtaFlushCacheExt = 0xea;
 
 constexpr uint32_t kCommandListOffset = 0;
 constexpr uint32_t kFisOffset = 1024;
@@ -250,9 +251,12 @@ bool BlockWrite(BlockDevice* dev, uint64_t lba, uint32_t count,
                 const void* buf) {
   Disk* d = static_cast<Disk*>(dev->ctx);
   MutexLock lock(d->io_mutex);
+  // Flush after every write: the kernel has no sync, so a write must be on
+  // the medium when it returns.
   return Transfer(d, lba, count,
                   const_cast<uint8_t*>(static_cast<const uint8_t*>(buf)),
-                  true);
+                  true) &&
+         Execute(d, kAtaFlushCacheExt, 0, 0, 0, false);
 }
 
 void CopyModel(const uint16_t* words, char* model) {
