@@ -1,10 +1,12 @@
 #include "input/keyboard.hpp"
 
 #include "input/keyboard_queue.hpp"
+#include "input/keymap.hpp"
 #include "interrupt/asmfunc.h"
 #include "interrupt/apic.hpp"
 #include "interrupt/interrupt.hpp"
 #include "interrupt/ioapic.hpp"
+#include "lib/config.hpp"
 #include "shell/printk.hpp"
 #include "shell/shell.hpp"
 
@@ -17,28 +19,13 @@ constexpr uint8_t kKeyRightShift = 0x36;
 void (*g_key_listener)(char) = nullptr;
 bool shift_pressed = false;
 
-const char keycode_map[0x80] = {
-    0,    0,    '1',  '2',  '3',  '4',  '5',  '6',  '7',  '8',  '9',  '0',  '-',
-    '=',  '\b', 0,    'q',  'w',  'e',  'r',  't',  'y',  'u',  'i',  'o',  'p',
-    '[',  ']',  '\n', 0,    'a',  's',  'd',  'f',  'g',  'h',  'j',  'k',  'l',
-    ';',  '\'', '`',  0,    '\\', 'z',  'x',  'c',  'v',  'b',  'n',  'm',  ',',
-    '.',  '/',  0,    '*',  0,    ' ',
-};
-
-const char keycode_map_shifted[0x80] = {
-    0,    0,    '!',  '@',  '#',  '$',  '%',  '^',  '&',  '*',  '(',  ')',  '_',
-    '+',  '\b', 0,    'Q',  'W',  'E',  'R',  'T',  'Y',  'U',  'I',  'O',  'P',
-    '{',  '}',  '\n', 0,    'A',  'S',  'D',  'F',  'G',  'H',  'J',  'K',  'L',
-    ':',  '"',  '~',  0,    '|',  'Z',  'X',  'C',  'V',  'B',  'N',  'M',  '<',
-    '>',  '?',  0,    '*',  0,    ' ',
-};
+const KeyLayout* g_layout = nullptr;
 
 char KeycodeToChar(uint8_t keycode) {
   if (keycode >= 0x80) {
     return 0;
   }
-  const char* map = shift_pressed ? keycode_map_shifted : keycode_map;
-  return map[keycode];
+  return KeyboardUsageChar(Ps2ScancodeToUsage(keycode), shift_pressed);
 }
 
 bool UpdateShiftState(uint8_t keycode) {
@@ -75,8 +62,39 @@ extern "C" void IntHandlerKeyboard_C() {
 
 void InitializeKeyboard() {
   shift_pressed = false;
+  g_layout = &DefaultKeyLayout();
   if (!IoApicRouteIsaIrq(1, kInterruptVectorKeyboard)) {
     printk("keyboard IRQ routing failed\n");
+  }
+}
+
+const char* KeyboardLayoutName() { return g_layout->name; }
+
+bool KeyboardSetLayout(const char* name) {
+  const KeyLayout* layout = FindKeyLayout(name);
+  if (layout == nullptr) {
+    return false;
+  }
+  g_layout = layout;
+  return true;
+}
+
+char KeyboardUsageChar(uint8_t usage, bool shift) {
+  return KeyLayoutChar(*g_layout, usage, shift);
+}
+
+void KeyboardApplyConfig() {
+  char name[16];
+  const ConfigStatus status = ConfigGet("keyboard_layout", name, sizeof(name));
+  if (status == ConfigStatus::kOk) {
+    if (!KeyboardSetLayout(name)) {
+      printk("keyboard: invalid keyboard_layout (us mapping)\n");
+    }
+  } else if (status == ConfigStatus::kMissing ||
+             status == ConfigStatus::kNoFile) {
+    printk("keyboard: keyboard_layout is not set (us mapping)\n");
+  } else {
+    printk("keyboard: %s (us mapping)\n", ConfigStatusMessage(status));
   }
 }
 

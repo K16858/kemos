@@ -255,21 +255,6 @@ Device* FindDevice(uint32_t slot) {
   return nullptr;
 }
 
-// HID usage 0x04..0x38 -> ASCII, same layout as the PS/2 driver (US).
-constexpr char kUsageNormal[] =
-    "abcdefghijklmnopqrstuvwxyz1234567890\n\0\b\0 -=[]\\\0;'`,./";
-constexpr char kUsageShifted[] =
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZ!@#$%^&*()\n\0\b\0 _+{}|\0:\"~<>?";
-static_assert(sizeof(kUsageNormal) == 0x38 - 0x04 + 2);
-static_assert(sizeof(kUsageShifted) == 0x38 - 0x04 + 2);
-
-char UsageToChar(uint8_t usage, bool shift) {
-  if (usage < 0x04 || usage > 0x38) {
-    return 0;
-  }
-  return (shift ? kUsageShifted : kUsageNormal)[usage - 0x04];
-}
-
 void HandleReport(Device* d, const volatile uint8_t* report) {
   uint8_t cur[8];
   for (int i = 0; i < 8; ++i) {
@@ -284,7 +269,7 @@ void HandleReport(Device* d, const volatile uint8_t* report) {
     for (int j = 2; j < 8; ++j) {
       held = held || d->prev_report[j] == cur[i];
     }
-    const char c = UsageToChar(cur[i], shift);
+    const char c = KeyboardUsageChar(cur[i], shift);
     if (!held && c != 0) {
       KeyboardInjectChar(c);
     }
