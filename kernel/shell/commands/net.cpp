@@ -1,3 +1,5 @@
+#include <cstring>
+
 #include "drivers/e1000.hpp"
 #include "interrupt/timer.hpp"
 #include "net/arp.hpp"
@@ -9,6 +11,7 @@
 #include "net/ip.hpp"
 #include "net/netif.hpp"
 #include "net/tcp.hpp"
+#include "net/tls.hpp"
 #include "shell/command.hpp"
 
 namespace {
@@ -346,13 +349,13 @@ void Sanitize(char* s, size_t len) {
 }
 
 Status CmdHttp(const char* args, Output& out) {
-  constexpr char kScheme[] = "http://";
-  for (size_t i = 0; kScheme[i] != '\0'; ++i) {
-    if (args[i] != kScheme[i]) {
-      return UsageError();
-    }
+  constexpr char kHttp[] = "http://";
+  constexpr char kHttps[] = "https://";
+  const bool tls = strncmp(args, kHttps, sizeof(kHttps) - 1) == 0;
+  if (!tls && strncmp(args, kHttp, sizeof(kHttp) - 1) != 0) {
+    return UsageError();
   }
-  const char* p = args + sizeof(kScheme) - 1;
+  const char* p = args + (tls ? sizeof(kHttps) : sizeof(kHttp)) - 1;
   char host[128];
   size_t n = 0;
   while (*p != '\0' && *p != ':' && *p != '/') {
@@ -362,7 +365,7 @@ Status CmdHttp(const char* args, Output& out) {
     host[n++] = *p++;
   }
   host[n] = '\0';
-  unsigned port = 80;
+  unsigned port = tls ? 443 : 80;
   if (*p == ':') {
     port = 0;
     ++p;
@@ -405,8 +408,10 @@ Status CmdHttp(const char* args, Output& out) {
   resp.body_cap = kHttpPreviewBytes;
   resp.on_body = CrcUpdate;
   resp.on_body_ctx = &crc;
-  const char* err = HttpRequestTcp(ip, "GET", host, static_cast<uint16_t>(port),
-                                   path, "", nullptr, 0, kHttpRecvTimeoutMs, resp);
+  const auto request = tls ? HttpRequestTls : HttpRequestTcp;
+  const char* err =
+      request(ip, "GET", host, static_cast<uint16_t>(port), path, "", nullptr,
+              0, kHttpRecvTimeoutMs, resp);
   if (err != nullptr) {
     return Failure(err);
   }
@@ -441,8 +446,8 @@ const Command kCommands[] = {
     {"ping", "send ICMP echo requests", "ping <a.b.c.d> [count]", CmdPing},
     {"tcptest", "send text over TCP and print the reply",
      "tcptest <a.b.c.d> <port> <text>", CmdTcptest},
-    {"http", "GET a http:// URL and print status, headers and body start",
-     "http http://host[:port]/path", CmdHttp},
+    {"http", "GET a http:// or https:// URL and print status, headers and body start",
+     "http http[s]://host[:port]/path", CmdHttp},
     {"arping", "resolve an IPv4 address with ARP", "arping <a.b.c.d>",
      CmdArping},
 };
