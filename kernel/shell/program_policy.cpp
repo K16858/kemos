@@ -45,9 +45,26 @@ bool WordIsAgent(const char* args, int index) {
   return len == 5 && memcmp(word, "agent", 5) == 0;
 }
 
+bool ContainsNoCase(const char* s, const char* needle) {
+  const size_t n = strlen(needle);
+  for (; *s != '\0'; ++s) {
+    size_t i = 0;
+    while (i < n && s[i] != '\0' && ((s[i] | 0x20) == needle[i])) {
+      ++i;
+    }
+    if (i == n) {
+      return true;
+    }
+  }
+  return false;
+}
+
 }  // namespace
 
 const char* ProgramOriginRefusal(const char* cmd, const char* args) {
+  if (ContainsNoCase(args, "kemos.con")) {
+    return "the config file holds secrets; use the console";
+  }
   if (StrEq(cmd, "install")) {
     return "install must be run from the console";
   }
