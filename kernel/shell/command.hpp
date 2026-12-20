@@ -67,14 +67,3 @@ inline bool StrEq(const char* a, const char* b) {
   }
   return *a == *b;
 }
-
-inline void PrintPadded(Output& out, const char* label, size_t width) {
-  out.Text("%s", label);
-  size_t n = 0;
-  while (label[n] != '\0') {
-    ++n;
-  }
-  for (; n < width; ++n) {
-    out.Text(" ");
-  }
-}

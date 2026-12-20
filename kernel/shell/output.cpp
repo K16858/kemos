@@ -1,23 +1,7 @@
 #include "shell/output.hpp"
 
-#include <cstdarg>
-
 #include "shell/machine.hpp"
 #include "shell/printk.hpp"
-
-void Output::Text(const char* format, ...) {
-  if (!text_) {
-    return;
-  }
-  va_list args;
-  va_start(args, format);
-  if (machine_) {
-    vprintk_console(format, args);
-  } else {
-    vprintk(format, args);
-  }
-  va_end(args);
-}
 
 void Output::Write(const char* s) {
   if (machine_) {

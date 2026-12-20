@@ -34,8 +34,6 @@ class Output {
 
   bool json() const { return json_; }
 
-  void Text(const char* format, ...);
-
   void Str(const char* key, const char* value);
   // A string written in chunks. Text mode writes the bytes raw, without key.
   void BeginStr(const char* key);
