@@ -36,6 +36,9 @@ long tcp_connect(unsigned long ip, unsigned port, unsigned long timeout_ms);
 long tls_connect(unsigned long ip, unsigned port, const char* host,
                  unsigned long timeout_ms);
 
+// コンソールの run で起動したエージェントだけが使える。値をNUL終端でbufへ書き、長さを返す。ほかは-EACCES
+long config_get(const char* key, char* buf, unsigned long cap);
+
 long svc_heartbeat(void);
 
 // シェルの1行を実行し、結果のJSONをbuf(cap<=SHELL_BUF_MAX)へ書いて長さを返す。収まらなければ-ERANGE

@@ -124,4 +124,8 @@ long shell_run(const char* line, char* buf, unsigned long cap) {
   return syscall3(SYS_SHELL, (long)line, (long)buf, (long)cap);
 }
 
+long config_get(const char* key, char* buf, unsigned long cap) {
+  return syscall3(SYS_CONFIG_GET, (long)key, (long)buf, (long)cap);
+}
+
 long svc_heartbeat(void) { return syscall3(SYS_SVC_HEARTBEAT, 0, 0, 0); }
