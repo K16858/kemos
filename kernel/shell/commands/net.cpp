@@ -63,16 +63,6 @@ Status CmdIfconfig(const char* args, Output& out) {
     FormatIp(c.dns, dns);
     const bool link = n.ops->link_up(n);
     const char* mode = ModeName(E1000GetMode());
-    out.Text("%s: mac %s ip %s link %s irq %s\n", n.name, mac, ip,
-             link ? "up" : "down", mode);
-    out.Text("  mask %s gateway %s dns %s lease %us\n", mask, gateway, dns,
-             c.lease_secs);
-    out.Text("  ip rx %lu bad %lu fragments %lu, tx %lu\n", s.rx_packets,
-             s.rx_bad, s.rx_fragments, s.tx_packets);
-    out.Text("  rx %lu frames %lu bytes %lu dropped, tx %lu frames %lu bytes "
-             "%lu errors\n",
-             n.stats.rx_frames, n.stats.rx_bytes, n.stats.rx_dropped,
-             n.stats.tx_frames, n.stats.tx_bytes, n.stats.tx_errors);
     out.BeginObject();
     out.Str("name", n.name);
     out.Str("mac", mac);
@@ -126,7 +116,6 @@ Status CmdArping(const char* args, Output& out) {
   char mac_text[18];
   FormatIp(ip, ip_text);
   FormatMac(mac, mac_text);
-  out.Text("%s is at %s\n", ip_text, mac_text);
   out.Str("ip", ip_text);
   out.Str("mac", mac_text);
   return Ok();
@@ -177,20 +166,15 @@ Status CmdPing(const char* args, Output& out) {
       case PingResult::kReply:
         rtt[seq] = static_cast<int32_t>(ms);
         ++received;
-        out.Text("reply from %s: seq=%u rtt=%u ms\n", ip_text, seq, ms);
         break;
       case PingResult::kTimeout:
         rtt[seq] = -1;
-        out.Text("seq=%u timeout\n", seq);
         break;
       case PingResult::kSendFailed:
         rtt[seq] = -2;
-        out.Text("seq=%u send failed (no route or ARP)\n", seq);
         break;
     }
   }
-  out.Text("%u sent, %u received (rtt has 10 ms resolution)\n", count,
-           received);
   if (received == 0) {
     return Failure("no reply", ErrorKind::kTimeout);
   }
@@ -203,6 +187,9 @@ Status CmdPing(const char* args, Output& out) {
     out.BeginObject();
     out.Uint("seq", i);
     out.Bool("ok", rtt[i] >= 0);
+    out.Str("result", rtt[i] >= 0   ? "reply"
+                      : rtt[i] == -1 ? "timeout"
+                                     : "send_failed");
     if (rtt[i] >= 0) {
       out.Uint("rtt_ms", static_cast<uint32_t>(rtt[i]));
     }
@@ -229,8 +216,6 @@ Status CmdDhcp(const char* args, Output& out) {
   FormatIp(c.mask, mask);
   FormatIp(c.gateway, gateway);
   FormatIp(c.dns, dns);
-  out.Text("ip %s mask %s gateway %s dns %s lease %us\n", ip, mask, gateway,
-           dns, c.lease_secs);
   out.Str("ip", ip);
   out.Str("netmask", mask);
   out.Str("gateway", gateway);
@@ -255,8 +240,6 @@ Status CmdResolve(const char* args, Output& out) {
   }
   char ip[16];
   FormatIp(result.ip, ip);
-  out.Text("%s has address %s (ttl %us%s)\n", args, ip, result.ttl,
-           result.cached ? ", cached" : "");
   out.Str("name", args);
   out.Str("ip", ip);
   out.Uint("ttl", result.ttl);
@@ -316,7 +299,6 @@ Status CmdTcptest(const char* args, Output& out) {
       reply[i] = '.';
     }
   }
-  out.Text("sent %u bytes, received %u bytes: %s\n", text_len, got, reply);
   out.Str("ip", ip_text);
   out.Uint("port", port);
   out.Uint("sent", text_len);
@@ -427,15 +409,14 @@ Status CmdHttp(const char* args, Output& out) {
   const uint32_t checksum = ~crc.crc;
   char ip_text[16];
   FormatIp(ip, ip_text);
-  out.Text("HTTP %d from %s\n%s\n%s%s\n", resp.status, ip_text, headers, preview,
-           shown < resp.body_total ? "\n..." : "");
-  out.Text("body %lu bytes crc32 %08x\n", resp.body_total, checksum);
   out.Str("ip", ip_text);
   out.Uint("status", static_cast<uint64_t>(resp.status));
   out.Str("headers", headers);
   out.Uint("body_bytes", resp.body_total);
   out.Hex("crc32", checksum);
-  out.Str("body_preview", preview);
+  out.BeginStr("body_preview");
+  out.StrChunk(preview, shown);
+  out.EndStr();
   return Ok();
 }
 
