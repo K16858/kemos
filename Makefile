@@ -164,6 +164,29 @@ $(USER_BUILD)/%.elf: $(USER_BUILD)/%.o $(USER_BUILD)/crt0.o $(USER_LIBC) $(USER_
 
 user: $(USER_ELFS)
 
+TCC_DIR := $(PROJECT_ROOT)/third_party/tinycc
+TCC_BUILD := $(PROJECT_ROOT)/build/tcc
+TCC_CFLAGS := --target=x86_64-elf -O2 -w -ffreestanding -nostdlib -static \
+	-fno-pic -fno-stack-protector -I$(USER_DIR)/tcc -I$(TCC_BUILD) -I$(TCC_DIR) \
+	-I$(KERNEL_DIR)/proc -I$(USER_DIR)/lib/include
+
+$(TCC_BUILD)/c2str: $(TCC_DIR)/conftest.c
+	@mkdir -p $(dir $@)
+	@cc -DC2STR $< -o $@
+
+$(TCC_BUILD)/tccdefs_.h: $(TCC_DIR)/include/tccdefs.h $(TCC_BUILD)/c2str
+	@$(TCC_BUILD)/c2str $< $@
+
+$(TCC_BUILD)/tcc.o: $(wildcard $(TCC_DIR)/*.c $(TCC_DIR)/*.h) $(USER_DIR)/tcc/config.h $(TCC_BUILD)/tccdefs_.h Makefile
+	@clang $(TCC_CFLAGS) -c $(TCC_DIR)/tcc.c -o $@
+
+$(TCC_BUILD)/shim.o: $(USER_DIR)/tcc/shim.c Makefile
+	@clang $(USER_CFLAGS) -c $< -o $@
+
+$(USER_BUILD)/tcc.elf: $(TCC_BUILD)/tcc.o $(TCC_BUILD)/shim.o $(USER_BUILD)/crt0.o $(USER_LIBC) $(USER_DIR)/user.ld
+	@mkdir -p $(USER_BUILD)
+	@ld.lld -T $(USER_DIR)/user.ld -z norelro --static -o $@ $(TCC_BUILD)/tcc.o $(TCC_BUILD)/shim.o $(USER_BUILD)/crt0.o $(USER_LIBC)
+
 $(EDITION_STAMP): FORCE
 	@echo $(EDITION) | cmp -s - $@ || echo $(EDITION) > $@
 
