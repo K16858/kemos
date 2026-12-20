@@ -2,10 +2,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 
 #include "cpu/interrupt_guard.hpp"
 #include "cpu/segment.hpp"
 #include "drivers/rtc.hpp"
+#include "lib/config.hpp"
 #include "fs/vfs.hpp"
 #include "proc/errno_map.hpp"
 #include "interrupt/timer.hpp"
@@ -45,6 +47,8 @@ constexpr size_t kFileChunk = 512;
 constexpr size_t kSocketChunk = 1024;
 constexpr size_t kArgBytesMax = 1024;
 constexpr size_t kWriteChunk = 128;
+constexpr size_t kConfigKeyMax = 64;
+constexpr size_t kConfigValueMax = 512;
 constexpr size_t kReadMax = 128;
 
 // syscall_entry.asm が積む並びと一致させる
@@ -489,6 +493,54 @@ int64_t SysShell(Process* proc, uint64_t line_addr, uint64_t buf_addr, uint64_t 
   return result;
 }
 
+int64_t ErrnoFromConfig(ConfigStatus status) {
+  switch (status) {
+    case ConfigStatus::kOk:
+      return 0;
+    case ConfigStatus::kNoFile:
+    case ConfigStatus::kMissing:
+      return -ENOENT;
+    case ConfigStatus::kNoMemory:
+      return -ENOMEM;
+    case ConfigStatus::kTooLong:
+      return -ERANGE;
+    case ConfigStatus::kIo:
+      return -EIO;
+    case ConfigStatus::kTooLarge:
+    case ConfigStatus::kMalformed:
+      return -EINVAL;
+  }
+  return -EIO;
+}
+
+int64_t SysConfigGet(Process* proc, uint64_t key_addr, uint64_t buf_addr,
+                     uint64_t cap) {
+  if (!proc->config_access) {
+    return -EACCES;
+  }
+  char key[kConfigKeyMax];
+  const int64_t key_len = CopyString(proc, key_addr, key, sizeof(key));
+  if (key_len < 0) {
+    return key_len;
+  }
+  if (cap == 0) {
+    return -EINVAL;
+  }
+  char value[kConfigValueMax];
+  int64_t result = ErrnoFromConfig(
+      ConfigGet(key, value, cap < sizeof(value) ? cap : sizeof(value)));
+  if (result == 0) {
+    const size_t len = strlen(value);
+    result = UserCopy(proc->as, buf_addr, value, len + 1, true)
+                 ? static_cast<int64_t>(len)
+                 : -EFAULT;
+  }
+  for (volatile char* c = value; c != value + sizeof(value); ++c) {
+    *c = 0;
+  }
+  return result;
+}
+
 void ShrinkHeap(Process* proc, uint64_t top) {
   while (proc->heap_top > top) {
     proc->heap_top -= kPageSize;
@@ -592,6 +644,9 @@ extern "C" void SyscallDispatch(SyscallFrame* frame) {
       break;
     case SYS_SHELL:
       result = SysShell(proc, frame->rdi, frame->rsi, frame->rdx);
+      break;
+    case SYS_CONFIG_GET:
+      result = SysConfigGet(proc, frame->rdi, frame->rsi, frame->rdx);
       break;
     case SYS_SVC_HEARTBEAT:
       ProcessHeartbeat();
