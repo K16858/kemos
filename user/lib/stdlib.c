@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "numeric.h"
@@ -277,3 +278,48 @@ double strtod(const char* s, char** end) { return (double)strtold(s, end); }
 float strtof(const char* s, char** end) { return (float)strtold(s, end); }
 
 double atof(const char* s) { return strtod(s, NULL); }
+
+// KEMOSには作業ディレクトリがなく、相対パスは"/"からとみなす
+char* realpath(const char* path, char* resolved) {
+  char* out = resolved != NULL ? resolved : malloc(strlen(path) + 2);
+  if (out == NULL) {
+    errno = ENOMEM;
+    return NULL;
+  }
+  size_t len = 0;
+  for (const char* p = path; *p != '\0';) {
+    while (*p == '/') {
+      ++p;
+    }
+    const char* name = p;
+    while (*p != '\0' && *p != '/') {
+      ++p;
+    }
+    const size_t n = (size_t)(p - name);
+    if (n == 0 || (n == 1 && name[0] == '.')) {
+      continue;
+    }
+    if (n == 2 && name[0] == '.' && name[1] == '.') {
+      while (len > 0 && out[len - 1] != '/') {
+        --len;
+      }
+      len = len > 0 ? len - 1 : 0;
+      continue;
+    }
+    out[len++] = '/';
+    memcpy(out + len, name, n);
+    len += n;
+  }
+  if (len == 0) {
+    out[len++] = '/';
+  }
+  out[len] = '\0';
+  struct stat st;
+  if (stat(out, &st) != 0) {
+    if (resolved == NULL) {
+      free(out);
+    }
+    return NULL;
+  }
+  return out;
+}

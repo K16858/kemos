@@ -26,6 +26,7 @@ float strtof(const char* s, char** end);
 long double strtold(const char* s, char** end);
 double atof(const char* s);
 char* getenv(const char* name);
+char* realpath(const char* path, char* resolved);
 void qsort(void* base, size_t count, size_t size,
            int (*compare)(const void*, const void*));
 void* bsearch(const void* key, const void* base, size_t count, size_t size,
