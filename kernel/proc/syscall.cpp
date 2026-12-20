@@ -45,7 +45,7 @@ static_assert(OPEN_READ == kVfsRead && OPEN_WRITE == kVfsWrite &&
 static_assert(sizeof(UserDirent::name) == kVfsNameMax + 1);
 
 constexpr uint32_t kOpenFlagsMask = OPEN_READ | OPEN_WRITE | OPEN_CREATE | OPEN_TRUNC | OPEN_APPEND;
-constexpr size_t kFileChunk = 512;
+constexpr size_t kFileChunk = 65536;
 constexpr size_t kSocketChunk = 1024;
 constexpr size_t kArgBytesMax = 1024;
 constexpr size_t kWriteChunk = 128;
@@ -172,8 +172,12 @@ int64_t SysClose(Process* proc, uint64_t fd) {
   return ErrnoFromFs(VfsClose(*slot));
 }
 
+Mutex g_file_chunk_lock;
+uint8_t g_file_chunk[kFileChunk];
+
 int64_t SysFileRead(Process* proc, int vfd, uint64_t buf, uint64_t len) {
-  uint8_t chunk[kFileChunk];
+  MutexLock lock(g_file_chunk_lock);
+  uint8_t* chunk = g_file_chunk;
   uint64_t done = 0;
   while (done < len) {
     const uint32_t want =
@@ -195,7 +199,8 @@ int64_t SysFileRead(Process* proc, int vfd, uint64_t buf, uint64_t len) {
 }
 
 int64_t SysFileWrite(Process* proc, int vfd, uint64_t buf, uint64_t len) {
-  uint8_t chunk[kFileChunk];
+  MutexLock lock(g_file_chunk_lock);
+  uint8_t* chunk = g_file_chunk;
   uint64_t done = 0;
   while (done < len) {
     const uint32_t want =
