@@ -2,6 +2,7 @@
 
 #include "block/block.hpp"
 #include "shell/command.hpp"
+#include "shell/printk.hpp"
 
 namespace {
 
@@ -97,6 +98,32 @@ Status CmdLsblk(const char* args, Output& out) {
   return Ok();
 }
 
+constexpr uint32_t kHexdumpRow = 16;
+
+void HexdumpRow(Output& out, uint32_t offset, const uint8_t* data, uint32_t n) {
+  char line[80];
+  size_t len = static_cast<size_t>(snprintk(line, sizeof(line), "%08x ", offset));
+  for (uint32_t i = 0; i < kHexdumpRow; ++i) {
+    if (i == kHexdumpRow / 2) {
+      line[len++] = ' ';
+    }
+    if (i < n) {
+      len += static_cast<size_t>(snprintk(line + len, sizeof(line) - len, " %02x", static_cast<unsigned>(data[i])));
+    } else {
+      len += static_cast<size_t>(snprintk(line + len, sizeof(line) - len, "   "));
+    }
+  }
+  line[len++] = ' ';
+  line[len++] = ' ';
+  line[len++] = '|';
+  for (uint32_t i = 0; i < n; ++i) {
+    line[len++] = data[i] >= 0x20 && data[i] < 0x7f ? static_cast<char>(data[i]) : '.';
+  }
+  line[len++] = '|';
+  line[len++] = '\n';
+  out.StrChunk(line, len);
+}
+
 Status CmdDread(const char* args, Output& out) {
   DiskArgs a;
   if (!ParseDiskArgs(args, true, &a)) {
@@ -111,18 +138,26 @@ Status CmdDread(const char* args, Output& out) {
     return Failure("read failed", ErrorKind::kIo);
   }
   const uint32_t dump = bytes < kDumpBytes ? bytes : kDumpBytes;
-  static const char kHex[] = "0123456789abcdef";
-  char hex[2 * kDumpBytes + 1];
-  for (uint32_t i = 0; i < dump; ++i) {
-    hex[2 * i] = kHex[buf[i] >> 4];
-    hex[2 * i + 1] = kHex[buf[i] & 0xf];
-  }
-  hex[2 * dump] = '\0';
   out.Str("device", a.dev->name);
   out.Uint("lba", a.lba);
   out.Uint("count", a.count);
   out.Uint("dumped", dump);
-  out.Str("data", hex);
+  if (out.json()) {
+    static const char kHex[] = "0123456789abcdef";
+    char hex[2 * kDumpBytes + 1];
+    for (uint32_t i = 0; i < dump; ++i) {
+      hex[2 * i] = kHex[buf[i] >> 4];
+      hex[2 * i + 1] = kHex[buf[i] & 0xf];
+    }
+    hex[2 * dump] = '\0';
+    out.Str("data", hex);
+  } else {
+    out.BeginStr("data");
+    for (uint32_t i = 0; i < dump; i += kHexdumpRow) {
+      HexdumpRow(out, i, buf + i, dump - i < kHexdumpRow ? dump - i : kHexdumpRow);
+    }
+    out.EndStr();
+  }
   return Ok();
 }
 
