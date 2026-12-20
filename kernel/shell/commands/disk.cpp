@@ -86,8 +86,6 @@ Status CmdLsblk(const char* args, Output& out) {
   for (int i = 0; i < BlockDeviceCount(); ++i) {
     const BlockDevice* d = BlockDeviceAt(i);
     const uint64_t bytes = d->sector_count * d->sector_size;
-    out.Text("%s %lu sectors x %u B (%lu MiB)\n", d->name, d->sector_count,
-             d->sector_size, bytes >> 20);
     out.BeginObject();
     out.Str("name", d->name);
     out.Uint("sector_size", d->sector_size);
@@ -120,17 +118,6 @@ Status CmdDread(const char* args, Output& out) {
     hex[2 * i + 1] = kHex[buf[i] & 0xf];
   }
   hex[2 * dump] = '\0';
-  for (uint32_t row = 0; row < dump; row += 16) {
-    out.Text("%04x:", row);
-    for (uint32_t i = row; i < row + 16 && i < dump; ++i) {
-      out.Text(" %02x", buf[i]);
-    }
-    out.Text("  ");
-    for (uint32_t i = row; i < row + 16 && i < dump; ++i) {
-      out.Text("%c", buf[i] >= 0x20 && buf[i] < 0x7f ? buf[i] : '.');
-    }
-    out.Text("\n");
-  }
   out.Str("device", a.dev->name);
   out.Uint("lba", a.lba);
   out.Uint("count", a.count);
@@ -189,8 +176,6 @@ Status CmdDwriteTest(const char* args, Output& out) {
   if (!restored) {
     return Failure("restore failed");
   }
-  out.Text("ok: %u sectors at lba %lu round-tripped and restored\n", sectors,
-           a.lba);
   out.Str("device", dev->name);
   out.Uint("lba", a.lba);
   out.Uint("sectors", sectors);
