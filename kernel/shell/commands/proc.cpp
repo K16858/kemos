@@ -5,6 +5,7 @@
 #include "proc/process.hpp"
 #include "proc/programs.hpp"
 #include "proc/syscall_numbers.h"
+#include "shell/bdf.hpp"
 #include "shell/command.hpp"
 
 namespace {
@@ -135,30 +136,11 @@ Status CmdRun(const char* args, Output& out) {
   return RunLine(args, nullptr, out);
 }
 
-bool ParseHex(const char** s, unsigned max, unsigned* value) {
-  unsigned v = 0;
-  const char* p = *s;
-  for (; (*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f'); ++p) {
-    v = v * 16 + (*p <= '9' ? *p - '0' : *p - 'a' + 10);
-    if (v > max) {
-      return false;
-    }
-  }
-  if (p == *s) {
-    return false;
-  }
-  *s = p;
-  *value = v;
-  return true;
-}
-
 // drvrun <bus:dev.fn> [-b] <prog> [args...]
 Status CmdDrvrun(const char* args, Output& out) {
   unsigned bus, dev, fn;
   const char* p = args;
-  if (!ParseHex(&p, 0xff, &bus) || *p++ != ':' ||
-      !ParseHex(&p, 0x1f, &dev) || *p++ != '.' || !ParseHex(&p, 7, &fn) ||
-      *p != ' ') {
+  if (!ParseBdf(&p, &bus, &dev, &fn) || *p != ' ') {
     return UsageError();
   }
   const PciDevice* device = PciFindDevice(0, bus, dev, fn);
