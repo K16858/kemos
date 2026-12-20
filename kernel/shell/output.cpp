@@ -1,5 +1,6 @@
 #include "shell/output.hpp"
 
+#include "drivers/rtc.hpp"
 #include "shell/machine.hpp"
 #include "shell/printk.hpp"
 
@@ -217,6 +218,53 @@ void Output::Uint(const char* key, uint64_t value) {
   }
   if (text_) {
     TextValue(key, buf);
+  }
+}
+
+void Output::Size(const char* key, uint64_t bytes) {
+  char buf[24];
+  snprintk(buf, sizeof(buf), "%lu", static_cast<unsigned long long>(bytes));
+  if (json_) {
+    Item(key);
+    Write(buf);
+  }
+  if (text_) {
+    static const char* const kUnits[] = {"B", "KiB", "MiB", "GiB", "TiB"};
+    unsigned unit = 0;
+    while (unit < 4 && (bytes >> (10 * unit)) >= 1024) {
+      ++unit;
+    }
+    const unsigned shift = 10 * unit;
+    const unsigned whole = static_cast<unsigned>(bytes >> shift);
+    const unsigned tenth = static_cast<unsigned>(
+        ((bytes & ((1ull << shift) - 1)) * 10) >> shift);
+    if (tenth == 0) {
+      snprintk(buf, sizeof(buf), "%u %s", whole, kUnits[unit]);
+    } else {
+      snprintk(buf, sizeof(buf), "%u.%u %s", whole, tenth, kUnits[unit]);
+    }
+    TextValue(key, buf);
+  }
+}
+
+void Output::Time(const char* key, uint64_t unix_seconds) {
+  char buf[24];
+  snprintk(buf, sizeof(buf), "%lu", static_cast<unsigned long long>(unix_seconds));
+  if (json_) {
+    Item(key);
+    Write(buf);
+  }
+  if (text_) {
+    if (unix_seconds == 0) {
+      TextValue(key, "-");
+    } else {
+      const DateTime dt = UnixToDateTime(unix_seconds);
+      snprintk(buf, sizeof(buf), "%04u-%02u-%02u %02u:%02u:%02u", static_cast<unsigned>(dt.year),
+               static_cast<unsigned>(dt.month), static_cast<unsigned>(dt.day),
+               static_cast<unsigned>(dt.hour), static_cast<unsigned>(dt.minute),
+               static_cast<unsigned>(dt.second));
+      TextValue(key, buf);
+    }
   }
 }
 

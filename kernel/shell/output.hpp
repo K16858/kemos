@@ -40,6 +40,10 @@ class Output {
   void StrChunk(const char* data, size_t len);
   void EndStr();
   void Uint(const char* key, uint64_t value);
+  // JSON: raw integer. Text: human readable ("12.3 MiB").
+  void Size(const char* key, uint64_t bytes);
+  // JSON: unix seconds. Text: "2026-12-20 17:04:05" ("-" for 0 = unknown).
+  void Time(const char* key, uint64_t unix_seconds);
   void Hex(const char* key, uint64_t value);
   void Bool(const char* key, bool value);
   void BeginObject(const char* key = nullptr);
