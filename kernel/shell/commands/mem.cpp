@@ -8,45 +8,17 @@
 
 namespace {
 
-void PrintBytes(Output& out, unsigned long long bytes) {
-  constexpr unsigned long long kGiB = 1024ull * 1024 * 1024;
-  constexpr unsigned long long kMiB = 1024ull * 1024;
-  constexpr unsigned long long kKiB = 1024ull;
-  if (bytes >= kGiB) {
-    const unsigned whole = static_cast<unsigned>(bytes / kGiB);
-    const unsigned frac =
-        static_cast<unsigned>((bytes % kGiB) * 10 / kGiB);
-    out.Text("%u.%u GiB", whole, frac);
-  } else if (bytes >= kMiB) {
-    out.Text("%lu MiB", bytes / kMiB);
-  } else if (bytes >= kKiB) {
-    out.Text("%lu KiB", bytes / kKiB);
-  } else {
-    out.Text("%lu B", bytes);
-  }
-}
-
-void PrintByteField(Output& out, const char* label, const char* key,
-                    unsigned long long bytes) {
-  PrintPadded(out, label, 16);
-  PrintBytes(out, bytes);
-  out.Text("\n");
-  out.Uint(key, bytes);
-}
-
 Status MemmapSummary(Output& out) {
   MemoryMapSummary summary;
   if (!SummarizeMemoryMap(&summary)) {
     return Failure("no memory map");
   }
 
-  PrintByteField(out, "Total RAM:", "total_ram", summary.total_ram);
-  PrintByteField(out, "Usable:", "usable", summary.usable);
-  PrintByteField(out, "Reserved:", "reserved", summary.reserved);
-  PrintByteField(out, "ACPI:", "acpi", summary.acpi);
-  PrintByteField(out, "Runtime:", "runtime", summary.runtime);
-  PrintPadded(out, "Descriptors:", 16);
-  out.Text("%u\n", summary.descriptors);
+  out.Uint("total_ram", summary.total_ram);
+  out.Uint("usable", summary.usable);
+  out.Uint("reserved", summary.reserved);
+  out.Uint("acpi", summary.acpi);
+  out.Uint("runtime", summary.runtime);
   out.Uint("descriptors", summary.descriptors);
   return Ok();
 }
@@ -65,8 +37,6 @@ Status MemmapAll(Output& out) {
        off += map->descriptor_size, ++i) {
     const MemoryDescriptor* desc =
         reinterpret_cast<const MemoryDescriptor*>(p + off);
-    out.Text("%u %s 0x%lx %lu\n", i, MemoryTypeName(desc->type),
-             desc->physical_start, desc->number_of_pages);
     out.BeginObject();
     out.Uint("index", i);
     out.Str("type", MemoryTypeName(desc->type));
@@ -90,12 +60,6 @@ Status CmdMemmap(const char* args, Output& out) {
 
 Status CmdPages(const char* /*args*/, Output& out) {
   const unsigned long long free_pages = FrameFreePages();
-  PrintPadded(out, "free:", 16);
-  out.Text("%lu pages (", free_pages);
-  PrintBytes(out, free_pages * kPageSize);
-  out.Text(")\n");
-  PrintPadded(out, "used:", 16);
-  out.Text("%lu pages\n", FrameUsedPages());
   out.Uint("free_pages", free_pages);
   out.Uint("free_bytes", free_pages * kPageSize);
   out.Uint("used_pages", FrameUsedPages());
@@ -107,7 +71,6 @@ Status CmdAlloc(const char* /*args*/, Output& out) {
   if (addr == 0) {
     return Failure("alloc failed");
   }
-  out.Text("0x%lx\n", addr);
   out.Hex("addr", addr);
   return Ok();
 }
@@ -169,16 +132,12 @@ Status CmdFree(const char* args, Output& out) {
 }
 
 Status CmdPaging(const char* /*args*/, Output& out) {
-  out.Text("cr3: 0x%lx\n", PagingCR3());
-  out.Text("hhdm: 0x%lx (phys 0x0 - 0x%lx, 2MiB)\n", kPhysMapBase,
-           PagingMapEnd());
-  out.Text("kernel: 0x%lx (phys 0x%lx - 0x%lx)\n",
-           kKernelBase + KernelFirstAddr(), KernelFirstAddr(),
-           KernelLastAddr());
   out.Hex("cr3", PagingCR3());
   out.Hex("hhdm_base", kPhysMapBase);
   out.Hex("map_end", PagingMapEnd());
   out.Hex("kernel_base", kKernelBase);
+  out.Hex("kernel_first", KernelFirstAddr());
+  out.Hex("kernel_last", KernelLastAddr());
   return Ok();
 }
 
@@ -201,8 +160,6 @@ Status MapTest(Output& out) {
   UnmapPage(kTestVirt);
   const bool gone = !Translate(kTestVirt, &translated);
   FreePage(phys);
-  out.Text("map test: virt=0x%lx phys=0x%lx %s\n", kTestVirt, phys,
-           (match && gone) ? "ok" : "FAILED");
   out.Hex("virt", kTestVirt);
   out.Hex("phys", phys);
   out.Bool("passed", match && gone);
@@ -220,9 +177,7 @@ Status CmdMap(const char* args, Output& out) {
   uint64_t phys = 0;
   const bool mapped = Translate(virt, &phys);
   if (mapped) {
-    out.Text("0x%lx -> 0x%lx\n", virt, phys);
   } else {
-    out.Text("0x%lx not mapped\n", virt);
   }
   out.Hex("virt", virt);
   out.Bool("mapped", mapped);
@@ -234,9 +189,6 @@ Status CmdMap(const char* args, Output& out) {
 
 void HeapStatsLine(Output& out, const char* key) {
   const HeapStats stats = GetHeapStats();
-  out.Text("heap used=%lu free=%lu blocks=%lu frames=%lu\n",
-           (unsigned long)stats.used_bytes, (unsigned long)stats.free_bytes,
-           (unsigned long)stats.free_blocks, (unsigned long)FrameFreePages());
   out.BeginObject(key);
   out.Uint("used", stats.used_bytes);
   out.Uint("free", stats.free_bytes);
@@ -247,8 +199,6 @@ void HeapStatsLine(Output& out, const char* key) {
 
 void HeapPtrsLine(Output& out, const char* label, const char* name_a, void* a,
                   const char* name_b, void* b) {
-  out.Text("%s %s=0x%lx %s=0x%lx\n", label, name_a, (unsigned long)a, name_b,
-           (unsigned long)b);
   out.BeginObject(label);
   out.Hex(name_a, reinterpret_cast<unsigned long long>(a));
   out.Hex(name_b, reinterpret_cast<unsigned long long>(b));
