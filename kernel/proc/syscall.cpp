@@ -5,6 +5,7 @@
 
 #include "cpu/interrupt_guard.hpp"
 #include "cpu/segment.hpp"
+#include "drivers/rtc.hpp"
 #include "fs/vfs.hpp"
 #include "proc/errno_map.hpp"
 #include "interrupt/timer.hpp"
@@ -565,6 +566,9 @@ extern "C" void SyscallDispatch(SyscallFrame* frame) {
     case SYS_SVC_HEARTBEAT:
       ProcessHeartbeat();
       result = 0;
+      break;
+    case SYS_TIME:
+      result = static_cast<int64_t>(WallClockUnixSeconds());
       break;
     case SYS_BRK:
       result = SysBrk(proc, frame->rdi);
