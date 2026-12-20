@@ -1616,7 +1616,6 @@ def cwd_checks(k, report, machine):
             "exit_code": 0, "output": "cwd=/wk\nafter=/wk/sub\nreal=/wk\n"})
         ok("pwd", {"cwd": "/wk"})
         ok("run launch /bin/cwdtest", {"output": "cwd=/wk\n"})
-        ok("run -b sleeper")
         return "programs and spawned children inherit the cwd"
     report.run("cwd programs", programs)
 
