@@ -30,7 +30,7 @@ const CommandTable* const kTables[] = {
     &kProcCommands,
     &kFsCommands,
     &kDisplayCommands,
-    &kGuiCommands,
+    &kEditionCommands,
     &kRandomCommands,
     &kJsonCommands,
     &kConfigCommands,

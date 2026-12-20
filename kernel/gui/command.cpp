@@ -33,5 +33,5 @@ const Command kCommands[] = {
 
 }  // namespace
 
-const CommandTable kGuiCommands = {kCommands,
-                                   sizeof(kCommands) / sizeof(kCommands[0])};
+const CommandTable kEditionCommands = {kCommands,
+                                     sizeof(kCommands) / sizeof(kCommands[0])};
