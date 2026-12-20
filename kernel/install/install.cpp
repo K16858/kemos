@@ -116,6 +116,8 @@ bool CollectImages() {
   AddImage("/EFI/BOOT/", "BOOTX64.EFI",
            static_cast<const uint8_t*>(PhysToVirt(g_loader.phys)),
            g_loader.size);
+  AddImage("/", "sdk.tar", static_cast<const uint8_t*>(PhysToVirt(g_sdk.phys)),
+           g_sdk.size);
   for (size_t i = 0; i < ProgramCount(); ++i) {
     const Program& program = ProgramAt(i);
     AddImage("/bin/", program.name, program.begin, program.size());

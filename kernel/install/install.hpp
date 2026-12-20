@@ -21,8 +21,8 @@ void InstallSetImages(const BootFile& kernel, const BootFile& loader,
 
 // Wipes `disk` and makes it a KEMOS-only boot disk: GPT with one 512 MiB EFI
 // System Partition at 1 MiB, FAT32, \kernel.elf, \EFI\BOOT\BOOTX64.EFI,
-// /bin/<program> and the files of \sdk.tar (the toolchain; its directories
-// include /bin). The rest of the disk stays unpartitioned. Returns nullptr
-// on success, otherwise an error message and its kind; the disk may already
-// be wiped then. Task context only.
+// /bin/<program>, \sdk.tar itself (the loader needs it) and its files (the
+// toolchain; its directories include /bin). The rest of the disk stays
+// unpartitioned. Returns nullptr on success, otherwise an error message and
+// its kind; the disk may already be wiped then. Task context only.
 const char* Install(BlockDevice* disk, InstallReport* report, ErrorKind* kind);
