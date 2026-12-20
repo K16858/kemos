@@ -30,6 +30,7 @@ constexpr uint32_t kRegRdsar = 0xe4;
 constexpr uint32_t kRegMtps = 0xec;
 constexpr uint32_t kRegMisc = 0xf0;
 
+constexpr uint32_t kDtccrReset = 1u << 0;
 constexpr uint32_t kDtccrDump = 1u << 3;
 constexpr uint16_t kEtherIpv4 = 0x0800;
 constexpr uint16_t kEtherArp = 0x0806;
@@ -244,6 +245,17 @@ bool LinkUp(NetIf& /*netif*/) {
 
 const NetIfOps kOps = {Send, Poll, LinkUp};
 
+bool TallyCommand(uint32_t bit) {
+  Write32(kRegDtccr + 4, static_cast<uint32_t>(g_nic.tally_phys >> 32));
+  Write32(kRegDtccr, static_cast<uint32_t>(g_nic.tally_phys) | bit);
+  for (int i = 0; i < kSpin; ++i) {
+    if ((Read32(kRegDtccr) & bit) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 }  // namespace
 
 void InitializeRtl8168() {
@@ -319,6 +331,9 @@ void InitializeRtl8168() {
   g_netif.ops = &kOps;
   NetIfRegister(&g_netif);
   g_nic.tally_phys = AllocPage();
+  if (g_nic.tally_phys != 0 && !TallyCommand(kDtccrReset)) {
+    printk("rtl8168: tally reset timed out\n");
+  }
   g_nic.ready = true;
   printk("rtl8168: ready, link %s\n", LinkUp(g_netif) ? "up" : "down");
 }
@@ -347,11 +362,7 @@ bool Rtl8168GetDiag(Rtl8168Diag* diag) {
   if (g_nic.tally_phys == 0) {
     return true;
   }
-  Write32(kRegDtccr + 4, static_cast<uint32_t>(g_nic.tally_phys >> 32));
-  Write32(kRegDtccr, static_cast<uint32_t>(g_nic.tally_phys) | kDtccrDump);
-  for (int i = 0; i < kSpin && !diag->tally_ok; ++i) {
-    diag->tally_ok = (Read32(kRegDtccr) & kDtccrDump) == 0;
-  }
+  diag->tally_ok = TallyCommand(kDtccrDump);
   if (!diag->tally_ok) {
     return true;
   }
