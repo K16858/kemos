@@ -34,7 +34,8 @@ NEEDS_XHCI = object()
 NEEDS_NVME = object()
 # needs host internet (SLIRP forwards DNS); only run with --internet
 INTERNET = object()
-NEEDS_FS = object()  # ok only when a FAT volume is mounted (q35-fs)
+NEEDS_FS = object()  # ok only when the make_disk image is mounted (q35-fs)
+NEEDS_ANY_FS = object()  # ok when any FAT volume is mounted (q35: the ESP via AHCI)
 RUN_FS = object()  # always ok; the expected fields are checked only on q35-fs
 GUI_CASES = [
     ("gui x", False),
@@ -126,25 +127,25 @@ CASES = [
     ("mount nosuch /x", False),
     ("df", True),
     ("df x", False),
-    ("ls", NEEDS_FS),
+    ("ls", NEEDS_ANY_FS),
     ("ls /nosuch", False),
     ("ls /a /b", False),
-    ("stat /", NEEDS_FS),
+    ("stat /", NEEDS_ANY_FS),
     ("stat", False),
-    ("mkdir /jt", NEEDS_FS),
+    ("mkdir /jt", NEEDS_ANY_FS),
     ("mkdir /jt/.", False),
-    ("write /jt/f.txt hello json", NEEDS_FS),
+    ("write /jt/f.txt hello json", NEEDS_ANY_FS),
     ("write /jt", False),
-    ("cat /jt/f.txt", NEEDS_FS),
+    ("cat /jt/f.txt", NEEDS_ANY_FS),
     ("cat /jt", False),
     ("cat", False),
-    ("stat /jt/f.txt", NEEDS_FS),
-    ("cp /jt/f.txt /jt/Copy_With_A_Long_Name.txt", NEEDS_FS),
-    ("ls /jt", NEEDS_FS),
+    ("stat /jt/f.txt", NEEDS_ANY_FS),
+    ("cp /jt/f.txt /jt/Copy_With_A_Long_Name.txt", NEEDS_ANY_FS),
+    ("ls /jt", NEEDS_ANY_FS),
     ("rm /jt", False),
-    ("rm /jt/f.txt", NEEDS_FS),
-    ("rm /jt/Copy_With_A_Long_Name.txt", NEEDS_FS),
-    ("rm /jt/", NEEDS_FS),
+    ("rm /jt/f.txt", NEEDS_ANY_FS),
+    ("rm /jt/Copy_With_A_Long_Name.txt", NEEDS_ANY_FS),
+    ("rm /jt/", NEEDS_ANY_FS),
     ("rm /jt/.", False),
     ("ps", True),
     ("spawn counter", True),
@@ -207,6 +208,8 @@ def expected_ok(want, machine):
         return machine in ("q35-full", "q35-fs")
     if want is NEEDS_FS:
         return machine == "q35-fs"
+    if want is NEEDS_ANY_FS:
+        return machine != "pc"
     if want is RUN_FS:
         return True
     return want
