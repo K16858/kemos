@@ -110,4 +110,8 @@ long tls_connect(unsigned long ip, unsigned port, const char* host,
                   (long)timeout_ms);
 }
 
+long shell_run(const char* line, char* buf, unsigned long cap) {
+  return syscall3(SYS_SHELL, (long)line, (long)buf, (long)cap);
+}
+
 long svc_heartbeat(void) { return syscall3(SYS_SVC_HEARTBEAT, 0, 0, 0); }

@@ -37,3 +37,6 @@ long tls_connect(unsigned long ip, unsigned port, const char* host,
                  unsigned long timeout_ms);
 
 long svc_heartbeat(void);
+
+// シェルの1行を実行し、結果のJSONをbuf(cap<=SHELL_BUF_MAX)へ書いて長さを返す。収まらなければ-ERANGE
+long shell_run(const char* line, char* buf, unsigned long cap);

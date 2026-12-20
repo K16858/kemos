@@ -10,6 +10,7 @@
 #include "proc/errno_map.hpp"
 #include "interrupt/timer.hpp"
 #include "memory/frame.hpp"
+#include "memory/heap.hpp"
 #include "memory/memory.hpp"
 #include "memory/paging.hpp"
 #include "net/dns.hpp"
@@ -462,6 +463,32 @@ int64_t SysRead(Process* proc, uint64_t fd, uint64_t buf, uint64_t len) {
   return static_cast<int64_t>(n);
 }
 
+int64_t SysShell(Process* proc, uint64_t line_addr, uint64_t buf_addr, uint64_t cap) {
+  char line[SHELL_LINE_MAX];
+  const int64_t line_len = CopyString(proc, line_addr, line, sizeof(line));
+  if (line_len < 0) {
+    return line_len;
+  }
+  if (cap == 0 || cap > SHELL_BUF_MAX) {
+    return -EINVAL;
+  }
+  char* buf = static_cast<char*>(KMalloc(cap));
+  if (buf == nullptr) {
+    return -ENOMEM;
+  }
+  size_t len;
+  int64_t result;
+  if (!ShellRunCaptured(line, buf, cap, &len)) {
+    result = -ERANGE;
+  } else {
+    result = UserCopy(proc->as, buf_addr, buf, len, true)
+                 ? static_cast<int64_t>(len)
+                 : -EFAULT;
+  }
+  KFree(buf);
+  return result;
+}
+
 void ShrinkHeap(Process* proc, uint64_t top) {
   while (proc->heap_top > top) {
     proc->heap_top -= kPageSize;
@@ -562,6 +589,9 @@ extern "C" void SyscallDispatch(SyscallFrame* frame) {
     case SYS_TLS_CONNECT:
       result = SysConnect(proc, FdKind::kTls, frame->rdi, frame->rsi,
                           frame->rdx, frame->r10);
+      break;
+    case SYS_SHELL:
+      result = SysShell(proc, frame->rdi, frame->rsi, frame->rdx);
       break;
     case SYS_SVC_HEARTBEAT:
       ProcessHeartbeat();

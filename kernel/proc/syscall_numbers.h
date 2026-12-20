@@ -23,10 +23,13 @@ enum SyscallNumber {
   SYS_DNS_RESOLVE = 15,  // dns_resolve(name): IPv4アドレスをa<<24|b<<16|c<<8|d で返す
   SYS_TCP_CONNECT = 16,  // tcp_connect(ip, port, timeout_ms): fd(3以降)を返す。timeout_msは接続とそのfdの受信待ちの上限(0は不可)
   SYS_TLS_CONNECT = 17,  // tls_connect(ip, port, host, timeout_ms): TLS 1.2。証明書をhostに対して検証し、fdを返す。受信タイムアウトでfdは使えなくなる
+  SYS_SHELL = 70,        // shell(line, buf, cap): シェルの1行を実行し、結果のJSONをbufへ書いて長さを返す。一部コマンドは拒否される(JSONのcode=refused)。収まらなければ-ERANGE、capの上限は SHELL_BUF_MAX
   SYS_SVC_HEARTBEAT = 50, // svc_heartbeat(): サービスマネージャへ生存を知らせる
   SYS_BRK = 60,          // brk(addr): ヒープ末尾をaddrへ動かして新しい末尾を返す。0なら現在の末尾を返すだけ。範囲外やメモリ不足は-ENOMEM
   SYS_TIME = 61          // time(): UNIX秒
 };
+
+enum { SHELL_LINE_MAX = 256, SHELL_BUF_MAX = 256 * 1024 };
 
 enum { SEEK_SET = 0, SEEK_CUR = 1, SEEK_END = 2 };
 
