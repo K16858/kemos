@@ -388,20 +388,42 @@ def ai_checks(k, report, machine, mock):
         "hello", False, error="ai_max_tokens is not set"))
 
 
-def ai_config_boots(report, mock_url):
-    def boot(label, config, error):
+def https_checks(k, report):
+    def fetch(url, error=None):
+        def fn():
+            doc = k.call("http " + url)
+            check_doc(doc, error is None, {"status": 200} if error is None
+                      else None)
+            if error is not None:
+                assert error in doc["error"], doc
+            return str(doc)
+        return fn
+    report.run("https example.com", fetch("https://example.com/"))
+    report.run("https expired", fetch("https://expired.badssl.com/",
+                                      "certificate expired"))
+    report.run("https wrong host", fetch("https://wrong.host.badssl.com/",
+                                         "bad hostname"))
+    report.run("https self-signed", fetch("https://self-signed.badssl.com/",
+                                          "unknown CA"))
+
+
+def ai_config_boots(report, mock_url, internet):
+    def boot(label, config, error, dhcp=False):
         def fn():
             with tempfile.TemporaryDirectory() as tmp:
                 image = os.path.join(tmp, "disk.img")
                 make_disk(image, config)
                 with Kemos("q35-fs", image) as k:
+                    if dhcp:
+                        check_doc(k.call("dhcp"), True)
                     doc = k.call("ai hello")
                     check_doc(doc, False)
                     assert error in doc["error"], doc
                     return doc["error"]
         report.run(label, fn)
-    boot("ai TLS not available", BASE_CONFIG + [KEY_CONFIG],
-         "TLS not available")
+    if internet:
+        boot("ai real API dummy key", BASE_CONFIG + [KEY_CONFIG],
+             "authentication_error", dhcp=True)
     boot("ai missing api key", BASE_CONFIG + ["ai_endpoint=" + mock_url],
          "anthropic_api_key is not set")
 
@@ -491,6 +513,8 @@ def main():
                 report.run(cmd, case_runner(k, cmd,
                                             expected_ok(want, args.machine),
                                             expect))
+            if args.internet:
+                https_checks(k, report)
             ai_checks(k, report, args.machine, mock)
             meta_check(k, report)
             kill_checks(k, report, args.machine)
@@ -498,7 +522,7 @@ def main():
     except (StartError, KemosError) as e:
         sys.exit("error: %s" % e)
     if args.machine == "q35-fs":
-        ai_config_boots(report, mock_url)
+        ai_config_boots(report, mock_url, args.internet)
     mock.shutdown()
     if args.machine == "pc":
         stack_overflow_check(report)
