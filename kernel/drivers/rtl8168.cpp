@@ -13,6 +13,7 @@ constexpr uint16_t kVendorRealtek = 0x10ec;
 constexpr uint16_t kDeviceRtl8168 = 0x8168;
 
 constexpr uint32_t kRegIdr0 = 0x00;
+constexpr uint32_t kRegDtccr = 0x10;
 constexpr uint32_t kRegTnpds = 0x20;
 constexpr uint32_t kRegCr = 0x37;
 constexpr uint32_t kRegTxPoll = 0x38;
@@ -22,10 +23,16 @@ constexpr uint32_t kRegTcr = 0x40;
 constexpr uint32_t kRegRcr = 0x44;
 constexpr uint32_t kReg9346Cr = 0x50;
 constexpr uint32_t kRegPhyStatus = 0x6c;
+constexpr uint32_t kRegMcu = 0xd3;
 constexpr uint32_t kRegRms = 0xda;
 constexpr uint32_t kRegCpCmd = 0xe0;
 constexpr uint32_t kRegRdsar = 0xe4;
 constexpr uint32_t kRegMtps = 0xec;
+constexpr uint32_t kRegMisc = 0xf0;
+
+constexpr uint32_t kDtccrDump = 1u << 3;
+constexpr uint16_t kEtherIpv4 = 0x0800;
+constexpr uint16_t kEtherArp = 0x0806;
 
 constexpr uint8_t kCrRst = 1u << 4;
 constexpr uint8_t kCrRe = 1u << 3;
@@ -83,6 +90,11 @@ struct Rtl8168 {
   uint8_t* tx_buf[kTxCount];
   uint32_t rx_next;
   uint32_t tx_tail;
+  uint64_t tally_phys;
+  uint64_t rx_ipv4;
+  uint64_t rx_arp;
+  uint64_t rx_other;
+  bool ready;
 };
 
 Rtl8168 g_nic;
@@ -207,7 +219,16 @@ void Poll(NetIf& netif) {
     const size_t len = opts1 & kRxLengthMask;
     if ((opts1 & kDescFs) && (opts1 & kDescLs) &&
         (opts1 & kRxErrorSummary) == 0 && len > kFcsLen) {
-      NetIfReceive(netif, g_nic.rx_buf[g_nic.rx_next], len - kFcsLen);
+      const uint8_t* frame = g_nic.rx_buf[g_nic.rx_next];
+      const uint16_t type = static_cast<uint16_t>(frame[12] << 8 | frame[13]);
+      if (type == kEtherIpv4) {
+        ++g_nic.rx_ipv4;
+      } else if (type == kEtherArp) {
+        ++g_nic.rx_arp;
+      } else {
+        ++g_nic.rx_other;
+      }
+      NetIfReceive(netif, frame, len - kFcsLen);
     } else {
       ++netif.stats.rx_dropped;
     }
@@ -297,5 +318,57 @@ void InitializeRtl8168() {
   g_netif.name[4] = '\0';
   g_netif.ops = &kOps;
   NetIfRegister(&g_netif);
+  g_nic.tally_phys = AllocPage();
+  g_nic.ready = true;
   printk("rtl8168: ready, link %s\n", LinkUp(g_netif) ? "up" : "down");
+}
+
+bool Rtl8168GetDiag(Rtl8168Diag* diag) {
+  if (!g_nic.ready) {
+    return false;
+  }
+  *diag = {};
+  diag->xid = (Read32(kRegTcr) & kTcrXidMask) >> 20;
+  diag->cr = Read8(kRegCr);
+  diag->tcr = Read32(kRegTcr);
+  diag->rcr = Read32(kRegRcr);
+  diag->isr = Read16(kRegIsr);
+  diag->phy_status = Read8(kRegPhyStatus);
+  diag->misc = Read32(kRegMisc);
+  diag->mcu = Read8(kRegMcu);
+  for (int i = 0; i < kTxCount; ++i) {
+    if (g_nic.tx[i].opts1 & kDescOwn) {
+      ++diag->tx_owned;
+    }
+  }
+  diag->rx_ipv4 = g_nic.rx_ipv4;
+  diag->rx_arp = g_nic.rx_arp;
+  diag->rx_other = g_nic.rx_other;
+  if (g_nic.tally_phys == 0) {
+    return true;
+  }
+  Write32(kRegDtccr + 4, static_cast<uint32_t>(g_nic.tally_phys >> 32));
+  Write32(kRegDtccr, static_cast<uint32_t>(g_nic.tally_phys) | kDtccrDump);
+  for (int i = 0; i < kSpin && !diag->tally_ok; ++i) {
+    diag->tally_ok = (Read32(kRegDtccr) & kDtccrDump) == 0;
+  }
+  if (!diag->tally_ok) {
+    return true;
+  }
+  const uint8_t* t = static_cast<const uint8_t*>(PhysToVirt(g_nic.tally_phys));
+  auto u64 = [t](int off) { return *reinterpret_cast<const uint64_t*>(t + off); };
+  auto u32 = [t](int off) { return *reinterpret_cast<const uint32_t*>(t + off); };
+  auto u16 = [t](int off) { return *reinterpret_cast<const uint16_t*>(t + off); };
+  diag->tx_ok = u64(0);
+  diag->rx_ok = u64(8);
+  diag->tx_err = u64(16);
+  diag->rx_err = u32(24);
+  diag->rx_missed = u16(28);
+  diag->align_err = u16(30);
+  diag->rx_unicast = u64(40);
+  diag->rx_broadcast = u64(48);
+  diag->rx_multicast = u32(56);
+  diag->tx_aborted = u16(60);
+  diag->tx_underrun = u16(62);
+  return true;
 }
