@@ -7,7 +7,8 @@ void InitializeFrameAllocator(const FrameBufferConfig& frame_buffer_config,
                               unsigned long long kernel_last,
                               unsigned long long boot_first,
                               unsigned long long boot_last);
-void ReleaseBootMemory();
+// Frees the boot block below keep_first; the pages from keep_first on stay reserved.
+void ReleaseBootMemory(unsigned long long keep_first);
 enum class FreeResult { kOk, kMisaligned, kNotManaged, kDoubleFree };
 
 // 物理アドレスを返す。失敗時は0

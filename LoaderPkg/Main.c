@@ -42,6 +42,23 @@ EFI_STATUS OpenRootDir(EFI_HANDLE image_handle, EFI_FILE_PROTOCOL **root) {
   return fs->OpenVolume(fs, root);
 }
 
+EFI_STATUS OpenFile(EFI_FILE_PROTOCOL *root, CHAR16 *path,
+                    EFI_FILE_PROTOCOL **file, UINTN *size) {
+  EFI_STATUS status =
+      root->Open(root, file, path, EFI_FILE_MODE_READ, 0);
+  if (EFI_ERROR(status)) {
+    return status;
+  }
+  UINTN info_size = sizeof(EFI_FILE_INFO) + sizeof(CHAR16) * 32;
+  UINT8 info_buffer[info_size];
+  status = (*file)->GetInfo(*file, &gEfiFileInfoGuid, &info_size, info_buffer);
+  if (EFI_ERROR(status)) {
+    return status;
+  }
+  *size = ((EFI_FILE_INFO *)info_buffer)->FileSize;
+  return EFI_SUCCESS;
+}
+
 UINT64 FindAcpiRsdp(EFI_SYSTEM_TABLE *system_table) {
   for (UINTN i = 0; i < system_table->NumberOfTableEntries; ++i) {
     EFI_CONFIGURATION_TABLE *entry = &system_table->ConfigurationTable[i];
@@ -120,24 +137,12 @@ EFI_STATUS EFIAPI UefiMain(EFI_HANDLE image_handle,
         gop->Mode->FrameBufferSize);
 
   EFI_FILE_PROTOCOL *kernel_file;
-  status = root_dir->Open(root_dir, &kernel_file, L"\\kernel.elf",
-                          EFI_FILE_MODE_READ, 0);
+  UINTN kernel_file_size;
+  status = OpenFile(root_dir, L"\\kernel.elf", &kernel_file, &kernel_file_size);
   if (EFI_ERROR(status)) {
-    Print(L"failed to open file '\\kernel.elf': %r\n", status);
+    Print(L"failed to read file '\\kernel.elf': %r\n", status);
     Halt();
   }
-
-  UINTN file_info_size = sizeof(EFI_FILE_INFO) + sizeof(CHAR16) * 12;
-  UINT8 file_info_buffer[file_info_size];
-  status = kernel_file->GetInfo(kernel_file, &gEfiFileInfoGuid, &file_info_size,
-                                file_info_buffer);
-  if (EFI_ERROR(status)) {
-    Print(L"failed to get file information: %r\n", status);
-    Halt();
-  }
-
-  EFI_FILE_INFO *file_info = (EFI_FILE_INFO *)file_info_buffer;
-  UINTN kernel_file_size = file_info->FileSize;
 
   VOID *kernel_buffer;
   status = gBS->AllocatePool(EfiLoaderData, kernel_file_size, &kernel_buffer);
@@ -181,20 +186,20 @@ EFI_STATUS EFIAPI UefiMain(EFI_HANDLE image_handle,
   UINT64 entry_addr = kernel_ehdr->e_entry;
   Print(L"ELF Entry Point: 0x%0lx\n", entry_addr);
 
-  status = gBS->FreePool(kernel_buffer);
+  EFI_FILE_PROTOCOL *loader_file;
+  UINTN loader_file_size;
+  status = OpenFile(root_dir, L"\\EFI\\BOOT\\BOOTX64.EFI", &loader_file,
+                    &loader_file_size);
   if (EFI_ERROR(status)) {
-    Print(L"failed to free pool: %r", status);
-    Halt();
-  }
-
-  status = kernel_file->Close(kernel_file);
-  if (EFI_ERROR(status)) {
-    Print(L"failed to close kernel file: %r\n", status);
+    Print(L"failed to read file '\\EFI\\BOOT\\BOOTX64.EFI': %r\n", status);
     Halt();
   }
 
   UINTN table_pages = CountPageTablePages(CalcRamEnd(&memmap));
-  UINTN block_pages = kStackPages + kMemmapPages + 1 + table_pages;
+  UINTN kernel_file_pages = (kernel_file_size + PAGE_SIZE - 1) / PAGE_SIZE;
+  UINTN loader_file_pages = (loader_file_size + PAGE_SIZE - 1) / PAGE_SIZE;
+  UINTN block_pages = kStackPages + kMemmapPages + 1 + table_pages +
+                      kernel_file_pages + loader_file_pages;
   EFI_PHYSICAL_ADDRESS block;
   status = gBS->AllocatePages(AllocateAnyPages, EfiLoaderData, block_pages,
                               &block);
@@ -206,6 +211,31 @@ EFI_STATUS EFIAPI UefiMain(EFI_HANDLE image_handle,
   UINT64 memmap_base = stack_top;
   UINT64 info_base = memmap_base + kMemmapPages * PAGE_SIZE;
   UINT64 table_base = info_base + PAGE_SIZE;
+  UINT64 kernel_file_base = table_base + table_pages * PAGE_SIZE;
+  UINT64 loader_file_base = kernel_file_base + kernel_file_pages * PAGE_SIZE;
+
+  CopyMem((VOID *)kernel_file_base, kernel_buffer, kernel_file_size);
+  status = gBS->FreePool(kernel_buffer);
+  if (EFI_ERROR(status)) {
+    Print(L"failed to free pool: %r\n", status);
+    Halt();
+  }
+  status = kernel_file->Close(kernel_file);
+  if (EFI_ERROR(status)) {
+    Print(L"failed to close kernel file: %r\n", status);
+    Halt();
+  }
+  status = loader_file->Read(loader_file, &loader_file_size,
+                             (VOID *)loader_file_base);
+  if (EFI_ERROR(status)) {
+    Print(L"failed to read loader file: %r\n", status);
+    Halt();
+  }
+  status = loader_file->Close(loader_file);
+  if (EFI_ERROR(status)) {
+    Print(L"failed to close loader file: %r\n", status);
+    Halt();
+  }
 
   struct PageTableBuilder tables;
   InitPageTableBuilder(&tables, (VOID *)table_base, table_pages);
@@ -265,7 +295,9 @@ EFI_STATUS EFIAPI UefiMain(EFI_HANDLE image_handle,
                                  kernel_last_addr,
                                  acpi_rsdp,
                                  block,
-                                 block + block_pages * PAGE_SIZE};
+                                 block + block_pages * PAGE_SIZE,
+                                 {kernel_file_base, kernel_file_size},
+                                 {loader_file_base, loader_file_size}};
 
   __asm__ volatile("cli\n"
                    "mov %[cr3], %%cr3\n"

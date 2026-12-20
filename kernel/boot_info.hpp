@@ -8,6 +8,11 @@
 #define KEMOS_HHDM_BASE 0xffff800000000000ull
 #define KEMOS_KERNEL_BASE 0xffffffff80000000ull
 
+struct BootFile {
+  uint64_t phys;
+  uint64_t size;
+};
+
 struct BootInfo {
   struct FrameBufferConfig frame_buffer_config;
   struct MemoryMap memory_map;
@@ -16,4 +21,6 @@ struct BootInfo {
   uint64_t acpi_rsdp;
   uint64_t boot_mem_first;
   uint64_t boot_mem_last;
+  struct BootFile kernel_file;
+  struct BootFile loader_file;
 };

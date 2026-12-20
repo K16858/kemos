@@ -56,7 +56,7 @@ void DevicePollMain(void* /*arg*/) {
 [[noreturn]] void KernelMainOnStack() {
   FrameBufferConfig frame_buffer_config = g_boot_info.frame_buffer_config;
   InitializePaging(frame_buffer_config, g_boot_info.acpi_rsdp);
-  ReleaseBootMemory();
+  ReleaseBootMemory(g_boot_info.kernel_file.phys);
   frame_buffer_config.frame_buffer = static_cast<uint8_t*>(PhysToVirt(
       reinterpret_cast<unsigned long long>(frame_buffer_config.frame_buffer)));
 

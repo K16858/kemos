@@ -243,8 +243,8 @@ void InitializeFrameAllocator(const FrameBufferConfig& frame_buffer_config,
   }
 }
 
-void ReleaseBootMemory() {
-  for (unsigned long long addr = g_boot_first; addr < g_boot_last;
+void ReleaseBootMemory(unsigned long long keep_first) {
+  for (unsigned long long addr = g_boot_first; addr < keep_first;
        addr += kPageSize) {
     FreePage(addr);
   }
