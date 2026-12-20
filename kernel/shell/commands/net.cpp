@@ -217,6 +217,9 @@ Status CmdPing(const char* args, Output& out) {
   }
   out.EndArray();
   out.Uint("received", received);
+  if (received == 0) {
+    return Failure("no reply", ErrorKind::kTimeout);
+  }
   return Ok();
 }
 
