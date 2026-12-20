@@ -226,6 +226,12 @@ void PollSerial() {
     }
     return;
   }
+  if (ReadLineRaw()) {
+    while (ReadLineRawSpace() > 0 && SerialRxPop(&c)) {
+      ReadLinePushRaw(c);
+    }
+    return;
+  }
   while (!ReadLineReady() && SerialRxPop(&c)) {
     if (c == '\r') {
       c = '\n';
@@ -318,6 +324,22 @@ void ShellReadLine(char* line, size_t max) {
     if (TaskKillRequested()) {
       line[0] = '\0';
       return;
+    }
+    InterruptGuard guard;
+    if (!InputPending(false)) {
+      g_input_wait.Wait(true);
+    }
+  }
+}
+
+size_t ShellReadRaw(char* buf, size_t max) {
+  for (;;) {
+    KeyboardPoll();
+    PollSerial();
+    TimerPoll();
+    const size_t n = ReadLineRawPop(buf, max);
+    if (n > 0 || TaskKillRequested()) {
+      return n;
     }
     InterruptGuard guard;
     if (!InputPending(false)) {

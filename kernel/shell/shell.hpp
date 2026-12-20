@@ -9,6 +9,8 @@ void InitializeShell(Console* console);
 void ShellWake();
 // 1行入力されるまで待つ(タスク文脈)。シェルとユーザプロセスのread(0)が共用する
 void ShellReadLine(char* line, size_t max);
+// rawモードで1バイト以上読めるまで待つ。killされたら0を返す
+size_t ShellReadRaw(char* buf, size_t max);
 // 実行中のコマンドの完了後にマシンモードへ入る/出る
 void ShellRequestMode(bool machine);
 // ユーザプログラムからの1行実行。結果のJSONをbuf(容量cap)へ書き、長さを*lenへ入れる。

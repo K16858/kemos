@@ -5,6 +5,7 @@
 namespace {
 
 constexpr size_t kReadLineMax = 4096;
+constexpr size_t kRawMax = 256;
 
 Console* g_console = nullptr;
 char g_buffer[kReadLineMax];
@@ -12,6 +13,10 @@ size_t g_length = 0;
 volatile bool g_line_ready = false;
 enum class EscapeState { kNone, kEscape, kCsi };
 EscapeState g_escape = EscapeState::kNone;
+bool g_raw = false;
+char g_raw_buffer[kRawMax];
+size_t g_raw_head = 0;
+size_t g_raw_tail = 0;
 
 void Echo(char c) {
   if (g_console == nullptr) {
@@ -19,6 +24,20 @@ void Echo(char c) {
   }
   char buf[2] = {c, '\0'};
   g_console->PutString(buf);
+}
+
+size_t RawSpace() {
+  return (g_raw_tail + kRawMax - g_raw_head - 1) % kRawMax;
+}
+
+bool PushRaw(char c) {
+  const size_t next = (g_raw_head + 1) % kRawMax;
+  if (next == g_raw_tail) {
+    return false;
+  }
+  g_raw_buffer[g_raw_head] = c;
+  g_raw_head = next;
+  return true;
 }
 
 }  // namespace
@@ -42,6 +61,10 @@ Console* ReadLineConsole() {
 
 void ReadLinePushChar(char c) {
   InterruptGuard guard;
+  if (g_raw) {
+    PushRaw(c);
+    return;
+  }
   if (g_line_ready) {
     return;
   }
@@ -110,4 +133,41 @@ bool ReadLineTryGetLine(char* out, size_t max_len) {
   g_buffer[0] = '\0';
   g_line_ready = false;
   return true;
+}
+
+void ReadLineSetRaw(bool raw) {
+  InterruptGuard guard;
+  g_raw = raw;
+  g_raw_head = 0;
+  g_raw_tail = 0;
+  g_length = 0;
+  g_buffer[0] = '\0';
+  g_line_ready = false;
+  if (!raw && g_console != nullptr) {
+    g_console->ResetTerminal();
+  }
+}
+
+bool ReadLineRaw() {
+  return g_raw;
+}
+
+size_t ReadLineRawSpace() {
+  InterruptGuard guard;
+  return RawSpace();
+}
+
+bool ReadLinePushRaw(char c) {
+  InterruptGuard guard;
+  return PushRaw(c);
+}
+
+size_t ReadLineRawPop(char* out, size_t max) {
+  InterruptGuard guard;
+  size_t n = 0;
+  while (n < max && g_raw_tail != g_raw_head) {
+    out[n++] = g_raw_buffer[g_raw_tail];
+    g_raw_tail = (g_raw_tail + 1) % kRawMax;
+  }
+  return n;
 }
