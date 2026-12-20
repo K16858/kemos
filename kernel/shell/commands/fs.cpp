@@ -1,7 +1,6 @@
 #include <cstdint>
 #include <cstring>
 
-#include "drivers/rtc.hpp"
 #include "fs/vfs.hpp"
 #include "shell/command.hpp"
 
@@ -44,25 +43,6 @@ bool OnePath(const char* args, const char* default_path, char* path) {
   return *SkipSpaces(rest) == '\0';
 }
 
-struct Time {
-  unsigned year, month, day, hour, minute;
-};
-
-Time ToTime(uint64_t unix_seconds) {
-  const DateTime dt = UnixToDateTime(unix_seconds);
-  return {dt.year, dt.month, dt.day, dt.hour, dt.minute};
-}
-
-void PrintTime(Output& out, uint64_t mtime) {
-  if (mtime == 0) {
-    out.Text("                 ");
-    return;
-  }
-  const Time t = ToTime(mtime);
-  out.Text("%04u-%02u-%02u %02u:%02u ", t.year, t.month, t.day, t.hour,
-           t.minute);
-}
-
 ErrorKind FsErrorKind(FsError e) {
   switch (e) {
     case FsError::kNotFound:
@@ -102,9 +82,6 @@ Status CmdLs(const char* args, Output& out) {
     if (!got) {
       break;
     }
-    out.Text("%c %10u ", entry.is_dir ? 'd' : '-', entry.size);
-    PrintTime(out, entry.mtime);
-    out.Text("%s%s\n", entry.name, entry.is_dir ? "/" : "");
     out.BeginObject();
     out.Str("name", entry.name);
     out.Str("type", entry.is_dir ? "dir" : "file");
@@ -115,7 +92,6 @@ Status CmdLs(const char* args, Output& out) {
   out.EndArray();
   out.Bool("complete", complete);
   if (!complete) {
-    out.Text("ls: %s\n", FsErrorMessage(e));
   }
   VfsClose(fd);
   return Ok();
@@ -131,13 +107,11 @@ Status CmdCat(const char* args, Output& out) {
   if (e != FsError::kOk) {
     return Fail(e);
   }
-  char buf[kCatChunk + 1];
+  char buf[kCatChunk];
   const uint32_t limit = out.json() ? kJsonCatMax : 0xffffffffu;
-  // JSON mode keeps the whole document intact, so read before printing.
-  char json_buf[kJsonCatMax + 1];
   uint32_t total = 0;
-  char last = '\n';
   bool truncated = false;
+  out.BeginStr("content");
   while (e == FsError::kOk) {
     uint32_t done;
     e = VfsRead(fd, buf, kCatChunk, &done);
@@ -149,37 +123,21 @@ Status CmdCat(const char* args, Output& out) {
         buf[i] = '.';
       }
     }
-    if (out.json()) {
-      uint32_t keep = done;
-      if (total + keep > limit) {
-        keep = limit - total;
-        truncated = true;
-      }
-      memcpy(json_buf + total, buf, keep);
-      total += keep;
-      if (truncated) {
-        break;
-      }
-    } else {
-      buf[done] = '\0';
-      out.Text("%s", buf);
-      total += done;
-      last = buf[done - 1];
+    if (total + done > limit) {
+      done = limit - total;
+      truncated = true;
+    }
+    out.StrChunk(buf, done);
+    total += done;
+    if (truncated) {
+      break;
     }
   }
+  out.EndStr();
   VfsClose(fd);
-  if (e != FsError::kOk) {
-    return Fail(e);
-  }
-  if (last != '\n') {
-    out.Text("\n");
-  }
-  json_buf[total < kJsonCatMax ? total : kJsonCatMax] = '\0';
-  if (out.json()) {
-    out.Str("path", path);
-    out.Str("content", json_buf);
-    out.Bool("truncated", truncated);
-  }
+  out.Str("path", path);
+  out.Bool("truncated", truncated);
+  out.Bool("complete", e == FsError::kOk);
   return Ok();
 }
 
@@ -197,7 +155,6 @@ Status CmdWrite(const char* args, Output& out) {
   if (e != FsError::kOk) {
     return Fail(e);
   }
-  out.Text("wrote %u bytes to %s\n", n, path);
   out.Str("path", path);
   out.Uint("bytes", n);
   return Ok();
@@ -242,7 +199,6 @@ Status CmdCp(const char* args, Output& out) {
   if (e != FsError::kOk) {
     return Fail(e);
   }
-  out.Text("copied %lu bytes\n", total);
   out.Str("src", src);
   out.Str("dst", dst);
   out.Uint("bytes", total);
@@ -258,7 +214,6 @@ Status CmdMkdir(const char* args, Output& out) {
   if (e != FsError::kOk) {
     return Fail(e);
   }
-  out.Text("created %s\n", path);
   out.Str("path", path);
   return Ok();
 }
@@ -272,7 +227,6 @@ Status CmdRm(const char* args, Output& out) {
   if (e != FsError::kOk) {
     return Fail(e);
   }
-  out.Text("removed %s\n", path);
   out.Str("path", path);
   return Ok();
 }
@@ -286,13 +240,6 @@ Status CmdStat(const char* args, Output& out) {
   const FsError e = VfsStat(path, &st);
   if (e != FsError::kOk) {
     return Fail(e);
-  }
-  out.Text("path: %s\ntype: %s\nsize: %u\n", path, st.is_dir ? "dir" : "file",
-           st.size);
-  if (st.mtime != 0) {
-    const Time t = ToTime(st.mtime);
-    out.Text("mtime: %04u-%02u-%02u %02u:%02u\n", t.year, t.month, t.day,
-             t.hour, t.minute);
   }
   out.Str("path", path);
   out.Str("type", st.is_dir ? "dir" : "file");
@@ -314,7 +261,6 @@ Status CmdMount(const char* args, Output& out) {
     if (e != FsError::kOk) {
       return Fail(e);
     }
-    out.Text("mounted %s at %s\n", dev, path);
     out.Str("device", dev);
     out.Str("path", path);
     return Ok();
@@ -322,7 +268,6 @@ Status CmdMount(const char* args, Output& out) {
   out.BeginArray("mounts");
   VfsMountInfo m;
   for (int i = 0; VfsMountAt(i, &m); ++i) {
-    out.Text("%s on %s (label '%s')\n", m.device, m.path, m.label);
     out.BeginObject();
     out.Str("device", m.device);
     out.Str("path", m.path);
@@ -338,7 +283,6 @@ Status CmdDf(const char* args, Output& out) {
   if (*SkipSpaces(args) != '\0') {
     return UsageError();
   }
-  out.Text("DEVICE       SIZE(KiB)    USED(KiB)    FREE(KiB)  MOUNT\n");
   out.BeginArray("volumes");
   VfsMountInfo m;
   for (int i = 0; VfsMountAt(i, &m); ++i) {
@@ -346,8 +290,6 @@ Status CmdDf(const char* args, Output& out) {
         static_cast<uint64_t>(m.total_clusters) * m.cluster_bytes / 1024;
     const uint64_t free =
         static_cast<uint64_t>(m.free_clusters) * m.cluster_bytes / 1024;
-    PrintPadded(out, m.device, 12);
-    out.Text("%12lu %12lu %12lu  %s\n", total, total - free, free, m.path);
     out.BeginObject();
     out.Str("device", m.device);
     out.Str("path", m.path);
