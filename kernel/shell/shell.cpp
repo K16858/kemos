@@ -25,6 +25,7 @@ const CommandTable* const kTables[] = {
     &kPciCommands,
     &kNetCommands,
     &kUsbCommands,
+    &kI2cCommands,
     &kDiskCommands,
     &kTaskCommands,
     &kProcCommands,

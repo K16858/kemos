@@ -46,6 +46,7 @@ extern const CommandTable kTimeCommands;
 extern const CommandTable kPciCommands;
 extern const CommandTable kNetCommands;
 extern const CommandTable kUsbCommands;
+extern const CommandTable kI2cCommands;
 extern const CommandTable kDiskCommands;
 extern const CommandTable kTaskCommands;
 extern const CommandTable kProcCommands;
