@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 enum class ErrorKind {
@@ -15,10 +16,10 @@ enum class ErrorKind {
 
 const char* ErrorKindName(ErrorKind kind);
 
-// Command output writer. JSON mode renders the structure calls as one compact
-// single-line document; text mode renders only Text(). Structure calls are
-// no-ops in text mode and Text() is a no-op in JSON mode. Machine mode renders
-// the JSON document to the serial frame and Text() to the console only; id is
+// Command output writer. Commands describe their result with the structure
+// calls only. JSON mode renders them as one compact single-line document; text
+// mode renders them as indented lines (see TextItem). Machine mode renders the
+// JSON document to the serial frame and the text to the console only; id is
 // the request id (negative = unknown) echoed in the document.
 class Output {
  public:
@@ -36,6 +37,10 @@ class Output {
   void Text(const char* format, ...);
 
   void Str(const char* key, const char* value);
+  // A string written in chunks. Text mode writes the bytes raw, without key.
+  void BeginStr(const char* key);
+  void StrChunk(const char* data, size_t len);
+  void EndStr();
   void Uint(const char* key, uint64_t value);
   void Hex(const char* key, uint64_t value);
   void Bool(const char* key, bool value);
@@ -56,6 +61,13 @@ class Output {
   void Open();
   void Item(const char* key);
   void Quote(const char* s);
+  void QuoteBody(const char* s, size_t len);
+  void TextPut(const char* s);
+  void TextIndent(int width);
+  void TextItem(const char* key);
+  void TextEndItem();
+  void TextBegin(const char* key, bool array);
+  void TextEnd();
 
   static constexpr int kMaxDepth = 8;
 
@@ -66,4 +78,9 @@ class Output {
   bool opened_ = false;
   int depth_ = 0;
   bool has_item_[kMaxDepth] = {};
+  bool is_array_[kMaxDepth] = {};
+  bool is_inline_[kMaxDepth] = {};
+  int indent_[kMaxDepth] = {};
+  bool line_open_ = false;
+  char raw_last_ = '\n';
 };
