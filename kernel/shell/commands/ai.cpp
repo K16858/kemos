@@ -12,13 +12,6 @@ Status CmdAi(const char* args, Output& out) {
   if (!ClaudeAsk(args, g_reply)) {
     return Failure(g_reply.error);
   }
-  out.Text("%s\n", g_reply.text);
-  out.Text("[stop_reason %s", g_reply.stop_reason);
-  if (g_reply.has_usage) {
-    out.Text(", tokens in %lu out %lu", g_reply.input_tokens,
-             g_reply.output_tokens);
-  }
-  out.Text("]\n");
   out.Str("text", g_reply.text);
   out.Str("stop_reason", g_reply.stop_reason);
   if (g_reply.has_usage) {
