@@ -189,7 +189,7 @@ void Output::BeginStr(const char* key) {
     Item(key);
     Write("\"");
   }
-  raw_last_ = '\n';
+  raw_last_ = '\0';
 }
 
 void Output::StrChunk(const char* data, size_t len) {

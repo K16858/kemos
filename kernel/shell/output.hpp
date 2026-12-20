@@ -82,5 +82,5 @@ class Output {
   bool is_inline_[kMaxDepth] = {};
   int indent_[kMaxDepth] = {};
   bool line_open_ = false;
-  char raw_last_ = '\n';
+  char raw_last_ = '\0';
 };

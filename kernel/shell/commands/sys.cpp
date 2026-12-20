@@ -1,4 +1,5 @@
 #include <cstddef>
+#include <cstring>
 
 #include "interrupt/timer.hpp"
 #include "shell/command.hpp"
@@ -12,8 +13,6 @@ Status CmdHelp(const char* /*args*/, Output& out) {
   out.BeginArray("commands");
   for (size_t i = 0; i < CommandCount(); ++i) {
     const Command& command = CommandAt(i);
-    PrintPadded(out, command.name, 8);
-    out.Text("%s\n", command.description);
     out.BeginObject();
     out.Str("name", command.name);
     out.Str("description", command.description);
@@ -30,7 +29,6 @@ Status CmdHello(const char* args, Output& out) {
   if (args[0] != '\0') {
     return UsageError();
   }
-  out.Text("KEMOS %s protocol %u\n", kOsVersion, kProtocolVersion);
   out.Str("name", "KEMOS");
   out.Str("version", kOsVersion);
   out.Uint("protocol", kProtocolVersion);
@@ -55,7 +53,6 @@ Status CmdMode(const char* args, Output& out) {
   } else {
     return UsageError();
   }
-  out.Text("%s mode\n", args);
   out.Str("mode", args);
   return Ok();
 }
@@ -66,18 +63,15 @@ Status CmdClear(const char* /*args*/, Output& /*out*/) {
 }
 
 Status CmdEcho(const char* args, Output& out) {
-  out.Text("%s\n", args);
-  out.Str("text", args);
+  out.BeginStr("text");
+  out.StrChunk(args, strlen(args));
+  out.EndStr();
   return Ok();
 }
 
 Status CmdUptime(const char* /*args*/, Output& out) {
   const uint64_t ticks = TimerGetTicks();
   const uint32_t freq = TimerFrequency();
-  const unsigned sec = static_cast<unsigned>(ticks / freq);
-  const unsigned frac = static_cast<unsigned>((ticks % freq) * 100 / freq);
-  out.Text("uptime: %u.%02u s (%u ticks)\n", sec, frac,
-           static_cast<unsigned>(ticks));
   out.Uint("ticks", ticks);
   out.Uint("frequency_hz", freq);
   out.Uint("ms", ticks * 1000 / freq);

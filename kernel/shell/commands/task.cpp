@@ -46,15 +46,9 @@ bool ParseId(const char* s, uint32_t* out) {
 Status CmdPs(const char* /*args*/, Output& out) {
   TaskInfo tasks[kMaxTasks];
   const size_t n = TaskSnapshot(tasks, kMaxTasks);
-  out.Text("ID  NAME      STATE     USER  TICKS  PROGRESS\n");
   out.BeginArray("tasks");
   for (size_t i = 0; i < n; ++i) {
     const TaskInfo& t = tasks[i];
-    out.Text("%2u  ", t.id);
-    PrintPadded(out, t.name, 10);
-    PrintPadded(out, TaskStateName(t.state), 10);
-    PrintPadded(out, t.user ? "yes" : "no", 6);
-    out.Text("%5lu  %lu\n", t.ticks_run, t.progress);
     out.BeginObject();
     out.Uint("id", t.id);
     out.Str("name", t.name);
@@ -77,7 +71,6 @@ Status CmdSpawn(const char* args, Output& out) {
     if (task == nullptr) {
       return Failure("out of memory", ErrorKind::kNoMemory);
     }
-    out.Text("spawned %u\n", task->id);
     out.Uint("task", task->id);
     return Ok();
   }
@@ -95,7 +88,6 @@ Status CmdKill(const char* args, Output& out) {
     case 2:
       return Failure("cannot kill idle or the running task");
   }
-  out.Text("killed %u\n", id);
   out.Uint("task", id);
   return Ok();
 }
