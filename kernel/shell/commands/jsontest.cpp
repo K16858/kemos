@@ -194,7 +194,6 @@ Status CmdJsontest(const char* args, Output& out) {
       ++passed;
     } else {
       ++failed;
-      out.Text("FAIL %s: %s\n", c.name, why);
       out.BeginObject();
       out.Str("name", c.name);
       out.Str("why", why);
@@ -206,7 +205,6 @@ Status CmdJsontest(const char* args, Output& out) {
       ++passed;
     } else {
       ++failed;
-      out.Text("FAIL %s\n", c.name);
       out.BeginObject();
       out.Str("name", c.name);
       out.Str("why", "check failed");
@@ -214,7 +212,6 @@ Status CmdJsontest(const char* args, Output& out) {
     }
   }
   out.EndArray();
-  out.Text("json: %u passed, %u failed\n", passed, failed);
   out.Uint("passed", passed);
   out.Uint("failed", failed);
   return Ok();
