@@ -15,27 +15,32 @@
 
 namespace {
 
-const CommandTable* const kTables[] = {
-    &kSysCommands,
-    &kMemCommands,
-    &kDebugCommands,
-    &kAcpiCommands,
-    &kApicCommands,
-    &kTimeCommands,
-    &kPciCommands,
-    &kNetCommands,
-    &kUsbCommands,
-    &kI2cCommands,
-    &kDiskCommands,
-    &kTaskCommands,
-    &kProcCommands,
-    &kFsCommands,
-    &kDisplayCommands,
-    &kEditionCommands,
-    &kRandomCommands,
-    &kJsonCommands,
-    &kConfigCommands,
-    &kAiCommands,
+struct Group {
+  const char* name;
+  const CommandTable* table;
+};
+
+const Group kGroups[] = {
+    {"system", &kSysCommands},
+    {"memory", &kMemCommands},
+    {"debug", &kDebugCommands},
+    {"acpi", &kAcpiCommands},
+    {"apic", &kApicCommands},
+    {"time", &kTimeCommands},
+    {"pci", &kPciCommands},
+    {"network", &kNetCommands},
+    {"usb", &kUsbCommands},
+    {"i2c", &kI2cCommands},
+    {"disk", &kDiskCommands},
+    {"task", &kTaskCommands},
+    {"process", &kProcCommands},
+    {"files", &kFsCommands},
+    {"display", &kDisplayCommands},
+    {"gui", &kEditionCommands},
+    {"random", &kRandomCommands},
+    {"test", &kJsonCommands},
+    {"config", &kConfigCommands},
+    {"ai", &kAiCommands},
 };
 
 char* SplitLine(char* line, char* cmd, size_t cmd_max) {
@@ -103,10 +108,10 @@ size_t Append(char* buf, size_t size, size_t len, const char* s) {
 }
 
 const Command* FindCommand(const char* name) {
-  for (const CommandTable* table : kTables) {
-    for (size_t i = 0; i < table->count; ++i) {
-      if (StrEq(name, table->commands[i].name)) {
-        return &table->commands[i];
+  for (const Group& group : kGroups) {
+    for (size_t i = 0; i < group.table->count; ++i) {
+      if (StrEq(name, group.table->commands[i].name)) {
+        return &group.table->commands[i];
       }
     }
   }
@@ -252,20 +257,32 @@ void ShellMain(void* /*arg*/) {
 
 size_t CommandCount() {
   size_t count = 0;
-  for (const CommandTable* table : kTables) {
-    count += table->count;
+  for (const Group& group : kGroups) {
+    count += group.table->count;
   }
   return count;
 }
 
 const Command& CommandAt(size_t index) {
-  for (const CommandTable* table : kTables) {
-    if (index < table->count) {
-      return table->commands[index];
+  for (const Group& group : kGroups) {
+    if (index < group.table->count) {
+      return group.table->commands[index];
     }
-    index -= table->count;
+    index -= group.table->count;
   }
-  return kTables[0]->commands[0];
+  return kGroups[0].table->commands[0];
+}
+
+size_t CommandGroupCount() {
+  return sizeof(kGroups) / sizeof(kGroups[0]);
+}
+
+const char* CommandGroupName(size_t group) {
+  return kGroups[group].name;
+}
+
+const CommandTable& CommandGroupTable(size_t group) {
+  return *kGroups[group].table;
 }
 
 void ShellClearScreen() {

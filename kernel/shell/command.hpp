@@ -61,6 +61,9 @@ extern const CommandTable kAiCommands;
 
 size_t CommandCount();
 const Command& CommandAt(size_t index);
+size_t CommandGroupCount();
+const char* CommandGroupName(size_t group);
+const CommandTable& CommandGroupTable(size_t group);
 void ShellClearScreen();
 
 inline bool StrEq(const char* a, const char* b) {

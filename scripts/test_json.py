@@ -47,6 +47,8 @@ GUI_CASES = [
 ]
 CASES = [
     ("help", True),
+    ("help ping", True, {"name": "ping"}),
+    ("help nosuch", False),
     ("echo hi \"q\" --json", True),
     ("heap", True),
     ("uptime", True),

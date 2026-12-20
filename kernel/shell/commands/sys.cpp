@@ -9,14 +9,51 @@ namespace {
 
 constexpr const char* kOsVersion = "0.1.0";
 
-Status CmdHelp(const char* /*args*/, Output& out) {
+void HelpGroups(Output& out) {
+  out.BeginStr("commands");
+  for (size_t g = 0; g < CommandGroupCount(); ++g) {
+    const CommandTable& table = CommandGroupTable(g);
+    if (table.count == 0) {
+      continue;
+    }
+    const char* name = CommandGroupName(g);
+    out.StrChunk(name, strlen(name));
+    out.StrChunk(":", 1);
+    for (size_t i = 0; i < table.count; ++i) {
+      out.StrChunk(" ", 1);
+      out.StrChunk(table.commands[i].name, strlen(table.commands[i].name));
+    }
+    out.StrChunk("\n", 1);
+  }
+  const char* hint = "help <command> shows usage\n";
+  out.StrChunk(hint, strlen(hint));
+  out.EndStr();
+}
+
+void CommandInfo(Output& out, const Command& command) {
+  out.Str("name", command.name);
+  out.Str("description", command.description);
+  out.Str("usage", command.usage);
+}
+
+Status CmdHelp(const char* args, Output& out) {
+  if (args[0] != '\0') {
+    for (size_t i = 0; i < CommandCount(); ++i) {
+      if (StrEq(args, CommandAt(i).name)) {
+        CommandInfo(out, CommandAt(i));
+        return Ok();
+      }
+    }
+    return Failure("no such command", ErrorKind::kNotFound);
+  }
+  if (!out.json()) {
+    HelpGroups(out);
+    return Ok();
+  }
   out.BeginArray("commands");
   for (size_t i = 0; i < CommandCount(); ++i) {
-    const Command& command = CommandAt(i);
     out.BeginObject();
-    out.Str("name", command.name);
-    out.Str("description", command.description);
-    out.Str("usage", command.usage);
+    CommandInfo(out, CommandAt(i));
     out.EndObject();
   }
   out.EndArray();
@@ -37,9 +74,7 @@ Status CmdHello(const char* args, Output& out) {
   for (size_t i = 0; i < CommandCount(); ++i) {
     const Command& command = CommandAt(i);
     out.BeginObject();
-    out.Str("name", command.name);
-    out.Str("description", command.description);
-    out.Str("usage", command.usage);
+    CommandInfo(out, command);
     out.EndObject();
   }
   out.EndArray();
@@ -111,7 +146,8 @@ Status CmdSleep(const char* args, Output& out) {
 }
 
 const Command kCommands[] = {
-    {"help", "list commands", "help", CmdHelp},
+    {"help", "list commands or show one command's usage", "help [command]",
+     CmdHelp},
     {"hello", "show OS version, protocol version and commands", "hello",
      CmdHello},
     {"mode", "switch the serial protocol mode", "mode machine|human",
