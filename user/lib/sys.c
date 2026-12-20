@@ -88,6 +88,16 @@ int unlink(const char* path) {
   return (int)Result(syscall3(SYS_UNLINK, (long)path, 0, 0));
 }
 
+char* getcwd(char* buf, size_t size) {
+  if (size < 2) {
+    errno = ERANGE;
+    return NULL;
+  }
+  buf[0] = '/';
+  buf[1] = '\0';
+  return buf;
+}
+
 int isatty(int fd) { return fd >= 0 && fd <= 2; }
 
 long spawn(const char* path, const char* const* argv) {
