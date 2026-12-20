@@ -28,6 +28,7 @@ const Group kGroups[] = {
     {"acpi", &kAcpiCommands},
     {"apic", &kApicCommands},
     {"time", &kTimeCommands},
+    {"input", &kInputCommands},
     {"pci", &kPciCommands},
     {"network", &kNetCommands},
     {"usb", &kUsbCommands},
