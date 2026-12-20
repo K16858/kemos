@@ -2,6 +2,7 @@
 
 #include "drivers/e1000.hpp"
 #include "drivers/rtl8168.hpp"
+#include "fs/vfs.hpp"
 #include "interrupt/timer.hpp"
 #include "net/arp.hpp"
 #include "net/bytes.hpp"
@@ -445,6 +446,106 @@ Status CmdHttp(const char* args, Output& out) {
   return Ok();
 }
 
+struct FetchSink {
+  const HttpResponse* resp;
+  const char* path;
+  int fd = -1;
+  uint64_t bytes = 0;
+  FsError error = FsError::kOk;
+};
+
+void FetchWrite(void* ctx, const uint8_t* data, size_t len) {
+  auto& sink = *static_cast<FetchSink*>(ctx);
+  if (sink.error != FsError::kOk || sink.resp->status != 200) {
+    return;
+  }
+  if (sink.fd < 0) {
+    sink.error = VfsOpen(sink.path, kVfsWrite | kVfsCreate | kVfsTruncate,
+                         &sink.fd);
+    if (sink.error != FsError::kOk) {
+      return;
+    }
+  }
+  while (len > 0) {
+    uint32_t done;
+    const uint32_t n = len < 0x10000 ? static_cast<uint32_t>(len) : 0x10000;
+    sink.error = VfsWrite(sink.fd, data, n, &done);
+    if (sink.error != FsError::kOk) {
+      return;
+    }
+    data += done;
+    len -= done;
+    sink.bytes += done;
+  }
+}
+
+Status CmdFetch(const char* args, Output& out) {
+  static char message[64];
+  char url_text[256];
+  char path[kVfsPathMax];
+  const char* p = args;
+  size_t n = 0;
+  while (*p != '\0' && *p != ' ') {
+    if (n + 1 >= sizeof(url_text)) {
+      return UsageError();
+    }
+    url_text[n++] = *p++;
+  }
+  url_text[n] = '\0';
+  while (*p == ' ') {
+    ++p;
+  }
+  n = 0;
+  while (*p != '\0' && *p != ' ') {
+    if (n + 1 >= sizeof(path)) {
+      return UsageError();
+    }
+    path[n++] = *p++;
+  }
+  path[n] = '\0';
+  Url url;
+  if (n == 0 || *p != '\0' || !ParseUrl(url_text, url)) {
+    return UsageError();
+  }
+  uint8_t ip[4];
+  if (const char* err = ResolveHost(url.host, ip)) {
+    return Failure(err);
+  }
+  char headers[1024];
+  HttpResponse resp = {};
+  resp.headers = headers;
+  resp.headers_cap = sizeof(headers);
+  FetchSink sink = {&resp, path};
+  resp.on_body = FetchWrite;
+  resp.on_body_ctx = &sink;
+  const auto request = url.tls ? HttpRequestTls : HttpRequestTcp;
+  const char* err = request(ip, "GET", url.host, url.port, url.path, "",
+                            nullptr, 0, kHttpRecvTimeoutMs, resp);
+  if (err == nullptr && resp.status != 200) {
+    snprintk(message, sizeof(message), "HTTP status %d", resp.status);
+    err = message;
+  }
+  if (err == nullptr && sink.error == FsError::kOk && sink.fd < 0) {
+    sink.error = VfsOpen(path, kVfsWrite | kVfsCreate | kVfsTruncate, &sink.fd);
+  }
+  if (err == nullptr && sink.error != FsError::kOk) {
+    err = FsErrorMessage(sink.error);
+  }
+  if (sink.fd >= 0) {
+    VfsClose(sink.fd);
+    if (err != nullptr) {
+      VfsRemove(path);
+    }
+  }
+  if (err != nullptr) {
+    return Failure(err);
+  }
+  out.Str("path", path);
+  out.Uint("bytes", sink.bytes);
+  out.Uint("status", static_cast<uint64_t>(resp.status));
+  return Ok();
+}
+
 void WriteNicdiag(Output& out, const Rtl8168Diag& d) {
   out.Hex("xid", d.xid);
   out.Hex("cr", d.cr);
@@ -572,6 +673,8 @@ const Command kCommands[] = {
      "tcptest <a.b.c.d> <port> <text>", CmdTcptest},
     {"http", "GET a http:// or https:// URL and print status, headers and body start",
      "http http[s]://host[:port]/path", CmdHttp},
+    {"fetch", "download a http:// or https:// URL into a file",
+     "fetch http[s]://host[:port]/path <file>", CmdFetch},
     {"arping", "resolve an IPv4 address with ARP", "arping <a.b.c.d>",
      CmdArping},
     {"nicdiag", "show RTL8168 registers and tally counters", "nicdiag",
