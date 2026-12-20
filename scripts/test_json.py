@@ -548,6 +548,23 @@ def edit_checks(k, report):
     report.run("edit large file", large)
 
 
+def io_checks(k, report):
+    def throughput(chunk):
+        def run():
+            t0 = time.time()
+            doc = k.call("run iobench /jt_io.bin 8192 %d" % chunk, timeout=60)
+            elapsed = time.time() - t0
+            check_doc(doc, True, {"exit_code": 0})
+            assert "verify=ok" in doc["output"], doc["output"]
+            assert elapsed < 5, "8 MiB took %.1f s: %s" % (elapsed, doc["output"])
+            doc = k.call("rm /jt_io.bin")
+            check_doc(doc, True)
+            return "8 MiB at %d KiB chunks in %.2f s" % (chunk // 1024, elapsed)
+        return run
+    for chunk in (65536, 1048576):
+        report.run("io throughput %d" % chunk, throughput(chunk))
+
+
 def sse_check(k, report):
     def concurrent_fpu():
         for scale in (1, 2):
@@ -2052,6 +2069,7 @@ def main():
             term_checks(k, report)
             if args.machine == "q35-fs":
                 edit_checks(k, report)
+                io_checks(k, report)
             kill_checks(k, report, args.machine)
             udrv_checks(k, report, args.machine)
             svc_checks(k, report, args.machine)
