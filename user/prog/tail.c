@@ -12,6 +12,8 @@ static unsigned long Parse(const char* s) {
   return v;
 }
 
+static char buf[65536];
+
 int main(int argc, char** argv) {
   if (argc != 3) {
     printf("usage: tail <path> <offset>\n");
@@ -22,7 +24,6 @@ int main(int argc, char** argv) {
     printf("tail: cannot read %s: %s\n", argv[1], strerror(errno));
     return 1;
   }
-  char buf[256];
   long n;
   while ((n = read(fd, buf, sizeof(buf))) > 0) {
     write(1, buf, (size_t)n);

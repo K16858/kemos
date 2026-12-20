@@ -4,6 +4,8 @@
 #include <string.h>
 #include <unistd.h>
 
+static char buf[65536];
+
 int main(int argc, char** argv) {
   if (argc < 2) {
     printf("usage: cat <path>...\n");
@@ -15,7 +17,6 @@ int main(int argc, char** argv) {
       printf("cat: cannot open %s: %s\n", argv[i], strerror(errno));
       return 1;
     }
-    char buf[256];
     long n;
     while ((n = read((int)fd, buf, sizeof(buf))) > 0) {
       write(1, buf, (size_t)n);
