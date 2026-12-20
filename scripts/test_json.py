@@ -757,7 +757,7 @@ AGENT_FLAVORS = [
 class AgentMocks:
     """One mock server per flavor, plus the config files the guest reads."""
 
-    def __init__(self, tmp):
+    def __init__(self, tmp, tls_port):
         self.servers = {}
         self.files = []
         self.tmp = tmp
@@ -771,6 +771,8 @@ class AgentMocks:
         claude = self.port("claude")
         self.add("/ai/req.conf",
                  agent_conf("claude", claude, approval="required"))
+        self.add("/ai/tls.conf", agent_conf(
+            "claude", 0, ai_endpoint="https://10.0.2.2:%d" % tls_port))
         self.add("/ai/wrongkey.conf", agent_conf("claude", claude, key="other"))
         for i, key in enumerate(AGENT_KEYS):
             self.add("/ai/miss%d.conf" % i, [
@@ -850,6 +852,10 @@ def agent_checks(k, report, machine, mocks):
                    failure("error:badjson", "response is not valid JSON"))
         report.run("agent %s empty reply" % name, failure("error:empty", "empty response"))
 
+    report.run("agent untrusted tls", case_runner(
+        k, "run agent -c /ai/tls.conf -p hello", True,
+        {"exit_code": 1, "output":
+         "agent: connect: permission denied (certificate rejected)"}))
     report.run("agent wrong api key", case_runner(
         k, "run agent -c /ai/wrongkey.conf -p hello", True,
         {"exit_code": 1, "output":
@@ -1405,9 +1411,9 @@ def main():
     tmp = tempfile.TemporaryDirectory()
     image = os.path.join(tmp.name, "disk.img")
     disk_image = None
-    mocks = AgentMocks(tmp.name)
     web = mock_web.make_server()
     web_tls = mock_web.make_server(tls_dir=tmp.name)
+    mocks = AgentMocks(tmp.name, web_tls.server_address[1])
     for server in (web, web_tls):
         threading.Thread(target=server.serve_forever, daemon=True).start()
     if args.machine == "q35-sata":
