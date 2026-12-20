@@ -1,6 +1,9 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+
+constexpr size_t kDnsNameMax = 255;
 
 struct DnsResult {
   uint8_t ip[4];

@@ -10,7 +10,6 @@ namespace {
 
 constexpr uint16_t kDnsPort = 53;
 constexpr size_t kHeaderLen = 12;
-constexpr size_t kNameMax = 255;
 constexpr uint16_t kTypeA = 1;
 constexpr uint16_t kTypeCname = 5;
 constexpr uint16_t kClassIn = 1;
@@ -23,7 +22,7 @@ constexpr uint32_t kMaxTtl = 3600;
 
 struct CacheEntry {
   bool valid;
-  char name[kNameMax + 1];
+  char name[kDnsNameMax + 1];
   uint8_t ip[4];
   uint64_t expires;
 };
@@ -128,7 +127,7 @@ bool DecodeName(const uint8_t* msg, size_t len, size_t pos, char* out,
       out[o] = '\0';
       return true;
     } else {
-      if (pos + 1 + c > len || o + c + 1 >= kNameMax) {
+      if (pos + 1 + c > len || o + c + 1 >= kDnsNameMax) {
         return false;
       }
       if (o > 0) {
@@ -143,7 +142,7 @@ bool DecodeName(const uint8_t* msg, size_t len, size_t pos, char* out,
 }
 
 struct Answer {
-  char owner[kNameMax + 1];
+  char owner[kDnsNameMax + 1];
   uint16_t type;
   uint32_t ttl;
   size_t rdata;
@@ -189,14 +188,14 @@ const char* ParseResponse(const uint8_t* msg, size_t len, uint16_t id,
     return "bad response";
   }
   size_t pos = kHeaderLen;
-  char qname[kNameMax + 1];
+  char qname[kDnsNameMax + 1];
   if (!DecodeName(msg, len, pos, qname, &pos) || pos + 4 > len) {
     return "bad response";
   }
   pos += 4;
   const int answers = NetGet16(msg + 6);
 
-  char target[kNameMax + 1];
+  char target[kDnsNameMax + 1];
   size_t n = 0;
   for (; name[n] != '\0'; ++n) {
     target[n] = name[n];
@@ -206,7 +205,7 @@ const char* ParseResponse(const uint8_t* msg, size_t len, uint16_t id,
   for (int depth = 0; depth <= kMaxCnameDepth; ++depth) {
     bool found = false;
     bool moved = false;
-    char next_target[kNameMax + 1];
+    char next_target[kDnsNameMax + 1];
     const bool ok = ForEachAnswer(msg, len, pos, answers, [&](const Answer& a) {
       if (found || moved || !NameEq(a.owner, target)) {
         return;
@@ -306,7 +305,7 @@ const char* DnsResolve(const char* name, DnsResult& result) {
     InterruptGuard guard;
     id = g_next_id++;
   }
-  uint8_t query[kHeaderLen + kNameMax + 8];
+  uint8_t query[kHeaderLen + kDnsNameMax + 8];
   const size_t query_len = BuildQuery(query, id, name);
 
   const char* err = "no response";
