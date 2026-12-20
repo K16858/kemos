@@ -31,7 +31,7 @@ FONT_DATA_CPP := $(GRAPHICS_DIR)/font/terminus_data.cpp
 
 USER_DIR := $(PROJECT_ROOT)/user
 USER_BUILD := $(USER_DIR)/build
-USER_PROGS := hello fault sleeper spin ask fpu cat ls writefile launch mkdir rm tail fsloop errtest nicdrv httpget svcdemo libctest
+USER_PROGS := hello fault sleeper spin ask fpu cat ls writefile launch mkdir rm tail fsloop errtest nicdrv httpget svcdemo libctest shellrun
 USER_ELFS := $(USER_PROGS:%=$(USER_BUILD)/%.elf)
 USER_LIBC_SRCS := $(filter-out $(USER_DIR)/lib/crt0.c,$(wildcard $(USER_DIR)/lib/*.c))
 USER_LIBC := $(USER_BUILD)/libc.a

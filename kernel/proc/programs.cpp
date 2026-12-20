@@ -23,6 +23,7 @@ DECLARE_PROGRAM(errtest);
 DECLARE_PROGRAM(nicdrv);
 DECLARE_PROGRAM(httpget);
 DECLARE_PROGRAM(svcdemo);
+DECLARE_PROGRAM(shellrun);
 
 #define PROGRAM_ENTRY(name) {#name, prog_##name##_start, prog_##name##_end}
 
@@ -40,6 +41,7 @@ const Program kPrograms[] = {
     PROGRAM_ENTRY(httpget),
     PROGRAM_ENTRY(svcdemo),
     PROGRAM_ENTRY(libctest),
+    PROGRAM_ENTRY(shellrun),
 };
 
 bool Equal(const char* a, const char* b) {

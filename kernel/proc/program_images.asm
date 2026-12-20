@@ -32,3 +32,4 @@ PROGRAM nicdrv
 PROGRAM httpget
 PROGRAM svcdemo
 PROGRAM libctest
+PROGRAM shellrun
