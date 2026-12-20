@@ -129,6 +129,12 @@ void Output::TextEndItem() {
   }
 }
 
+void Output::TextValue(const char* key, const char* value) {
+  TextItem(key);
+  TextPut(value);
+  TextEndItem();
+}
+
 void Output::TextBegin(const char* key, bool array) {
   const int child = depth_ + 1;
   is_array_[child] = array;
@@ -162,9 +168,7 @@ void Output::Str(const char* key, const char* value) {
     Quote(value);
   }
   if (text_) {
-    TextItem(key);
-    TextPut(value);
-    TextEndItem();
+    TextValue(key, value);
   }
 }
 
@@ -212,9 +216,7 @@ void Output::Uint(const char* key, uint64_t value) {
     Write(buf);
   }
   if (text_) {
-    TextItem(key);
-    TextPut(buf);
-    TextEndItem();
+    TextValue(key, buf);
   }
 }
 
@@ -228,9 +230,7 @@ void Output::Hex(const char* key, uint64_t value) {
     Write("\"");
   }
   if (text_) {
-    TextItem(key);
-    TextPut(buf);
-    TextEndItem();
+    TextValue(key, buf);
   }
 }
 
@@ -241,9 +241,7 @@ void Output::Bool(const char* key, bool value) {
     Write(text);
   }
   if (text_) {
-    TextItem(key);
-    TextPut(text);
-    TextEndItem();
+    TextValue(key, text);
   }
 }
 

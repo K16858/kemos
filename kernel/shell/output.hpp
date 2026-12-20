@@ -64,6 +64,7 @@ class Output {
   void TextIndent(int width);
   void TextItem(const char* key);
   void TextEndItem();
+  void TextValue(const char* key, const char* value);
   void TextBegin(const char* key, bool array);
   void TextEnd();
 
