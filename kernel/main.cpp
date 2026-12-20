@@ -7,6 +7,7 @@
 #include "cpu/segment.hpp"
 #include "crypto/random.hpp"
 #include "drivers/e1000.hpp"
+#include "drivers/input/i2c_touchpad.hpp"
 #include "drivers/rtl8168.hpp"
 #include "fs/vfs.hpp"
 #include "block/partition.hpp"
@@ -141,6 +142,8 @@ void DevicePollMain(void* /*arg*/) {
   InitializePartitions();
   printk("boot: vfs\n");
   InitializeVfs();
+  printk("boot: i2c-hid\n");
+  InitializeI2cTouchpad();
   printk("boot: shell\n");
   InitializeShell(&console);
   SvcInit();
