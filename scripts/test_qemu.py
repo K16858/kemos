@@ -36,7 +36,7 @@ import time
 
 from vm import MACHINES, StartError, Vm
 
-PROMPT = b"\n> "
+PROMPT = re.compile(rb"\n/[^ \n]*> \Z")
 EXCEPTION = re.compile(rb"(^|\n)EXCEPTION \d+")
 ANSI = re.compile(r"\x1b\[[0-9;?=]*[A-Za-z]")
 ANSI_BYTES = re.compile(ANSI.pattern.encode())
@@ -79,7 +79,7 @@ def drain(sock, cur):
 def read_until_prompt(sock, transcript, deadline, what):
     cur = b""
     try:
-        while not ANSI_BYTES.sub(b"", cur).endswith(PROMPT):
+        while not PROMPT.search(ANSI_BYTES.sub(b"", cur)):
             data = recv(sock, deadline - time.monotonic())
             if data is None:
                 raise Failure(EXIT_TIMEOUT, "timeout waiting for prompt after " + what)

@@ -23,7 +23,7 @@ import time
 from vm import MACHINES, StartError, Vm
 
 FRAME = b"\x1e"
-PROMPT = b"\n> "
+PROMPT = re.compile(rb"\n/[^ \n]*> \Z")
 EXCEPTION = re.compile(rb"(^|\n)EXCEPTION \d+")
 GRACE = 0.5
 
@@ -107,7 +107,7 @@ class Kemos:
     def _enter_machine_mode(self):
         deadline = time.monotonic() + self.timeout
         seen = bytearray()
-        while not seen.endswith(PROMPT):
+        while not PROMPT.search(seen):
             seen += self._recv(deadline, "boot prompt")
             self._check_crash(bytes(seen))
         self._vm.sock.sendall(b"mode machine\r")

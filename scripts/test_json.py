@@ -1570,6 +1570,72 @@ def locale_checks(report):
     report.run("locale: invalid values", invalid)
 
 
+def cwd_checks(k, report, machine):
+    if machine != "q35-fs":
+        return
+
+    def ok(cmd, expect=None):
+        doc = k.call(cmd)
+        check_doc(doc, True, expect)
+        return doc
+
+    def fails(cmd, code):
+        doc = k.call(cmd)
+        check_doc(doc, False)
+        assert doc["code"] == code, doc
+
+    def navigate():
+        ok("pwd", {"cwd": "/"})
+        ok("mkdir /wk")
+        ok("mkdir /wk/sub")
+        ok("write /wk/a.txt hello")
+        ok("cd /wk", {"cwd": "/wk"})
+        ok("pwd", {"cwd": "/wk"})
+        assert ok("ls")["path"] == "/wk"
+        ok("cat a.txt", {"content": "hello"})
+        ok("cat ./sub/../a.txt", {"content": "hello"})
+        ok("cd sub", {"cwd": "/wk/sub"})
+        ok("cd ..", {"cwd": "/wk"})
+        ok("cd ../wk/./sub/..", {"cwd": "/wk"})
+        ok("write b.txt relative")
+        ok("cat /wk/b.txt", {"content": "relative"})
+        ok("cp a.txt sub/c.txt")
+        ok("cat sub/c.txt", {"content": "hello"})
+        fails("cd nosuch", "not_found")
+        fails("cd a.txt", "failed")
+        ok("pwd", {"cwd": "/wk"})
+        return "cd, pwd, relative paths in shell commands"
+    report.run("cwd shell commands", navigate)
+
+    def programs():
+        ok("cd /wk")
+        ok("run cat a.txt", {"exit_code": 0, "output": "hello"})
+        ok("run cwdtest", {"exit_code": 0, "output": "cwd=/wk\n"})
+        ok("run cwdtest sub ..", {
+            "exit_code": 0, "output": "cwd=/wk\nafter=/wk/sub\nreal=/wk\n"})
+        ok("pwd", {"cwd": "/wk"})
+        ok("run launch /bin/cwdtest", {"output": "cwd=/wk\n"})
+        ok("run -b sleeper")
+        return "programs and spawned children inherit the cwd"
+    report.run("cwd programs", programs)
+
+    def shell_from_program():
+        ok("cd /wk")
+        doc = ok("run shellrun cat a.txt")
+        assert "hello" in doc["output"], doc
+        ok("run shellrun cd sub")
+        ok("pwd", {"cwd": "/wk"})
+        return "a program's cwd is its own"
+    report.run("cwd per process", shell_from_program)
+
+    def cleanup():
+        ok("cd")
+        ok("pwd", {"cwd": "/"})
+        for path in ("/wk/sub/c.txt", "/wk/sub", "/wk/a.txt", "/wk/b.txt", "/wk"):
+            ok("rm " + path)
+    report.run("cwd cleanup", cleanup)
+
+
 def stack_overflow_check(report):
     def overflow():
         with Kemos("pc") as k:
@@ -1622,8 +1688,8 @@ def protocol_checks(k, report, machine):
         doc = k.call("mode human")
         check_doc(doc, True)
         k.send(b"echo hi\r")
-        data = k.read_until(b"hi\r\n> ")
-        assert b"\x1e" not in data.split(b"hi\r\n> ")[-1]
+        data = k.read_until(b"hi\r\n/> ")
+        assert b"\x1e" not in data.split(b"hi\r\n/> ")[-1]
         return "human prompt returned"
     report.run("mode human", back_to_human)
 
@@ -2070,6 +2136,7 @@ def main():
             if args.machine == "q35-fs":
                 edit_checks(k, report)
                 io_checks(k, report)
+            cwd_checks(k, report, args.machine)
             kill_checks(k, report, args.machine)
             udrv_checks(k, report, args.machine)
             svc_checks(k, report, args.machine)
