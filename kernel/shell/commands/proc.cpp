@@ -1,8 +1,10 @@
 #include <cstring>
 
 #include "fs/vfs.hpp"
+#include "pci/pci.hpp"
 #include "proc/process.hpp"
 #include "proc/programs.hpp"
+#include "proc/syscall_numbers.h"
 #include "shell/command.hpp"
 
 namespace {
@@ -33,8 +35,7 @@ Status CmdProgs(const char* /*args*/, Output& out) {
   return Ok();
 }
 
-// run [-b] <prog> [args...]
-Status CmdRun(const char* args, Output& out) {
+Status RunLine(const char* args, const PciDevice* grant, Output& out) {
   char line[kLineMax];
   size_t n = 0;
   for (; args[n] != '\0' && n + 1 < sizeof(line); ++n) {
@@ -103,11 +104,12 @@ Status CmdRun(const char* args, Output& out) {
 
   const char* error = nullptr;
   const int pid =
-      from_file ? ProcessSpawnFile(path, argc, argv, background, nullptr, sink, &error)
+      from_file ? ProcessSpawnFile(path, argc, argv, background, nullptr, sink, &error, grant)
                 : ProcessSpawn(program->name, program->begin, program->size(),
-                               argc, argv, background, nullptr, sink, &error);
+                               argc, argv, background, nullptr, sink, &error,
+                               grant);
   if (pid < 0) {
-    return Failure(error);
+    return Failure(error, pid == -EBUSY ? ErrorKind::kBusy : ErrorKind::kFailed);
   }
   if (background) {
     out.Uint("pid", static_cast<uint32_t>(pid));
@@ -128,10 +130,50 @@ Status CmdRun(const char* args, Output& out) {
   return Ok();
 }
 
+// run [-b] <prog> [args...]
+Status CmdRun(const char* args, Output& out) {
+  return RunLine(args, nullptr, out);
+}
+
+bool ParseHex(const char** s, unsigned max, unsigned* value) {
+  unsigned v = 0;
+  const char* p = *s;
+  for (; (*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f'); ++p) {
+    v = v * 16 + (*p <= '9' ? *p - '0' : *p - 'a' + 10);
+    if (v > max) {
+      return false;
+    }
+  }
+  if (p == *s) {
+    return false;
+  }
+  *s = p;
+  *value = v;
+  return true;
+}
+
+// drvrun <bus:dev.fn> [-b] <prog> [args...]
+Status CmdDrvrun(const char* args, Output& out) {
+  unsigned bus, dev, fn;
+  const char* p = args;
+  if (!ParseHex(&p, 0xff, &bus) || *p++ != ':' ||
+      !ParseHex(&p, 0x1f, &dev) || *p++ != '.' || !ParseHex(&p, 7, &fn) ||
+      *p != ' ') {
+    return UsageError();
+  }
+  const PciDevice* device = PciFindDevice(0, bus, dev, fn);
+  if (device == nullptr) {
+    return Failure("no such device", ErrorKind::kNotFound);
+  }
+  return RunLine(p + 1, device, out);
+}
+
 const Command kCommands[] = {
     {"progs", "list embedded user programs", "progs", CmdProgs},
     {"run", "run a user program and wait (-b: in background)",
      "run [-b] <prog> [args...]", CmdRun},
+    {"drvrun", "run a user program that owns one PCI device",
+     "drvrun <bus:dev.fn> [-b] <prog> [args...]", CmdDrvrun},
 };
 
 }  // namespace
