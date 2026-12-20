@@ -21,6 +21,7 @@ constexpr uint64_t kEspBytes = 512 * kMiB;
 constexpr uint64_t kMinDiskBytes = 1024 * kMiB;
 constexpr uint64_t kMaxFatSectors = 0xffffffffull;
 constexpr int kMaxRemounts = 4;
+constexpr const char* kDataMount = "/data";
 constexpr uint32_t kCompareChunk = 4096;
 constexpr uint32_t kMaxPath = 64;
 
@@ -272,10 +273,12 @@ int SaveMounts(const BlockDevice* disk, Remount* saved) {
   return count;
 }
 
-void RestoreMounts(const Remount* saved, int count) {
+bool RestoreMounts(const Remount* saved, int count) {
+  bool all = true;
   for (int i = 0; i < count; ++i) {
-    VfsMount(saved[i].device, saved[i].path);
+    all = VfsMount(saved[i].device, saved[i].path) == FsError::kOk && all;
   }
+  return all;
 }
 
 }  // namespace
@@ -368,7 +371,7 @@ const char* Install(BlockDevice* disk, const char* config,
     return Fail(kind, ErrorKind::kIo, "new file system does not mount");
   }
   FatEntry dir;
-  static const char* const kDirs[] = {"/EFI", "/EFI/BOOT"};
+  static const char* const kDirs[] = {"/EFI", "/EFI/BOOT", kDataMount};
   for (const char* path : kDirs) {
     if (error == nullptr &&
         FatCreate(vol, path, true, &dir) != FsError::kOk) {
@@ -443,6 +446,9 @@ const char* Upgrade(BlockDevice* disk, InstallReport* report,
     RestoreMounts(saved, saved_count);
     return Fail(kind, ErrorKind::kIo, "system volume does not mount");
   }
+  if (MakeDir(vol, kDataMount) != FsError::kOk) {
+    error = "mkdir failed";
+  }
   for (int i = 0; error == nullptr && i < g_sdk_dir_count; ++i) {
     if (MakeDir(vol, g_sdk_dirs[i]) != FsError::kOk) {
       error = "mkdir failed";
@@ -464,9 +470,12 @@ const char* Upgrade(BlockDevice* disk, InstallReport* report,
     }
   }
   FatUnmount(vol);
-  RestoreMounts(saved, saved_count);
+  const bool remounted = RestoreMounts(saved, saved_count);
   if (error != nullptr) {
     return Fail(kind, ErrorKind::kIo, error);
+  }
+  if (!remounted) {
+    return Fail(kind, ErrorKind::kIo, "upgraded, but remounting failed");
   }
   report->partition = esp->name;
   report->files = static_cast<uint32_t>(g_image_count);
