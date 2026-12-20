@@ -22,6 +22,7 @@ constexpr uint32_t kMinRtoMs = 200;
 constexpr uint32_t kMaxRtoMs = 60000;
 constexpr int kMaxRetries = 5;
 constexpr uint32_t kTimeWaitMs = 2000;
+constexpr uint32_t kFinWait2Ms = 5000;
 constexpr int kDupAckThreshold = 3;
 constexpr int kMaxOooRanges = 4;
 
@@ -401,6 +402,8 @@ void HandleAck(Conn& c, uint32_t ack, uint32_t window, bool pure) {
   if (fin_acked) {
     if (c.state == State::kFinWait1) {
       c.state = State::kFinWait2;
+      c.deadline = TimerGetTicks() + MsToTicks(kFinWait2Ms);
+      c.timer_armed = true;
     } else if (c.state == State::kClosing) {
       StartTimeWait(c);
     } else if (c.state == State::kLastAck) {
@@ -585,7 +588,7 @@ void TcpPoll() {
     if (!c.timer_armed || now < c.deadline) {
       continue;
     }
-    if (c.state == State::kTimeWait) {
+    if (c.state == State::kTimeWait || c.state == State::kFinWait2) {
       Abort(c, 0);
       continue;
     }
