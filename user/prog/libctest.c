@@ -189,6 +189,21 @@ static void TestMalloc(void) {
   Check(zero, "calloc zeroed");
   free(z);
   Check(malloc(1ul << 40) == NULL && errno == ENOMEM, "malloc too large");
+
+  enum { MANY = 100000 };
+  void** many = malloc(MANY * sizeof(void*));
+  const clock_t start = clock();
+  int all = many != NULL;
+  for (int i = 0; all && i < MANY; ++i) {
+    many[i] = malloc(16 + i % 48);
+    all &= many[i] != NULL;
+  }
+  for (int i = 0; all && i < MANY; ++i) {
+    free(many[i]);
+  }
+  Check(all, "malloc many small blocks");
+  Check(clock() - start < 2000, "malloc many small blocks is fast");
+  free(many);
 }
 
 static void TestFile(void) {
