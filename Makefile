@@ -1,7 +1,7 @@
 # KEMOS Makefile
 # ビルドからQEMU起動テストまでを一貫して実行
 
-.PHONY: all build loader kernel user disk run clean help test test-qemu test-all
+.PHONY: all build loader kernel user sdk disk run clean help test test-qemu test-all
 
 # === 設定 ===
 PROJECT_ROOT := $(shell pwd)
@@ -169,6 +169,10 @@ TCC_BUILD := $(PROJECT_ROOT)/build/tcc
 TCC_CFLAGS := --target=x86_64-elf -O2 -w -ffreestanding -nostdlib -static \
 	-fno-pic -fno-stack-protector -I$(USER_DIR)/tcc -I$(TCC_BUILD) -I$(TCC_DIR) \
 	-I$(KERNEL_DIR)/proc -I$(USER_DIR)/lib/include
+TCC_LIB1_SRCS := libtcc1.c stdatomic.c builtin.c va_list.c dsohandle.c alloca.S alloca-bt.S atomic.S
+TCC_LIB1_OBJS := $(patsubst %,$(TCC_BUILD)/lib1/%.o,$(TCC_LIB1_SRCS))
+TCC_HEADERS := $(wildcard $(TCC_DIR)/include/*.h)
+SDK_TAR := $(PROJECT_ROOT)/build/sdk.tar
 
 $(TCC_BUILD)/c2str: $(TCC_DIR)/conftest.c
 	@mkdir -p $(dir $@)
@@ -186,6 +190,40 @@ $(TCC_BUILD)/shim.o: $(USER_DIR)/tcc/shim.c Makefile
 $(USER_BUILD)/tcc.elf: $(TCC_BUILD)/tcc.o $(TCC_BUILD)/shim.o $(USER_BUILD)/crt0.o $(USER_LIBC) $(USER_DIR)/user.ld
 	@mkdir -p $(USER_BUILD)
 	@ld.lld -T $(USER_DIR)/user.ld -z norelro --static -o $@ $(TCC_BUILD)/tcc.o $(TCC_BUILD)/shim.o $(USER_BUILD)/crt0.o $(USER_LIBC)
+
+$(TCC_BUILD)/lib1/%.o: $(TCC_DIR)/lib/% Makefile
+	@mkdir -p $(dir $@)
+	@clang --target=x86_64-elf -O2 -w -ffreestanding -fno-builtin -fno-pic -fno-stack-protector -c $< -o $@
+
+$(TCC_BUILD)/libtcc1.a: $(TCC_LIB1_OBJS)
+	@rm -f $@
+	@llvm-ar rcs $@ $^
+
+$(TCC_BUILD)/crtn.o: Makefile
+	@mkdir -p $(dir $@)
+	@clang --target=x86_64-elf -x c -c /dev/null -o $@
+
+$(SDK_TAR): $(USER_BUILD)/tcc.elf $(TCC_BUILD)/libtcc1.a $(TCC_BUILD)/crtn.o $(USER_BUILD)/crt0.o $(USER_LIBC) \
+		$(TCC_HEADERS) $(wildcard $(USER_DIR)/lib/include/*.h $(USER_DIR)/lib/include/sys/*.h $(USER_DIR)/tcc/include/*.h) \
+		$(USER_DIR)/lib/ulib.h $(USER_DIR)/lib/udrv.h $(KERNEL_DIR)/proc/syscall_numbers.h $(KERNEL_DIR)/proc/udrv_abi.h \
+		$(SCRIPTS_DIR)/make_sdk.py
+	@python3 $(SCRIPTS_DIR)/make_sdk.py $@ \
+		bin/tcc=$(USER_BUILD)/tcc.elf \
+		lib/tcc/crt1.o=$(USER_BUILD)/crt0.o \
+		lib/tcc/crti.o=$(TCC_BUILD)/crtn.o \
+		lib/tcc/crtn.o=$(TCC_BUILD)/crtn.o \
+		lib/tcc/libc.a=$(USER_LIBC) \
+		lib/tcc/libtcc1.a=$(TCC_BUILD)/libtcc1.a \
+		$(foreach f,$(TCC_HEADERS),lib/tcc/include/$(notdir $(f))=$(f)) \
+		$(foreach f,$(wildcard $(USER_DIR)/tcc/include/*.h),lib/tcc/include/$(notdir $(f))=$(f)) \
+		$(foreach f,$(wildcard $(USER_DIR)/lib/include/*.h),lib/tcc/include/$(notdir $(f))=$(f)) \
+		$(foreach f,$(wildcard $(USER_DIR)/lib/include/sys/*.h),lib/tcc/include/sys/$(notdir $(f))=$(f)) \
+		lib/tcc/include/ulib.h=$(USER_DIR)/lib/ulib.h \
+		lib/tcc/include/udrv.h=$(USER_DIR)/lib/udrv.h \
+		lib/tcc/include/syscall_numbers.h=$(KERNEL_DIR)/proc/syscall_numbers.h \
+		lib/tcc/include/udrv_abi.h=$(KERNEL_DIR)/proc/udrv_abi.h
+
+sdk: $(SDK_TAR)
 
 $(EDITION_STAMP): FORCE
 	@echo $(EDITION) | cmp -s - $@ || echo $(EDITION) > $@
