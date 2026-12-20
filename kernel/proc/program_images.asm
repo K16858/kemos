@@ -31,3 +31,4 @@ PROGRAM errtest
 PROGRAM nicdrv
 PROGRAM httpget
 PROGRAM svcdemo
+PROGRAM libctest

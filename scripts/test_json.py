@@ -182,6 +182,7 @@ CASES = [
     ("run nosuch", False),
     ("run fpu", True, {"exit_code": 0, "output": "fpu ok"}),
     ("run errtest", True, {"exit_code": 0, "output": "errno ok"}),
+    ("run libctest", RUN_FS, {"exit_code": 0, "output": "libc ok"}),
     ("run /bin/hello x", NEEDS_FS, {"output": "argv[0] = /bin/hello"}),
     ("run /bin/nosuch", False),
     ("run /", False),
@@ -309,6 +310,16 @@ def kill_and_wait(k, pid):
     while pid in task_ids(k):
         assert time.time() < deadline, "task %d did not exit after kill" % pid
         time.sleep(0.05)
+
+
+def sse_check(k, report):
+    def concurrent_fpu():
+        for scale in (1, 2):
+            check_doc(k.call("run -b fpu %d" % scale), True)
+        check_doc(k.call("run fpu 3"), True,
+                  {"exit_code": 0, "output": "fpu ok scale=4"})
+        return "3 processes using SSE concurrently; no corruption"
+    report.run("concurrent fpu", concurrent_fpu)
 
 
 def kill_checks(k, report, machine):
@@ -1243,6 +1254,7 @@ def main():
             socket_checks(k, report, web.server_address[1],
                           web_tls.server_address[1])
             meta_check(k, report)
+            sse_check(k, report)
             kill_checks(k, report, args.machine)
             udrv_checks(k, report, args.machine)
             svc_checks(k, report, args.machine)

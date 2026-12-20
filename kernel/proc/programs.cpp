@@ -10,6 +10,7 @@ DECLARE_PROGRAM(sleeper);
 DECLARE_PROGRAM(spin);
 DECLARE_PROGRAM(ask);
 DECLARE_PROGRAM(fpu);
+DECLARE_PROGRAM(libctest);
 DECLARE_PROGRAM(cat);
 DECLARE_PROGRAM(ls);
 DECLARE_PROGRAM(writefile);
@@ -38,6 +39,7 @@ const Program kPrograms[] = {
     PROGRAM_ENTRY(nicdrv),
     PROGRAM_ENTRY(httpget),
     PROGRAM_ENTRY(svcdemo),
+    PROGRAM_ENTRY(libctest),
 };
 
 bool Equal(const char* a, const char* b) {
