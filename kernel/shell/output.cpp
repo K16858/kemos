@@ -366,6 +366,8 @@ const char* ErrorKindName(ErrorKind kind) {
       return "timeout";
     case ErrorKind::kNoMemory:
       return "no_memory";
+    case ErrorKind::kRefused:
+      return "refused";
     case ErrorKind::kFailed:
       break;
   }

@@ -11,3 +11,6 @@ void ShellWake();
 void ShellReadLine(char* line, size_t max);
 // 実行中のコマンドの完了後にマシンモードへ入る/出る
 void ShellRequestMode(bool machine);
+// ユーザプログラムからの1行実行。結果のJSONをbuf(容量cap)へ書き、長さを*lenへ入れる。
+// 収まらなければfalse。program_policyが拒否するコマンドはrefusedエラーを返す
+bool ShellRunCaptured(const char* line, char* buf, size_t cap, size_t* len);

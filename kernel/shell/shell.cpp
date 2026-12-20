@@ -10,6 +10,7 @@
 #include "interrupt/timer.hpp"
 #include "shell/command.hpp"
 #include "shell/machine.hpp"
+#include "shell/program_policy.hpp"
 #include "shell/printk.hpp"
 #include "task/task.hpp"
 
@@ -131,28 +132,18 @@ constexpr int kModeNone = -1;
 
 int g_mode_request = kModeNone;
 
-void Execute(const char* line, bool machine, int64_t id) {
-  char buf[kLineMax];
+size_t CopyLine(const char* line, char* buf) {
   size_t n = 0;
-  while (line[n] != '\0' && n + 1 < sizeof(buf)) {
+  while (line[n] != '\0' && n + 1 < kLineMax) {
     buf[n] = line[n];
     ++n;
   }
   buf[n] = '\0';
+  return n;
+}
 
-  char cmd[32];
-  char* args = SplitLine(buf, cmd, sizeof(cmd));
-  const bool json = ExtractJsonFlag(args);
-  Output out = machine ? Output::Machine(id) : Output(json);
+void Dispatch(const char* cmd, const char* args, Output& out) {
   char message[96];
-
-  if (cmd[0] == '\0') {
-    if (machine) {
-      out.Error("empty command", ErrorKind::kUsage);
-    }
-    return;
-  }
-
   const Command* command = FindCommand(cmd);
   if (command == nullptr) {
     size_t len = Append(message, sizeof(message), 0, "unknown: ");
@@ -176,6 +167,24 @@ void Execute(const char* line, bool machine, int64_t id) {
       out.Error(status.message, status.kind);
       break;
   }
+}
+
+void Execute(const char* line, bool machine, int64_t id) {
+  char buf[kLineMax];
+  CopyLine(line, buf);
+
+  char cmd[32];
+  char* args = SplitLine(buf, cmd, sizeof(cmd));
+  const bool json = ExtractJsonFlag(args);
+  Output out = machine ? Output::Machine(id) : Output(json);
+
+  if (cmd[0] == '\0') {
+    if (machine) {
+      out.Error("empty command", ErrorKind::kUsage);
+    }
+    return;
+  }
+  Dispatch(cmd, args, out);
 }
 
 // "<id> <command line>" を解釈して実行し、応答フレームを1つ返す
@@ -314,6 +323,25 @@ void ShellReadLine(char* line, size_t max) {
       g_input_wait.Wait(true);
     }
   }
+}
+
+bool ShellRunCaptured(const char* line, char* buf, size_t cap, size_t* len) {
+  char text[kLineMax];
+  CopyLine(line, text);
+  char cmd[32];
+  char* args = SplitLine(text, cmd, sizeof(cmd));
+  ExtractJsonFlag(args);
+  Output out = Output::Capture(buf, cap);
+  const char* refusal = ProgramOriginRefusal(cmd, args);
+  if (cmd[0] == '\0') {
+    out.Error("empty command", ErrorKind::kUsage);
+  } else if (refusal != nullptr) {
+    out.Error(refusal, ErrorKind::kRefused);
+  } else {
+    Dispatch(cmd, args, out);
+  }
+  *len = out.captured();
+  return !out.overflowed();
 }
 
 void ShellRequestMode(bool machine) {

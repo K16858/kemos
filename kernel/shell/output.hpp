@@ -12,6 +12,7 @@ enum class ErrorKind {
   kNoDevice,
   kTimeout,
   kNoMemory,
+  kRefused,
 };
 
 const char* ErrorKindName(ErrorKind kind);
