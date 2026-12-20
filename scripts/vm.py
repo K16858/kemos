@@ -12,7 +12,16 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SDK_TAR = os.path.join(ROOT, "build", "sdk.tar")
+TCC_TESTS = os.path.join(ROOT, "scripts", "tcc_tests")
 MACHINES = ["pc", "q35", "q35-full", "q35-fs", "q35-sata"]
+
+
+def sdk_args():
+    """make_disk.py arguments for the toolchain and the compiler test sources."""
+    args = ["--sdk", SDK_TAR]
+    for name in sorted(os.listdir(TCC_TESTS)):
+        args += ["--file", "tcctest/%s=%s" % (name, os.path.join(TCC_TESTS, name))]
+    return args
 
 
 class StartError(Exception):
@@ -32,7 +41,7 @@ def qemu_args(machine, tmp, esp_drive, disk_image=None):
         elif machine == "q35-fs":
             subprocess.run([sys.executable,
                             os.path.join(ROOT, "scripts", "make_disk.py"),
-                            image, "--sdk", SDK_TAR], check=True, stderr=subprocess.DEVNULL,
+                            image] + sdk_args(), check=True, stderr=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL)
         else:
             with open(image, "wb") as f:
@@ -46,7 +55,7 @@ def qemu_args(machine, tmp, esp_drive, disk_image=None):
         if not disk_image:
             subprocess.run([sys.executable,
                             os.path.join(ROOT, "scripts", "make_disk.py"),
-                            image, "--sdk", SDK_TAR], check=True, stderr=subprocess.DEVNULL,
+                            image] + sdk_args(), check=True, stderr=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL)
         qargs += ["-drive", "file=%s,if=none,id=sata,format=raw" % image,
                   "-device", "ide-hd,drive=sata,bus=ide.1"]
