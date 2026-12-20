@@ -1070,7 +1070,8 @@ class AgentMocks:
 
 def agent_checks(k, report, machine, mocks):
     def agent(conf, prompt, exit_code=0, output=None, absent=None):
-        doc = k.call("run agent -c %s -p %s" % (conf, prompt))
+        quoted = prompt.replace("\\", "\\\\").replace('"', '\\"')
+        doc = k.call("run agent -c %s -p %s" % (conf, quoted))
         check_doc(doc, True, {"exit_code": exit_code})
         for want in ([output] if isinstance(output, str) else output or []):
             assert want in doc["output"], (want, doc)
@@ -1226,7 +1227,7 @@ def agent_checks(k, report, machine, mocks):
             data = k.read_until(b"you> ")
             assert b"approve?" not in data and b"no such file" in data, data
             k.send(b"exit\r")
-            k.read_until(b"\n> ")
+            k.read_until(b"\n/> ")
         finally:
             k.reenter_machine_mode()
         return "approval y/n and read_file without prompt"
@@ -1528,7 +1529,7 @@ def power_checks(report, machine):
             check_doc(k.call("sleep 1"), True)
             assert k.call("uptime")["ms"] >= 1000
             k.send(b"99 reboot\n")
-            k.read_until(b"\n> ")
+            k.read_until(b"\n/> ")
             k.reenter_machine_mode()
             doc = k.call("uptime")
             assert doc["ms"] < 1000, doc
