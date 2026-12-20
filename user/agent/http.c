@@ -183,9 +183,9 @@ static void request_text(const Url* base, const char* path, const char* const* h
   if (base->port != (base->tls ? 443u : 80u)) {
     buf_printf(out, ":%u", base->port);
   }
-  buf_printf(out, "\r\nConnection: close\r\nAccept-Encoding: identity\r\n"
-                  "Content-Type: application/json\r\nContent-Length: %lu\r\n",
-             (unsigned long)body_len);
+  buf_puts(out, "\r\nConnection: close\r\nAccept-Encoding: identity\r\n"
+                "Content-Type: application/json\r\nContent-Length: ");
+  buf_printf(out, "%lu\r\n", (unsigned long)body_len);
   for (; *headers != NULL; ++headers) {
     buf_puts(out, *headers);
     buf_puts(out, "\r\n");
