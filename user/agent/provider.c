@@ -413,9 +413,11 @@ const char* provider_chat(const Config* cfg, const Conversation* conversation, M
     case PROVIDER_COMPAT:
       build_openai(&body, cfg, conversation);
       buf_puts(&path, "/v1/chat/completions");
-      buf_puts(&auth, "Authorization: Bearer ");
-      buf_puts(&auth, cfg->api_key);
-      headers[0] = auth.data;
+      if (cfg->api_key[0] != '\0') {
+        buf_puts(&auth, "Authorization: Bearer ");
+        buf_puts(&auth, cfg->api_key);
+        headers[0] = auth.data;
+      }
       break;
     case PROVIDER_GEMINI:
       build_gemini(&body, cfg, conversation);
@@ -442,8 +444,8 @@ const char* provider_chat(const Config* cfg, const Conversation* conversation, M
   }
   Json* root = NULL;
   const char* parse_error = json_parse(res.body, res.body_len, &root);
-  free(res.body);
   if (parse_error != NULL) {
+    free(res.body);
     return fail("response is not valid JSON: %s", parse_error);
   }
   memset(reply, 0, sizeof(*reply));
@@ -461,6 +463,7 @@ const char* provider_chat(const Config* cfg, const Conversation* conversation, M
       break;
   }
   json_free(root);
+  free(res.body);
   if (error != NULL) {
     message_free(reply);
   }
