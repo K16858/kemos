@@ -21,6 +21,7 @@ from vm import MACHINES, StartError
 DUMMY_KEY = "sk-ant-dummy-not-a-real-key"
 BASE_CONFIG = ["ai_model=dummy-model", "ai_max_tokens=64"]
 KEY_CONFIG = "anthropic_api_key=" + DUMMY_KEY
+EDITIONS = ("server", "desktop")
 ERROR_CODES = {"failed", "usage", "not_found", "io", "busy", "no_device",
                "timeout", "no_memory"}
 # commands the meta-check must not run, or runs with fixed arguments
@@ -35,6 +36,13 @@ NEEDS_NVME = object()
 INTERNET = object()
 NEEDS_FS = object()  # ok only when a FAT volume is mounted (q35-fs)
 RUN_FS = object()  # always ok; the expected fields are checked only on q35-fs
+GUI_CASES = [
+    ("gui x", False),
+    ("gui off", False),
+    ("gui", True),
+    ("gui", False),
+    ("gui off", True),
+]
 CASES = [
     ("help", True),
     ("echo hi \"q\" --json", True),
@@ -103,11 +111,6 @@ CASES = [
     ("usb x", False),
     ("mouse", True),
     ("mouse x", False),
-    ("gui x", False),
-    ("gui off", False),
-    ("gui", True),
-    ("gui", False),
-    ("gui off", True),
     ("fbbench", True),
     ("fbbench x", False),
     ("lsblk", True),
@@ -252,6 +255,8 @@ def meta_check(k, report):
     hello = k.call("hello")
     check_doc(hello, True)
     names = [c["name"] for c in hello["commands"]]
+    assert hello["edition"] in EDITIONS, hello["edition"]
+    assert ("gui" in names) == (hello["edition"] == "desktop"), names
     for c in hello["commands"]:
         assert c["description"] and c["usage"], c
     help_names = [c["name"] for c in k.call("help")["commands"]]
@@ -493,8 +498,6 @@ def main():
     ap.add_argument("-m", "--machine", default="pc", choices=MACHINES,
                     help="machine preset")
     args = ap.parse_args()
-    cases = [(c + ({},))[:3] for c in CASES
-             if args.internet or c[1] is not INTERNET]
     report = Report()
     tmp = tempfile.TemporaryDirectory()
     image = os.path.join(tmp.name, "disk.img")
@@ -507,6 +510,11 @@ def main():
         disk_image = image
     try:
         with Kemos(args.machine, disk_image) as k:
+            edition = k.call("hello")["edition"]
+            report.run("edition " + edition, lambda: None)
+            cases = [(c + ({},))[:3]
+                     for c in CASES + (GUI_CASES if edition == "desktop" else [])
+                     if args.internet or c[1] is not INTERNET]
             for cmd, want, expect in cases:
                 if want is RUN_FS and args.machine != "q35-fs":
                     expect = {}
