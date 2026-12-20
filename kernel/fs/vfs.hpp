@@ -10,8 +10,9 @@
 // Code running in a user process (including shell commands it runs through
 // SYS_SHELL) cannot reach /etc/kemos.conf on any volume: path operations fail
 // with kDenied, whatever the spelling.
-// Paths are absolute; "." and ".." are resolved lexically and a path without
-// a leading '/' is taken relative to the root.
+// "." and ".." are resolved lexically. A path without a leading '/' is taken
+// relative to the working directory of the calling task: the shell's for
+// kernel tasks, the process's own for user processes (inherited on spawn).
 
 // Volume labels of an installed KEMOS: the EFI System Partition is mounted at
 // "/" and the data partition at "/data".
@@ -61,6 +62,10 @@ FsError VfsMount(const char* device, const char* path);
 FsError VfsUnmountDisk(const BlockDevice* disk);
 int VfsMountCount();
 bool VfsMountAt(int index, VfsMountInfo* out);
+
+// Sets / reads the working directory of the calling task (kVfsPathMax bytes).
+FsError VfsChdir(const char* path);
+void VfsGetCwd(char* out);
 
 FsError VfsStat(const char* path, VfsStatInfo* out);
 FsError VfsMkdir(const char* path);

@@ -221,6 +221,7 @@ int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
     p->in_use = false;
     return -EINVAL;
   }
+  VfsGetCwd(p->cwd);
   p->detached = detached;
   p->config_access = console && is_agent;
 

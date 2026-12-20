@@ -6,6 +6,7 @@
 #include "block/partition.hpp"
 #include "drivers/rtc.hpp"
 #include "lib/config.hpp"
+#include "proc/process.hpp"
 #include "shell/printk.hpp"
 #include "task/task.hpp"
 
@@ -32,14 +33,28 @@ struct File {
 };
 
 Mutex g_lock;
+char g_kernel_cwd[kVfsPathMax] = "/";
 Mount g_mounts[kMaxMounts];
 File g_files[kMaxFiles];
 
+char* CurrentCwd() {
+  Process* proc = ProcessCurrent();
+  return proc != nullptr ? proc->cwd : g_kernel_cwd;
+}
+
 // Writes the normalized form of `path` into out (never empty, starts with
-// '/', no trailing '/' except for the root).
+// '/', no trailing '/' except for the root). A relative path is taken from
+// the working directory of the running task.
 FsError Normalize(const char* path, char* out) {
   size_t len = 0;
   out[0] = '\0';
+  if (path[0] != '/') {
+    const char* cwd = CurrentCwd();
+    if (cwd[1] != '\0') {
+      len = strlen(cwd);
+      memcpy(out, cwd, len + 1);
+    }
+  }
   const char* p = path;
   while (*p != '\0') {
     while (*p == '/') {
@@ -386,6 +401,26 @@ FsError VfsStat(const char* path, VfsStatInfo* out) {
   out->size = entry.size;
   out->mtime = FatTimeToUnix(entry.wdate, entry.wtime);
   return FsError::kOk;
+}
+
+FsError VfsChdir(const char* path) {
+  char norm[kVfsPathMax];
+  VfsStatInfo info;
+  FsError e = Normalize(path, norm);
+  if (e == FsError::kOk) {
+    e = VfsStat(norm, &info);
+  }
+  if (e == FsError::kOk && !info.is_dir) {
+    e = FsError::kNotDir;
+  }
+  if (e == FsError::kOk) {
+    memcpy(CurrentCwd(), norm, strlen(norm) + 1);
+  }
+  return e;
+}
+
+void VfsGetCwd(char* out) {
+  memcpy(out, CurrentCwd(), strlen(CurrentCwd()) + 1);
 }
 
 FsError VfsMkdir(const char* path) {

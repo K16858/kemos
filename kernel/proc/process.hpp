@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "fs/vfs.hpp"
 #include "memory/paging.hpp"
 #include "task/task.hpp"
 
@@ -72,6 +73,7 @@ struct Process {
   UserDriver* drv;
   // ユーザfd(3以降)の実体
   FdEntry fds[kMaxFds];
+  char cwd[kVfsPathMax];
   AddressSpace* as;
   uint64_t entry;
   uint64_t user_rsp;
