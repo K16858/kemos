@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -427,6 +428,98 @@ def https_checks(k, report):
                                           "unknown CA"))
 
 
+def line_body(count):
+    return b"".join(b"line %07d\n" % i for i in range(count))
+
+
+FETCH_BIG = line_body(262144)
+FETCH_SMALL = b"hello fetch \"q\" \xc3\xa9\n"
+
+
+class FetchHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/small":
+            self.reply(200, FETCH_SMALL)
+        elif self.path == "/big":
+            self.reply(200, FETCH_BIG)
+        elif self.path == "/empty":
+            self.reply(200, b"")
+        elif self.path == "/chunked":
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            for i in range(0, len(FETCH_SMALL), 5):
+                piece = FETCH_SMALL[i:i + 5]
+                self.wfile.write(b"%x\r\n%s\r\n" % (len(piece), piece))
+            self.wfile.write(b"0\r\n\r\n")
+        elif self.path == "/truncated":
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(FETCH_BIG)))
+            self.end_headers()
+            self.wfile.write(FETCH_BIG[:100000])
+            self.close_connection = True
+        else:
+            self.reply(404, b"nope")
+
+    def reply(self, status, body):
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+def fetch_checks(k, report):
+    server = ThreadingHTTPServer(("0.0.0.0", 0), FetchHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = "http://10.0.2.2:%d" % server.server_address[1]
+
+    def fetch(route, path, want_ok=True, size=None, error=None):
+        def fn():
+            doc = k.call("fetch %s%s %s" % (base, route, path))
+            check_doc(doc, want_ok, {"path": path, "bytes": size, "status": 200}
+                      if want_ok else None)
+            if error is not None:
+                assert error in doc["error"], doc
+            return str(doc)
+        return fn
+
+    def absent(path):
+        assert not k.call("stat " + path)["ok"], path
+
+    def content(path, text):
+        doc = k.call("cat " + path)
+        check_doc(doc, True)
+        assert doc["content"] == text, doc
+        return str(doc)
+
+    report.run("fetch small", fetch("/small", "/ft_small.txt", size=len(FETCH_SMALL)))
+    report.run("fetch small content", lambda: content(
+        "/ft_small.txt", FETCH_SMALL.decode()))
+    report.run("fetch chunked", fetch("/chunked", "/ft_chunk.txt", size=len(FETCH_SMALL)))
+    report.run("fetch chunked content", lambda: content(
+        "/ft_chunk.txt", FETCH_SMALL.decode()))
+    report.run("fetch empty", fetch("/empty", "/ft_empty.txt", size=0))
+    report.run("fetch big", fetch("/big", "/ft_big.txt", size=len(FETCH_BIG)))
+
+    report.run("fetch big size", lambda: check_doc(
+        k.call("stat /ft_big.txt"), True, {"size": len(FETCH_BIG)}))
+    report.run("fetch replaces file", fetch("/small", "/ft_big.txt", size=len(FETCH_SMALL)))
+    report.run("fetch 404", fetch("/missing", "/ft_404.txt", False, error="HTTP status 404"))
+    report.run("fetch 404 leaves no file", lambda: absent("/ft_404.txt"))
+    report.run("fetch truncated", fetch("/truncated", "/ft_cut.txt", False))
+    report.run("fetch truncated removed", lambda: absent("/ft_cut.txt"))
+    report.run("fetch bad path", fetch("/small", "/nodir/x.txt", False))
+    for cmd in ("fetch", "fetch " + base + "/small", "fetch ftp://x/ /f",
+                "fetch %s/small /a /b" % base):
+        report.run(cmd[:28], case_runner(k, cmd, False))
+    for name in ("small.txt", "chunk.txt", "empty.txt", "big.txt"):
+        check_doc(k.call("rm /ft_" + name), True)
+    server.shutdown()
+
+
 def ai_config_boots(report, mock_url, internet):
     def boot(label, config, error, dhcp=False):
         def fn():
@@ -590,6 +683,8 @@ def main():
             if args.internet:
                 https_checks(k, report)
             ai_checks(k, report, args.machine, mock)
+            if args.machine == "q35-fs":
+                fetch_checks(k, report)
             meta_check(k, report)
             kill_checks(k, report, args.machine)
             protocol_checks(k, report, args.machine)
