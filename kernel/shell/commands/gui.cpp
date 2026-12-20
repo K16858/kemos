@@ -12,11 +12,6 @@ Status CmdMouse(const char* args, Output& out) {
     return UsageError();
   }
   const MouseStats s = MouseGetStats();
-  out.Text("pos %d,%d buttons %c%c%c ps2 %s packets %lu usb reports %lu dropped %lu\n",
-           s.x, s.y, (s.buttons & kMouseButtonLeft) ? 'L' : '-',
-           (s.buttons & kMouseButtonMiddle) ? 'M' : '-',
-           (s.buttons & kMouseButtonRight) ? 'R' : '-', s.ps2 ? "yes" : "no",
-           s.ps2_packets, s.usb_reports, s.dropped);
   out.Uint("x", s.x);
   out.Uint("y", s.y);
   out.Uint("buttons", s.buttons);
@@ -45,8 +40,6 @@ Status CmdFbBench(const char* args, Output& out) {
   uint32_t pat_lo, pat_hi;
   __asm__ volatile("rdmsr" : "=a"(pat_lo), "=d"(pat_hi) : "c"(0x277u));
   const uint64_t pat = pat_lo | (static_cast<uint64_t>(pat_hi) << 32);
-  out.Text("%lu fills of %u pixels in %lu us: %lu us/fill, %lu MiB/s, PAT %lx\n",
-           passes, pixels, elapsed_us, us_per_fill, mib_per_s, pat);
   out.Hex("pat", pat);
   out.Uint("fills", passes);
   out.Uint("pixels", pixels);
@@ -67,7 +60,6 @@ Status CmdGui(const char* args, Output& out) {
       return Failure("gui is not running");
     }
     GuiStop();
-    out.Text("gui stopped\n");
   } else {
     if (GuiRunning()) {
       return Failure("gui is already running");
@@ -75,7 +67,6 @@ Status CmdGui(const char* args, Output& out) {
     if (!GuiStart()) {
       return Failure("gui start failed");
     }
-    out.Text("gui started\n");
   }
   out.Bool("running", GuiRunning());
   out.Uint("windows", GuiWindowCount());
