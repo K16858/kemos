@@ -40,7 +40,6 @@ Status CmdConfig(const char* args, Output& out) {
   }
   out.BeginArray("keys");
   for (size_t i = 0; i < keys.count; ++i) {
-    out.Text("%s = %s\n", keys.name[i], kMask);
     out.BeginObject();
     out.Str("key", keys.name[i]);
     out.Str("value", kMask);
