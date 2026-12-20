@@ -54,6 +54,20 @@ long spawn(const char* path, const char* const* argv) {
 
 long wait(long pid) { return syscall3(SYS_WAIT, pid, 0, 0); }
 
+long dns_resolve(const char* name) {
+  return syscall3(SYS_DNS_RESOLVE, (long)name, 0, 0);
+}
+
+long tcp_connect(unsigned long ip, unsigned port, unsigned long timeout_ms) {
+  return syscall3(SYS_TCP_CONNECT, (long)ip, (long)port, (long)timeout_ms);
+}
+
+long tls_connect(unsigned long ip, unsigned port, const char* host,
+                 unsigned long timeout_ms) {
+  return syscall4(SYS_TLS_CONNECT, (long)ip, (long)port, (long)host,
+                  (long)timeout_ms);
+}
+
 const char* strerror(long err) {
   switch (err < 0 ? -err : err) {
     case 0:
@@ -74,6 +88,8 @@ const char* strerror(long err) {
       return "resource temporarily unavailable";
     case ENOMEM:
       return "out of memory";
+    case EACCES:
+      return "permission denied (certificate rejected)";
     case EFAULT:
       return "bad address";
     case EBUSY:
@@ -90,10 +106,22 @@ const char* strerror(long err) {
       return "too many open files";
     case ENOSPC:
       return "no space left";
+    case EPIPE:
+      return "connection closed";
     case ENOSYS:
       return "no such system call";
     case ENOTEMPTY:
       return "directory not empty";
+    case EPROTO:
+      return "TLS handshake failed";
+    case ENETUNREACH:
+      return "network unreachable";
+    case ECONNRESET:
+      return "connection reset or refused";
+    case ETIMEDOUT:
+      return "timed out";
+    case EHOSTUNREACH:
+      return "host unreachable";
   }
   return "unknown error";
 }

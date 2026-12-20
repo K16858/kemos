@@ -14,6 +14,16 @@ static inline long syscall3(long number, long a1, long a2, long a3) {
   return ret;
 }
 
+static inline long syscall4(long number, long a1, long a2, long a3, long a4) {
+  long ret;
+  register long r10 __asm__("r10") = a4;
+  __asm__ volatile("syscall"
+                   : "=a"(ret)
+                   : "a"(number), "D"(a1), "S"(a2), "d"(a3), "r"(r10)
+                   : "rcx", "r11", "memory");
+  return ret;
+}
+
 __attribute__((noreturn)) void exit(int code);
 long write(int fd, const void* buf, size_t len);
 long read(int fd, void* buf, size_t len);
@@ -29,6 +39,11 @@ long mkdir(const char* path);
 long unlink(const char* path);
 long spawn(const char* path, const char* const* argv);
 long wait(long pid);
+// IPv4アドレスは a<<24|b<<16|c<<8|d。timeout_msは接続とそのfdの受信待ちの上限
+long dns_resolve(const char* name);
+long tcp_connect(unsigned long ip, unsigned port, unsigned long timeout_ms);
+long tls_connect(unsigned long ip, unsigned port, const char* host,
+                 unsigned long timeout_ms);
 
 const char* strerror(long err);
 size_t strlen(const char* s);
