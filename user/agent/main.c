@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "config.h"
 #include "json.h"
@@ -9,6 +10,7 @@
 #include "tools.h"
 
 #define ROUNDS_MAX 20
+#define LINE_MAX 4096
 #define SHOW_RESULT_MAX 160
 
 static int confirm(void) {
@@ -133,13 +135,15 @@ int main(int argc, char** argv) {
 
   printf("agent: %s %s, tool approval %s. Type exit to quit.\n", provider_name(cfg.provider),
          cfg.model, cfg.approval_required ? "required" : "off");
+  char* line = malloc(LINE_MAX);
   for (;;) {
-    char line[256];
     printf("you> ");
     fflush(stdout);
-    if (fgets(line, sizeof(line), stdin) == NULL) {
+    long n = read(0, line, LINE_MAX - 1);
+    if (n <= 0) {
       return 0;
     }
+    line[n] = '\0';
     line[strcspn(line, "\n")] = '\0';
     if (strcmp(line, "exit") == 0) {
       return 0;
