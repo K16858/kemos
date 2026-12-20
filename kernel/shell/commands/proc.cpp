@@ -1,6 +1,7 @@
 #include <cstring>
 
 #include "fs/vfs.hpp"
+#include "memory/heap.hpp"
 #include "pci/pci.hpp"
 #include "proc/process.hpp"
 #include "proc/programs.hpp"
@@ -11,7 +12,7 @@
 namespace {
 
 constexpr size_t kLineMax = 128;
-constexpr size_t kCaptureMax = 2048;
+constexpr size_t kCaptureMax = 64 * 1024;
 constexpr char kBinDir[] = "/bin/";
 
 bool HasSlash(const char* s) {
@@ -99,9 +100,15 @@ Status RunLine(const char* args, const PciDevice* grant, bool console, Output& o
   }
 
   // JSONでは出力が文書を壊さないよう、前景プロセスの出力は溜めてoutputに入れる
-  char output[kCaptureMax + 1];
+  char* output = nullptr;
+  if (out.json() && !background) {
+    output = static_cast<char*>(KMalloc(kCaptureMax));
+    if (output == nullptr) {
+      return Failure("out of memory", ErrorKind::kNoMemory);
+    }
+  }
   ProcessCapture capture{output, kCaptureMax, 0, false};
-  ProcessCapture* sink = out.json() && !background ? &capture : nullptr;
+  ProcessCapture* sink = output != nullptr ? &capture : nullptr;
 
   const char* error = nullptr;
   const int pid =
@@ -110,6 +117,7 @@ Status RunLine(const char* args, const PciDevice* grant, bool console, Output& o
                                argc, argv, background, nullptr, sink, &error,
                                grant, console);
   if (pid < 0) {
+    KFree(output);
     return Failure(error, pid == -EBUSY      ? ErrorKind::kBusy
                           : pid == -EACCES ? ErrorKind::kRefused
                                            : ErrorKind::kFailed);
@@ -129,6 +137,7 @@ Status RunLine(const char* args, const PciDevice* grant, bool console, Output& o
     out.StrChunk(output, capture.len);
     out.EndStr();
     out.Bool("truncated", capture.truncated);
+    KFree(output);
   }
   return Ok();
 }
