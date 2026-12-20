@@ -55,13 +55,6 @@ bool Probe() {
                g_desc.vendor, g_desc.product, ctrl, addr);
         continue;
       }
-      if (I2cHidSetPowerOn(ctrl, addr, g_desc) != I2cResult::kOk ||
-          I2cHidReset(ctrl, addr, g_desc) != I2cResult::kOk) {
-        printk("i2c-hid: %04x:%04x at ctrl %d addr 0x%02x init failed\n",
-               g_desc.vendor, g_desc.product, ctrl, addr);
-        continue;
-      }
-      SleepMs(kResetWaitMs);
       printk("i2c-hid: touchpad %04x:%04x at ctrl %d addr 0x%02x (mouse mode)\n",
              g_desc.vendor, g_desc.product, ctrl, addr);
       g_status.state = "active";
@@ -76,9 +69,13 @@ bool Probe() {
 }
 
 void TouchpadMain(void* /*arg*/) {
-  if (!Probe()) {
+  if (I2cHidSetPowerOn(g_status.ctrl, g_status.addr, g_desc) != I2cResult::kOk ||
+      I2cHidReset(g_status.ctrl, g_status.addr, g_desc) != I2cResult::kOk) {
+    g_status.state = "init failed";
+    printk("i2c-hid: touchpad init failed\n");
     return;
   }
+  SleepMs(kResetWaitMs);
   uint8_t buf[kI2cHidMaxInput];
   for (;;) {
     uint32_t len;
@@ -98,7 +95,9 @@ void TouchpadMain(void* /*arg*/) {
 }  // namespace
 
 void InitializeI2cTouchpad() {
-  TaskCreate("i2c-hid", TouchpadMain, nullptr);
+  if (Probe()) {
+    TaskCreate("i2c-hid", TouchpadMain, nullptr);
+  }
 }
 
 I2cTouchpadStatus I2cTouchpadGetStatus() {

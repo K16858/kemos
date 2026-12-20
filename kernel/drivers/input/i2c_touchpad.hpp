@@ -11,6 +11,6 @@ struct I2cTouchpadStatus {
   uint64_t read_errors;
 };
 
-// Probes in a task: nothing blocks the boot when no controller or device exists.
+// Bounded probe at boot; power-up and polling run in a task.
 void InitializeI2cTouchpad();
 I2cTouchpadStatus I2cTouchpadGetStatus();
