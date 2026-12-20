@@ -301,6 +301,7 @@ bool InitController(const PciDevice* dev, Controller* c) {
     printk("nvme: BAR0 is not memory\n");
     return false;
   }
+  PciClaim(*dev);
   PciEnableMemoryAndBusMaster(*dev);
   c->regs = static_cast<volatile uint8_t*>(MapMmio(bar.base, bar.size));
 

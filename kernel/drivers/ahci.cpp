@@ -342,6 +342,7 @@ bool InitController(const PciDevice& dev) {
     printk("ahci: ABAR is not memory\n");
     return false;
   }
+  PciClaim(dev);
   PciEnableMemoryAndBusMaster(dev);
   volatile uint8_t* regs =
       static_cast<volatile uint8_t*>(MapMmio(bar.base, bar.size));

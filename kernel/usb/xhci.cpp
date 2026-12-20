@@ -749,6 +749,7 @@ bool InitializeXhci() {
   if (pci == nullptr || pci->bars[0].type != PciBarType::kMemory) {
     return false;
   }
+  PciClaim(*pci);
   PciEnableMemoryAndBusMaster(*pci);
   void* mmio = MapMmio(pci->bars[0].base, pci->bars[0].size);
   if (mmio == nullptr) {

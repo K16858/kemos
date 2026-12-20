@@ -341,6 +341,7 @@ void InitializeE1000() {
     printk("e1000: cannot map BAR0\n");
     return;
   }
+  PciClaim(*dev);
   PciEnableMemoryAndBusMaster(*dev);
 
   if (!Reset()) {

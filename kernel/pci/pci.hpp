@@ -89,3 +89,12 @@ bool PciEnableMsi(const PciDevice& dev, uint8_t vector);
 // once per entry. Returns false if the device has no MSI-X capability, the
 // entry is out of range or the table cannot be mapped.
 bool PciEnableMsix(const PciDevice& dev, int entry, uint8_t vector);
+
+// Marks `dev` as owned by one driver. Returns false if it is already owned.
+bool PciClaim(const PciDevice& dev);
+void PciRelease(const PciDevice& dev);
+const PciDevice* PciFindDevice(uint16_t seg, uint8_t bus, uint8_t dev,
+                               uint8_t func);
+
+// Clears the MSI enable bit and the bus master bit.
+void PciDisableMsiAndBusMaster(const PciDevice& dev);

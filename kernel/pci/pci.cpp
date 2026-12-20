@@ -1,6 +1,7 @@
 #include "pci/pci.hpp"
 
 #include "acpi/acpi.hpp"
+#include "cpu/interrupt_guard.hpp"
 #include "interrupt/apic.hpp"
 #include "interrupt/asmfunc.h"
 #include "memory/paging.hpp"
@@ -51,6 +52,7 @@ volatile uint8_t* EcamPointer(uint16_t seg, uint8_t bus, uint8_t dev,
 PciDevice g_devices[kMaxPciDevices];
 int g_device_count = 0;
 bool g_table_full_reported = false;
+bool g_claimed[kMaxPciDevices];
 
 constexpr uint32_t kMsiAddressBase = 0xfee00000u;
 constexpr uint16_t kMsiControlEnable = 1u << 0;
@@ -321,6 +323,33 @@ int PciDeviceCount() { return g_device_count; }
 
 const PciDevice& PciDeviceAt(int index) { return g_devices[index]; }
 
+bool PciClaim(const PciDevice& dev) {
+  InterruptGuard guard;
+  bool& claimed = g_claimed[&dev - g_devices];
+  if (claimed) {
+    return false;
+  }
+  claimed = true;
+  return true;
+}
+
+void PciRelease(const PciDevice& dev) {
+  InterruptGuard guard;
+  g_claimed[&dev - g_devices] = false;
+}
+
+const PciDevice* PciFindDevice(uint16_t seg, uint8_t bus, uint8_t dev,
+                               uint8_t func) {
+  for (int i = 0; i < g_device_count; ++i) {
+    const PciDevice& d = g_devices[i];
+    if (d.segment == seg && d.bus == bus && d.device == dev &&
+        d.function == func) {
+      return &d;
+    }
+  }
+  return nullptr;
+}
+
 const PciDevice* PciFindByClass(uint8_t class_code, uint8_t subclass,
                                 int prog_if) {
   for (int i = 0; i < g_device_count; ++i) {
@@ -404,4 +433,11 @@ bool PciEnableMsix(const PciDevice& dev, int entry, uint8_t vector) {
              (control | kMsixControlEnable) & ~kMsixControlFunctionMask);
   DisableIntx(dev);
   return true;
+}
+
+void PciDisableMsiAndBusMaster(const PciDevice& dev) {
+  if (dev.msi_offset != 0) {
+    ClearControlBits(dev, dev.msi_offset + 2, kMsiControlEnable);
+  }
+  ClearControlBits(dev, kPciCommand, kPciCommandBusMaster);
 }

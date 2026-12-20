@@ -285,6 +285,7 @@ void InitializeRtl8168() {
     printk("rtl8168: cannot map BAR\n");
     return;
   }
+  PciClaim(*dev);
   PciEnableMemoryAndBusMaster(*dev);
   printk("rtl8168: found %02x:%02x.%x rev %02x bar %lx size %lx\n", dev->bus,
          dev->device, dev->function, dev->revision, bar->base, bar->size);
