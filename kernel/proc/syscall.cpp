@@ -8,6 +8,7 @@
 #include "fs/vfs.hpp"
 #include "proc/errno_map.hpp"
 #include "interrupt/timer.hpp"
+#include "memory/frame.hpp"
 #include "memory/memory.hpp"
 #include "memory/paging.hpp"
 #include "net/dns.hpp"
@@ -20,6 +21,7 @@
 #include "shell/shell.hpp"
 
 extern "C" void SyscallEntry();
+extern "C" void* memset(void*, int, size_t);
 
 namespace {
 
@@ -459,6 +461,45 @@ int64_t SysRead(Process* proc, uint64_t fd, uint64_t buf, uint64_t len) {
   return static_cast<int64_t>(n);
 }
 
+void ShrinkHeap(Process* proc, uint64_t top) {
+  while (proc->heap_top > top) {
+    proc->heap_top -= kPageSize;
+    uint64_t phys;
+    if (UserTranslate(proc->as, proc->heap_top, false, &phys)) {
+      UnmapUserPage(proc->as, proc->heap_top);
+      FreePage(phys);
+    }
+  }
+}
+
+int64_t SysBrk(Process* proc, uint64_t addr) {
+  if (addr == 0) {
+    return static_cast<int64_t>(proc->brk);
+  }
+  if (addr < kUserHeapBase || addr - kUserHeapBase > kUserHeapMax) {
+    return -ENOMEM;
+  }
+  const uint64_t top = (addr + kPageSize - 1) & ~(kPageSize - 1);
+  while (proc->heap_top < top) {
+    const uint64_t frame = AllocPage();
+    if (frame == 0) {
+      ShrinkHeap(proc, (proc->brk + kPageSize - 1) & ~(kPageSize - 1));
+      return -ENOMEM;
+    }
+    memset(PhysToVirt(frame), 0, kPageSize);
+    if (!MapUserPage(proc->as, proc->heap_top, frame,
+                     kPageWritable | kPageNoExecute)) {
+      FreePage(frame);
+      ShrinkHeap(proc, (proc->brk + kPageSize - 1) & ~(kPageSize - 1));
+      return -ENOMEM;
+    }
+    proc->heap_top += kPageSize;
+  }
+  ShrinkHeap(proc, top);
+  proc->brk = addr;
+  return static_cast<int64_t>(addr);
+}
+
 }  // namespace
 
 extern "C" void SyscallDispatch(SyscallFrame* frame) {
@@ -524,6 +565,9 @@ extern "C" void SyscallDispatch(SyscallFrame* frame) {
     case SYS_SVC_HEARTBEAT:
       ProcessHeartbeat();
       result = 0;
+      break;
+    case SYS_BRK:
+      result = SysBrk(proc, frame->rdi);
       break;
     default:
       result = UdrvSyscall(proc, frame->rax, frame->rdi, frame->rsi,

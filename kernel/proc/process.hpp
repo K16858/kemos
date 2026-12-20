@@ -14,6 +14,9 @@ constexpr int kMaxArgs = 16;
 constexpr int kMaxFds = 16;
 constexpr int kFirstFileFd = 3;
 constexpr int kExitKilled = 137;
+// ヒープは固定アドレスから伸び、上限はサイズで決まる
+constexpr uint64_t kUserHeapBase = 0x10000000ull;
+constexpr uint64_t kUserHeapMax = 64ull * 1024 * 1024;
 // ユーザ例外で死んだプロセスの終了コードは 128 + 例外ベクタ番号
 
 // 出力をコンソールへ出さず溜める先(--jsonでrunの出力を1つの文書に収めるため)
@@ -68,6 +71,9 @@ struct Process {
   AddressSpace* as;
   uint64_t entry;
   uint64_t user_rsp;
+  // ヒープ末尾(brk)と、マップ済みページの末尾(ページ境界)
+  uint64_t brk;
+  uint64_t heap_top;
   WaitQueue waiters;
 };
 

@@ -58,6 +58,8 @@ Process* AllocSlot() {
         fd.kind = FdKind::kFree;
       }
       p.as = nullptr;
+      p.brk = kUserHeapBase;
+      p.heap_top = kUserHeapBase;
       return &p;
     }
   }
