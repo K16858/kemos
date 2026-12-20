@@ -1,6 +1,7 @@
 #include <cstring>
 
 #include "drivers/e1000.hpp"
+#include "drivers/rtl8168.hpp"
 #include "interrupt/timer.hpp"
 #include "net/arp.hpp"
 #include "net/bytes.hpp"
@@ -420,6 +421,41 @@ Status CmdHttp(const char* args, Output& out) {
   return Ok();
 }
 
+Status CmdNicdiag(const char* args, Output& out) {
+  if (args[0] != '\0') {
+    return UsageError();
+  }
+  Rtl8168Diag d;
+  if (!Rtl8168GetDiag(&d)) {
+    return Failure("no RTL8168", ErrorKind::kNoDevice);
+  }
+  out.Hex("xid", d.xid);
+  out.Hex("cr", d.cr);
+  out.Hex("tcr", d.tcr);
+  out.Hex("rcr", d.rcr);
+  out.Hex("isr", d.isr);
+  out.Hex("phy_status", d.phy_status);
+  out.Hex("misc", d.misc);
+  out.Hex("mcu", d.mcu);
+  out.Uint("tx_owned", d.tx_owned);
+  out.Uint("rx_ipv4", d.rx_ipv4);
+  out.Uint("rx_arp", d.rx_arp);
+  out.Uint("rx_other", d.rx_other);
+  out.Bool("tally_ok", d.tally_ok);
+  out.Uint("tx_ok", d.tx_ok);
+  out.Uint("rx_ok", d.rx_ok);
+  out.Uint("tx_err", d.tx_err);
+  out.Uint("rx_err", d.rx_err);
+  out.Uint("rx_missed", d.rx_missed);
+  out.Uint("align_err", d.align_err);
+  out.Uint("rx_unicast", d.rx_unicast);
+  out.Uint("rx_broadcast", d.rx_broadcast);
+  out.Uint("rx_multicast", d.rx_multicast);
+  out.Uint("tx_aborted", d.tx_aborted);
+  out.Uint("tx_underrun", d.tx_underrun);
+  return Ok();
+}
+
 const Command kCommands[] = {
     {"ifconfig", "show network interfaces", "ifconfig", CmdIfconfig},
     {"dhcp", "obtain the IPv4 configuration with DHCP", "dhcp", CmdDhcp},
@@ -431,6 +467,8 @@ const Command kCommands[] = {
      "http http[s]://host[:port]/path", CmdHttp},
     {"arping", "resolve an IPv4 address with ARP", "arping <a.b.c.d>",
      CmdArping},
+    {"nicdiag", "show RTL8168 registers and tally counters", "nicdiag",
+     CmdNicdiag},
 };
 
 }  // namespace
