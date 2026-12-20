@@ -77,9 +77,7 @@ void PutInfo(Output& out, const SvcInfo& s) {
              s.function);
     out.Str("device", device);
   }
-  if (s.committed[0] != '\0') {
-    out.Str("committed", s.committed);
-  }
+  out.Str("committed", s.committed);
   if (s.trial[0] != '\0') {
     out.Str("trial", s.trial);
     out.Uint("watchdog_ms", s.watchdog_ms);

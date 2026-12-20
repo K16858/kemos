@@ -136,7 +136,7 @@ const char* Save() {
     }
     len += snprintk(g_state_buf + len, kStateMax - len, "%s %d %s %s\n", s.name,
                     s.enabled ? 1 : 0, device,
-                    s.committed[0] != '\0' ? s.committed : "-");
+                    s.committed);
   }
   const FsError e = VfsWriteFile(kStatePath, g_state_buf, len);
   return e == FsError::kOk ? nullptr : FsErrorMessage(e);
@@ -186,12 +186,10 @@ bool ParseLine(char* line) {
     s.device = dev;
     s.function = fn;
   }
-  if (strcmp(committed, "-") != 0) {
-    if (!ValidPath(committed)) {
-      return false;
-    }
-    snprintk(s.committed, sizeof(s.committed), "%s", committed);
+  if (!ValidPath(committed)) {
+    return false;
   }
+  snprintk(s.committed, sizeof(s.committed), "%s", committed);
   ++g_count;
   return true;
 }
@@ -263,10 +261,6 @@ void Reap(Service& s) {
 void TrialFailed(Service& s, const char* reason) {
   s.trial[0] = '\0';
   Record(s, "trial_fail", reason);
-  if (s.committed[0] == '\0') {
-    Record(s, "revert", "no committed version, stopped");
-    return;
-  }
   Record(s, "revert", s.committed);
   StartCommitted(s);
 }
@@ -347,7 +341,7 @@ void SvcInit() {
       printk("svc: cannot load state: %s\n", error);
     }
     for (size_t i = 0; i < g_count; ++i) {
-      if (g_services[i].enabled && g_services[i].committed[0] != '\0') {
+      if (g_services[i].enabled) {
         StartCommitted(g_services[i]);
       }
     }
@@ -486,9 +480,6 @@ SvcError SvcStart(const char* name) {
   }
   if (s->state != SvcState::kStopped) {
     return Fail("already running", ErrorKind::kBusy);
-  }
-  if (s->committed[0] == '\0') {
-    return Fail("no committed version");
   }
   const char* error = StartCommitted(*s);
   return error == nullptr ? Ok() : Fail(error);
