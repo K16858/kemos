@@ -38,6 +38,7 @@ constexpr uint8_t kPhyStatusLink = 1u << 1;
 constexpr uint32_t kTcrXidMask = 0x7cf00000;
 constexpr uint32_t kTcrIfg = 3u << 24;
 constexpr uint32_t kTcrMxdmaUnlimited = 7u << 8;
+constexpr uint32_t kTcrAutoFifo = 1u << 7;
 constexpr uint32_t kRcrAcceptPhys = 1u << 1;
 constexpr uint32_t kRcrAcceptBroadcast = 1u << 3;
 constexpr uint32_t kRcrRxFifoNoThresh = 7u << 13;
@@ -281,7 +282,8 @@ void InitializeRtl8168() {
           (Read16(kRegCpCmd) | kCpCmdPciDac) &
               ~(kCpCmdRxChkSum | kCpCmdRxVlan));
   Write8(kRegCr, kCrRe | kCrTe);
-  Write32(kRegTcr, kTcrIfg | kTcrMxdmaUnlimited);
+  // 8168E-VL and later chips transmit only with the automatic Tx FIFO enabled.
+  Write32(kRegTcr, kTcrIfg | kTcrMxdmaUnlimited | kTcrAutoFifo);
   Write32(kRegRcr, kRcrAcceptPhys | kRcrAcceptBroadcast |
                        kRcrRxFifoNoThresh | kRcrMxdmaUnlimited);
   Write8(kReg9346Cr, k9346Lock);
