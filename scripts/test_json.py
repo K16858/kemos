@@ -9,16 +9,18 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 from kemos import Crash, Kemos, KemosError
+import mock_claude
 from vm import MACHINES, StartError
 
 DUMMY_KEY = "sk-ant-dummy-not-a-real-key"
-DISK_CONFIG = ["anthropic_api_key=" + DUMMY_KEY, "ai_model=dummy-model",
-               "ai_max_tokens=64"]
+BASE_CONFIG = ["ai_model=dummy-model", "ai_max_tokens=64"]
+KEY_CONFIG = "anthropic_api_key=" + DUMMY_KEY
 ERROR_CODES = {"failed", "usage", "not_found", "io", "busy", "no_device",
                "timeout", "no_memory"}
 # commands the meta-check must not run, or runs with fixed arguments
@@ -60,6 +62,7 @@ CASES = [
     ("jsontest x", False),
     ("config", NEEDS_FS),
     ("config x", False),
+    ("ai", False),
     ("random", True),
     ("random 64", True),
     ("random 0", False),
@@ -335,6 +338,74 @@ def kill_checks(k, report, machine):
     report.run("output after capture ends", output_after_capture)
 
 
+def make_disk(path, config):
+    subprocess.run([sys.executable,
+                    os.path.join(ROOT, "scripts", "make_test_disk.py"), path]
+                   + ["--config=" + line for line in config],
+                   check=True, capture_output=True)
+
+
+def ai_checks(k, report, machine, mock):
+    def ai(prompt, want_ok, expect=None, error=None):
+        doc = k.call("ai " + prompt)
+        check_doc(doc, want_ok, expect)
+        if error is not None:
+            assert error in doc["error"], doc
+        return str(doc)
+
+    if machine != "q35-fs":
+        report.run("ai without config", lambda: ai("hello", False,
+                                                  error="/etc/kemos.conf"))
+        return
+
+    def happy():
+        out = ai("hello \"q\" \u00e9", True, {
+            "text": "Mock reply to: hello \"q\" \u00e9",
+            "stop_reason": "end_turn",
+            "usage": {"input_tokens": 11, "output_tokens": 7}})
+        path, headers, raw = mock.requests[-1]
+        assert path == "/v1/messages", path
+        assert headers["x-api-key"] == DUMMY_KEY
+        assert headers["anthropic-version"] == "2023-06-01"
+        return out
+    report.run("ai against mock", happy)
+    report.run("ai multi-block reply", lambda: ai(
+        "error:multi", True, {"text": "one two", "stop_reason": "max_tokens"}))
+    report.run("ai api error 529", lambda: ai(
+        "error:overloaded", False, error="overloaded_error: Overloaded"))
+    report.run("ai api error 401", lambda: ai(
+        "error:auth", False, error="authentication_error"))
+    report.run("ai invalid json reply", lambda: ai(
+        "error:badjson", False, error="invalid JSON"))
+    report.run("ai error without object", lambda: ai(
+        "error:noerror", False, error="HTTP 500"))
+    report.run("ai long prompt", lambda: ai("x" * 200, True))
+    check_doc(k.call("write /etc/kemos.conf # empty"), True)
+    report.run("ai missing ai_model", lambda: ai(
+        "hello", False, error="ai_model is not set"))
+    check_doc(k.call("write /etc/kemos.conf ai_model=m"), True)
+    report.run("ai missing ai_max_tokens", lambda: ai(
+        "hello", False, error="ai_max_tokens is not set"))
+
+
+def ai_config_boots(report, mock_url):
+    def boot(label, config, error):
+        def fn():
+            with tempfile.TemporaryDirectory() as tmp:
+                image = os.path.join(tmp, "disk.img")
+                make_disk(image, config)
+                with Kemos("q35-fs", image) as k:
+                    doc = k.call("ai hello")
+                    check_doc(doc, False)
+                    assert error in doc["error"], doc
+                    return doc["error"]
+        report.run(label, fn)
+    boot("ai TLS not available", BASE_CONFIG + [KEY_CONFIG],
+         "TLS not available")
+    boot("ai missing api key", BASE_CONFIG + ["ai_endpoint=" + mock_url],
+         "anthropic_api_key is not set")
+
+
 def stack_overflow_check(report):
     def overflow():
         with Kemos("pc") as k:
@@ -406,11 +477,11 @@ def main():
     tmp = tempfile.TemporaryDirectory()
     image = os.path.join(tmp.name, "disk.img")
     disk_image = None
+    mock = mock_claude.make_server(api_key=DUMMY_KEY)
+    mock_url = "http://10.0.2.2:%d" % mock.server_address[1]
+    threading.Thread(target=mock.serve_forever, daemon=True).start()
     if args.machine == "q35-fs":
-        subprocess.run([sys.executable,
-                        os.path.join(ROOT, "scripts", "make_test_disk.py"), image]
-                       + ["--config=" + line for line in DISK_CONFIG],
-                       check=True, capture_output=True)
+        make_disk(image, BASE_CONFIG + [KEY_CONFIG, "ai_endpoint=" + mock_url])
         disk_image = image
     try:
         with Kemos(args.machine, disk_image) as k:
@@ -420,11 +491,15 @@ def main():
                 report.run(cmd, case_runner(k, cmd,
                                             expected_ok(want, args.machine),
                                             expect))
+            ai_checks(k, report, args.machine, mock)
             meta_check(k, report)
             kill_checks(k, report, args.machine)
             protocol_checks(k, report, args.machine)
     except (StartError, KemosError) as e:
         sys.exit("error: %s" % e)
+    if args.machine == "q35-fs":
+        ai_config_boots(report, mock_url)
+    mock.shutdown()
     if args.machine == "pc":
         stack_overflow_check(report)
     if args.machine == "q35-fs":
