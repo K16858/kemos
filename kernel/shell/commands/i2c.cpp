@@ -1,4 +1,5 @@
 #include "drivers/i2c_dw.hpp"
+#include "drivers/input/hid_report.hpp"
 #include "interrupt/timer.hpp"
 #include "shell/command.hpp"
 
@@ -69,6 +70,85 @@ I2cResult ReadReg(int ctrl, uint8_t addr, uint16_t reg, uint8_t* buf,
   const uint8_t w[2] = {static_cast<uint8_t>(reg), static_cast<uint8_t>(reg >> 8)};
   uint32_t abrt;
   return I2cTransfer(ctrl, addr, w, 2, buf, len, &abrt);
+}
+
+const uint8_t kElanDesc[] = {
+    0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x85, 0x01, 0x09, 0x01, 0xa1, 0x00,
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x02, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01,
+    0x95, 0x02, 0x81, 0x02, 0x95, 0x06, 0x81, 0x03, 0x05, 0x01, 0x09, 0x30,
+    0x09, 0x31, 0x09, 0x38, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x03,
+    0x81, 0x06, 0x05, 0x0c, 0x0a, 0x38, 0x02, 0x95, 0x01, 0x81, 0x06, 0x75,
+    0x08, 0x95, 0x03, 0x81, 0x03, 0xc0, 0xc0, 0x06, 0x00, 0xff, 0x09, 0x01,
+    0xa1, 0x01, 0x85, 0x5d, 0x09, 0x01, 0x95, 0x1f, 0x75, 0x08, 0x81, 0x06,
+    0x85, 0x0d, 0x09, 0xc5, 0x15, 0x00, 0x26, 0xff, 0x00, 0x75, 0x08, 0x95,
+    0x04, 0xb1, 0x02, 0x85, 0x0c, 0x09, 0xc6, 0x96, 0x10, 0x04, 0x75, 0x08,
+    0xb1, 0x02, 0x85, 0x0b, 0x09, 0xc7, 0x95, 0x42, 0x75, 0x08, 0xb1, 0x02,
+    0xc0};
+const uint8_t kElanReport[] = {0x01, 0x00, 0xfb, 0xff, 0x00, 0x00, 0x00, 0x00};
+const uint8_t kElanButtons[] = {0x01, 0x03, 0x05, 0xf0, 0x01, 0x00, 0x00, 0x00};
+const uint8_t kKeyboardDesc[] = {0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, 0x05, 0x07,
+                                 0x19, 0xe0, 0x29, 0xe7, 0x15, 0x00, 0x25, 0x01,
+                                 0x75, 0x01, 0x95, 0x08, 0x81, 0x02, 0xc0};
+const uint8_t kTruncatedDesc[] = {0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x85};
+const uint8_t kUnbalancedDesc[] = {0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0xc0, 0xc0};
+const uint8_t kOpenDesc[] = {0x05, 0x01, 0x09, 0x02, 0xa1, 0x01};
+
+Status CmdHidParse(const char* args, Output& out) {
+  if (args[0] != '\0') {
+    return UsageError();
+  }
+  HidMouse m;
+  HidMouseSample s;
+  struct Case {
+    const char* name;
+    bool pass;
+  };
+  const HidParseResult elan = HidParseMouse(kElanDesc, sizeof(kElanDesc), &m);
+  const bool layout = elan == HidParseResult::kOk && m.report_id == 1 &&
+                      m.button_count == 2 && m.button_offset == 0 &&
+                      m.x.bit_offset == 8 && m.x.bit_size == 8 && m.x.is_signed &&
+                      m.y.bit_offset == 16 && m.wheel.bit_offset == 24;
+  const bool move = layout && HidDecodeMouse(m, kElanReport, sizeof(kElanReport), &s) &&
+                    s.dx == -5 && s.dy == -1 && s.wheel == 0 && s.buttons == 0;
+  const bool buttons =
+      layout && HidDecodeMouse(m, kElanButtons, sizeof(kElanButtons), &s) &&
+      s.dx == 5 && s.dy == -16 && s.wheel == 1 && s.buttons == 3;
+  const bool wrong_id = layout && !HidDecodeMouse(m, kElanReport + 1, 7, &s);
+  const bool short_report = layout && !HidDecodeMouse(m, kElanReport, 4, &s);
+  HidMouse tmp;
+  const Case cases[] = {
+      {"elan layout", layout},
+      {"elan move", move},
+      {"elan buttons", buttons},
+      {"wrong report id", wrong_id},
+      {"short report", short_report},
+      {"keyboard has no mouse",
+       HidParseMouse(kKeyboardDesc, sizeof(kKeyboardDesc), &tmp) ==
+           HidParseResult::kNoMouse},
+      {"empty descriptor", HidParseMouse(kKeyboardDesc, 0, &tmp) ==
+                               HidParseResult::kNoMouse},
+      {"truncated item", HidParseMouse(kTruncatedDesc, sizeof(kTruncatedDesc),
+                                       &tmp) == HidParseResult::kMalformed},
+      {"unbalanced end", HidParseMouse(kUnbalancedDesc, sizeof(kUnbalancedDesc),
+                                       &tmp) == HidParseResult::kMalformed},
+      {"unclosed collection",
+       HidParseMouse(kOpenDesc, sizeof(kOpenDesc), &tmp) ==
+           HidParseResult::kMalformed},
+  };
+  bool all = true;
+  out.BeginArray("cases");
+  for (const Case& c : cases) {
+    out.BeginObject();
+    out.Str("name", c.name);
+    out.Bool("pass", c.pass);
+    out.EndObject();
+    all = all && c.pass;
+  }
+  out.EndArray();
+  if (!all) {
+    return Failure("hid parser self test failed");
+  }
+  return Ok();
 }
 
 Status CmdI2cScan(const char* args, Output& out) {
@@ -262,6 +342,8 @@ const Command kCommands[] = {
      "i2cscan [ctrl]", CmdI2cScan},
     {"i2chid", "read HID-over-I2C descriptors and input reports",
      "i2chid <ctrl> <addr hex> [hidreg hex]", CmdI2cHid},
+    {"hidparse", "run the HID report descriptor parser self test", "hidparse",
+     CmdHidParse},
 };
 
 }  // namespace

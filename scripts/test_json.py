@@ -125,6 +125,8 @@ CASES = [
     ("i2chid x 2c", False),
     ("i2chid 0 2c", False),
     ("i2chid 0 2c 20 1", False),
+    ("hidparse", True),
+    ("hidparse x", False),
     ("mouse", True),
     ("mouse x", False),
     ("fbbench", True),
