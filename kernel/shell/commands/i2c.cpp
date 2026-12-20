@@ -1,13 +1,11 @@
 #include "drivers/i2c_dw.hpp"
 #include "drivers/input/hid_report.hpp"
+#include "drivers/input/i2c_hid.hpp"
 #include "interrupt/timer.hpp"
 #include "shell/command.hpp"
 
 namespace {
 
-constexpr uint32_t kHidDescLen = 30;
-constexpr uint32_t kMaxReport = 64;
-constexpr uint32_t kMaxReportDesc = 1024;
 constexpr int kMaxReports = 8;
 constexpr uint32_t kReportWaitMs = 3000;
 constexpr uint8_t kAddrFirst = 0x08;
@@ -59,17 +57,6 @@ void HexLine(char* dst, const uint8_t* data, uint32_t len) {
     dst[3 * i + 2] = ' ';
   }
   dst[len == 0 ? 0 : 3 * len - 1] = '\0';
-}
-
-uint16_t Le16(const uint8_t* p) {
-  return static_cast<uint16_t>(p[0] | (p[1] << 8));
-}
-
-I2cResult ReadReg(int ctrl, uint8_t addr, uint16_t reg, uint8_t* buf,
-                  uint32_t len) {
-  const uint8_t w[2] = {static_cast<uint8_t>(reg), static_cast<uint8_t>(reg >> 8)};
-  uint32_t abrt;
-  return I2cTransfer(ctrl, addr, w, 2, buf, len, &abrt);
 }
 
 const uint8_t kElanDesc[] = {
@@ -235,80 +222,62 @@ Status CmdI2cHid(const char* args, Output& out) {
     return Failure(I2cResultName(ir), ErrorKind::kNoDevice);
   }
 
-  static uint8_t desc[2][kHidDescLen];
-  static char line[3 * kMaxReportDesc];
-  const uint16_t regs[2] = {0x0020, 0x0001};
-  I2cResult dr[2];
-  int pick = -1;
+  static uint8_t raw[2][kI2cHidDescLen];
+  static char line[3 * kI2cHidMaxReportDesc];
+  I2cHidDesc d = {};
+  bool valid = false;
   out.BeginArray("descriptors");
-  for (int i = 0; i < 2; ++i) {
-    if (given && i == 1) {
-      break;
-    }
-    const uint16_t reg = given ? static_cast<uint16_t>(hidreg) : regs[i];
-    dr[i] = ReadReg(ctrl, addr, reg, desc[i], kHidDescLen);
+  for (int i = 0; i < (given ? 1 : 2); ++i) {
+    const uint16_t reg = given ? static_cast<uint16_t>(hidreg) : kI2cHidDescRegs[i];
+    const I2cResult r = I2cHidReadReg(ctrl, addr, reg, raw[i], kI2cHidDescLen);
     out.BeginObject();
     out.Hex("reg", reg);
-    out.Str("result", I2cResultName(dr[i]));
-    if (dr[i] == I2cResult::kOk) {
-      HexLine(line, desc[i], kHidDescLen);
+    out.Str("result", I2cResultName(r));
+    if (r == I2cResult::kOk) {
+      HexLine(line, raw[i], kI2cHidDescLen);
       out.Str("raw", line);
-      if (pick < 0 && Le16(desc[i]) == kHidDescLen) {
-        pick = i;
+      if (!valid) {
+        valid = I2cHidDecodeDesc(raw[i], &d);
       }
     }
     out.EndObject();
   }
   out.EndArray();
-  if (pick < 0) {
+  if (!valid) {
     out.Str("hid", "no valid HID descriptor");
     return Ok();
   }
 
-  const uint8_t* d = desc[pick];
-  const uint16_t cmd_reg = Le16(d + 16);
-  const uint16_t in_reg = Le16(d + 8);
-  uint32_t in_len = Le16(d + 10);
-  const uint32_t rd_len = Le16(d + 4);
   out.BeginObject("hid");
-  out.Hex("bcd_version", Le16(d + 2));
-  out.Uint("report_desc_len", rd_len);
-  out.Hex("report_desc_reg", Le16(d + 6));
-  out.Hex("input_reg", in_reg);
-  out.Uint("max_input_len", in_len);
-  out.Hex("output_reg", Le16(d + 12));
-  out.Uint("max_output_len", Le16(d + 14));
-  out.Hex("command_reg", cmd_reg);
-  out.Hex("data_reg", Le16(d + 18));
-  out.Hex("vendor", Le16(d + 20));
-  out.Hex("product", Le16(d + 22));
-  out.Hex("version", Le16(d + 24));
+  out.Hex("bcd_version", d.bcd_version);
+  out.Uint("report_desc_len", d.report_desc_len);
+  out.Hex("report_desc_reg", d.report_desc_reg);
+  out.Hex("input_reg", d.input_reg);
+  out.Uint("max_input_len", d.max_input_len);
+  out.Hex("output_reg", d.output_reg);
+  out.Uint("max_output_len", d.max_output_len);
+  out.Hex("command_reg", d.command_reg);
+  out.Hex("data_reg", d.data_reg);
+  out.Hex("vendor", d.vendor);
+  out.Hex("product", d.product);
+  out.Hex("version", d.version);
   out.EndObject();
 
-  if (rd_len > 0 && rd_len <= kMaxReportDesc) {
-    static uint8_t rd[kMaxReportDesc];
-    const I2cResult r = ReadReg(ctrl, addr, Le16(d + 6), rd, rd_len);
+  if (d.report_desc_len > 0 && d.report_desc_len <= kI2cHidMaxReportDesc) {
+    static uint8_t rd[kI2cHidMaxReportDesc];
+    const I2cResult r =
+        I2cHidReadReg(ctrl, addr, d.report_desc_reg, rd, d.report_desc_len);
     out.Str("report_desc_result", I2cResultName(r));
     if (r == I2cResult::kOk) {
-      HexLine(line, rd, rd_len);
+      HexLine(line, rd, d.report_desc_len);
       out.Str("report_desc", line);
     }
   }
 
-  uint32_t abrt;
-  const uint8_t power_on[4] = {static_cast<uint8_t>(cmd_reg),
-                               static_cast<uint8_t>(cmd_reg >> 8), 0x00, 0x08};
-  const uint8_t reset[4] = {static_cast<uint8_t>(cmd_reg),
-                            static_cast<uint8_t>(cmd_reg >> 8), 0x00, 0x01};
-  out.Str("set_power",
-          I2cResultName(I2cTransfer(ctrl, addr, power_on, 4, nullptr, 0, &abrt)));
-  out.Str("reset",
-          I2cResultName(I2cTransfer(ctrl, addr, reset, 4, nullptr, 0, &abrt)));
+  out.Str("set_power", I2cResultName(I2cHidSetPowerOn(ctrl, addr, d)));
+  out.Str("reset", I2cResultName(I2cHidReset(ctrl, addr, d)));
   SleepMs(100);
 
-  if (in_len > kMaxReport) {
-    in_len = kMaxReport;
-  }
   uint32_t empty = 0;
   uint32_t errors = 0;
   int shown = 0;
@@ -316,15 +285,16 @@ Status CmdI2cHid(const char* args, Output& out) {
   const uint64_t end = TimerGetTicks() + kReportWaitMs * TimerFrequency() / 1000;
   out.BeginArray("reports");
   while (TimerGetTicks() < end && shown < kMaxReports) {
-    uint8_t buf[kMaxReport];
-    const I2cResult r = I2cTransfer(ctrl, addr, nullptr, 0, buf, in_len, &abrt);
+    uint8_t buf[kI2cHidMaxInput];
+    uint32_t len;
+    const I2cResult r = I2cHidReadInput(ctrl, addr, d, buf, &len);
     if (r != I2cResult::kOk) {
       ++errors;
       last = r;
-    } else if (Le16(buf) <= 2) {
+    } else if (len == 0) {
       ++empty;
     } else {
-      HexLine(line, buf, Le16(buf) < in_len ? Le16(buf) : in_len);
+      HexLine(line, buf, len);
       out.Str(nullptr, line);
       ++shown;
     }
