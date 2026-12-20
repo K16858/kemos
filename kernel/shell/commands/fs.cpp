@@ -111,10 +111,18 @@ Status CmdCat(const char* args, Output& out) {
   const uint32_t limit = out.json() ? kJsonCatMax : 0xffffffffu;
   uint32_t total = 0;
   bool truncated = false;
-  out.BeginStr("content");
-  while (e == FsError::kOk) {
+  bool started = false;
+  for (;;) {
     uint32_t done;
     e = VfsRead(fd, buf, kCatChunk, &done);
+    if (!started) {
+      if (e != FsError::kOk) {
+        VfsClose(fd);
+        return Fail(e);
+      }
+      out.BeginStr("content");
+      started = true;
+    }
     if (e != FsError::kOk || done == 0) {
       break;
     }
