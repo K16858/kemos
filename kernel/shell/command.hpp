@@ -59,6 +59,7 @@ extern const CommandTable kRandomCommands;
 extern const CommandTable kJsonCommands;
 extern const CommandTable kConfigCommands;
 extern const CommandTable kAiCommands;
+extern const CommandTable kSvcCommands;
 
 size_t CommandCount();
 const Command& CommandAt(size_t index);

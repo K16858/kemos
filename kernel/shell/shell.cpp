@@ -42,6 +42,7 @@ const Group kGroups[] = {
     {"test", &kJsonCommands},
     {"config", &kConfigCommands},
     {"ai", &kAiCommands},
+    {"service", &kSvcCommands},
 };
 
 char* SplitLine(char* line, char* cmd, size_t cmd_max) {
