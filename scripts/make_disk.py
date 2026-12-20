@@ -2,7 +2,8 @@
 """Builds a reproducible test disk image with one FAT32 partition.
 
 usage: make_disk.py IMAGE [--size-mib N] [--mbr] [--bin-dir DIR]
-                         [--file DEST=SRC ...] [--config KEY=VALUE ...]
+                         [--file DEST=SRC ...] [--sdk TAR]
+                         [--config KEY=VALUE ...]
 
 The image has a protective MBR + GPT (primary and backup) by default, or a
 plain MBR with --mbr. The single partition starts at LBA 2048 and is formatted
@@ -12,6 +13,8 @@ partition (dd bs=512 skip=2048 count=SECTORS) and running fsck.fat -n on it.
 --file DEST=SRC stores a host file at a root or nested path, for example
 kernel.elf or EFI/BOOT/BOOTX64.EFI.
 
+--sdk TAR (from make_sdk.py) unpacks the on-device toolchain files.
+
 Every *.elf in --bin-dir (default user/build) is stored as /bin/<name without
 .elf>. There is no mtools here, so the FAT32 structures are written directly:
 all names get long-name entries and a fixed timestamp keeps the image
@@ -20,6 +23,7 @@ reproducible.
 import glob
 import os
 import argparse
+import tarfile
 import struct
 import subprocess
 import zlib
@@ -249,6 +253,8 @@ def main():
     ap.add_argument("--mbr", action="store_true", help="plain MBR instead of GPT")
     ap.add_argument("--file", action="append", default=[], metavar="DEST=SRC",
                     help="store the host file SRC at DEST (slash-separated path)")
+    ap.add_argument("--sdk", metavar="TAR",
+                    help="unpack this make_sdk.py archive into the volume")
     ap.add_argument("--config", action="append", default=[], metavar="KEY=VALUE",
                     help="write /etc/kemos.conf with these lines (test values "
                          "only, never a real key)")
@@ -271,6 +277,11 @@ def main():
             dest, src = item.split("=", 1)
             with open(src, "rb") as g:
                 files[dest] = g.read()
+        if args.sdk:
+            with tarfile.open(args.sdk) as tar:
+                for member in tar:
+                    if member.isfile():
+                        files[member.name] = tar.extractfile(member).read()
         if args.config:
             files["etc/kemos.conf"] = "".join(l + "\n" for l in args.config).encode()
         populate(f, FIRST_LBA * SECTOR, files)
