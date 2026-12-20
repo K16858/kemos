@@ -85,34 +85,54 @@ void DevicePollMain(void* /*arg*/) {
   printk("Hello, KEMOS!\n");
   SetupInterrupt(&console);
 
+  printk("boot: acpi\n");
   InitializeAcpi(g_boot_info.acpi_rsdp);
+  printk("boot: pci\n");
   InitializePci();
 
+  printk("boot: apic\n");
   DisablePIC();
   if (!InitializeLocalApic()) {
     printk("local APIC init failed\n");
   }
+  printk("boot: ioapic\n");
   if (!InitializeIoApic()) {
     printk("IO APIC init failed\n");
   }
+  printk("boot: scheduler\n");
   InitializeScheduler();
+  printk("boot: syscall\n");
   SyscallInit();
+  printk("boot: keyboard\n");
   InitializeKeyboard();
+  printk("boot: serial\n");
   SerialEnableRx();
+  printk("boot: mouse\n");
   InitializeMouse(static_cast<int>(frame_buffer_config.horizontal_resolution),
                   static_cast<int>(frame_buffer_config.vertical_resolution));
+  printk("boot: timer\n");
   InitializeTimer();
+  printk("boot: net\n");
   InitializeNet();
+  printk("boot: e1000\n");
   InitializeE1000();
+  printk("boot: clock\n");
   InitializeWallClock();
+  printk("boot: random\n");
   InitializeRandom();
   SetTimerConsole(&console);
   SetKeyListener(ReadLinePushChar);
+  printk("boot: sti\n");
   __asm__("sti");
+  printk("boot: xhci\n");
   InitializeXhci();
+  printk("boot: nvme\n");
   InitializeNvme();
+  printk("boot: partitions\n");
   InitializePartitions();
+  printk("boot: vfs\n");
   InitializeVfs();
+  printk("boot: shell\n");
   InitializeShell(&console);
 
   TaskCreate("devpoll", DevicePollMain, nullptr);
