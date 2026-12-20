@@ -219,6 +219,11 @@ CASES = [
     ("run shellrun cp /etc/kemos.conf /leak.txt", RUN_FS, {"output": "\"code\":\"refused\""}),
     ("run shellrun write /etc/KEMOS.CONF a", RUN_FS, {"output": "\"code\":\"refused\""}),
     ("run shellrun dread sda", True, {"output": "\"code\":\"refused\""}),
+    ("run shellrun write /bin/hello x", RUN_FS, {"output": "\"code\":\"refused\""}),
+    ("run shellrun write /BIN/../bin/new x", RUN_FS, {"output": "\"code\":\"refused\""}),
+    ("run shellrun rm /kernel.elf", RUN_FS, {"output": "\"code\":\"refused\""}),
+    ("run shellrun mkdir /lib/x", RUN_FS, {"output": "\"code\":\"refused\""}),
+    ("run writefile /efi/boot/x.efi x", RUN_FS, {"exit_code": 1}),
     ("run launch /bin/cat /etc/kemos.conf", RUN_FS, {"output": "permission denied"}),
     ("run cfgtest /bin/hello /etc/kemos.conf /ETC/KEMOS.CONF /etc/../etc/kemos.conf //etc/./kemos.conf",
      RUN_FS, {"exit_code": 0, "output": "open /bin/hello: opened\nopen /etc/kemos.conf: failed\n"
