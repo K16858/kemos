@@ -3,6 +3,7 @@
 #include "interrupt/timer.hpp"
 #include "memory/paging.hpp"
 #include "pci/pci.hpp"
+#include "task/task.hpp"
 
 namespace {
 
@@ -69,6 +70,7 @@ struct Controller {
 
 Controller g_ctrl[kMaxControllers];
 int g_count = 0;
+Mutex g_mutex;
 bool g_scanned = false;
 
 uint32_t Read(const Controller& c, uint32_t off) {
@@ -208,11 +210,13 @@ const char* I2cResultName(I2cResult r) {
 }
 
 int I2cControllerCount() {
+  MutexLock lock(g_mutex);
   Scan();
   return g_count;
 }
 
 I2cResult I2cGetInfo(int ctrl, I2cInfo* info) {
+  MutexLock lock(g_mutex);
   I2cResult result;
   Controller* c = Open(ctrl, &result);
   if (result == I2cResult::kNoController) {
@@ -239,6 +243,7 @@ I2cResult I2cGetInfo(int ctrl, I2cInfo* info) {
 I2cResult I2cTransfer(int ctrl, uint8_t addr, const uint8_t* wbuf,
                       uint32_t wlen, uint8_t* rbuf, uint32_t rlen,
                       uint32_t* abort_src) {
+  MutexLock lock(g_mutex);
   I2cResult result;
   Controller* c = Open(ctrl, &result);
   if (c == nullptr) {
