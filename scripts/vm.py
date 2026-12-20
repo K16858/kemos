@@ -55,9 +55,11 @@ def qemu_args(machine, tmp, esp_drive, disk_image=None):
 class Vm:
     """Context manager; `sock` is the connected COM1 socket."""
 
-    def __init__(self, machine="pc", disk_image=None, qemu_arg=()):
+    def __init__(self, machine="pc", disk_image=None, qemu_arg=(),
+                 boot_image=None):
         self.machine = machine
         self.disk_image = disk_image
+        self.boot_image = boot_image
         self.qemu_arg = list(qemu_arg)
         self.tmp = None
         self.qemu = None
@@ -76,16 +78,17 @@ class Vm:
         tmp = self.tmp
         empty = os.path.join(tmp, "empty")
         os.makedirs(empty)
-        esp = os.path.join(tmp, "esp.img")
-        subprocess.run([sys.executable,
-                        os.path.join(ROOT, "scripts", "make_disk.py"), esp,
-                        "--size-mib", "48", "--bin-dir", empty,
-                        "--file", "EFI/BOOT/BOOTX64.EFI="
-                        + os.path.join(ROOT, "Loader.efi"),
-                        "--file", "kernel.elf="
-                        + os.path.join(ROOT, "kernel.elf")],
-                       check=True, stderr=subprocess.DEVNULL,
-                       stdout=subprocess.DEVNULL)
+        esp = self.boot_image or os.path.join(tmp, "esp.img")
+        if not self.boot_image:
+            subprocess.run([sys.executable,
+                            os.path.join(ROOT, "scripts", "make_disk.py"), esp,
+                            "--size-mib", "48", "--bin-dir", empty,
+                            "--file", "EFI/BOOT/BOOTX64.EFI="
+                            + os.path.join(ROOT, "Loader.efi"),
+                            "--file", "kernel.elf="
+                            + os.path.join(ROOT, "kernel.elf")],
+                           check=True, stderr=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL)
         shutil.copy(os.path.join(ROOT, "scripts", "OVMF_VARS.fd"), tmp)
         sock_path = os.path.join(tmp, "serial.sock")
         esp_drive = "file=%s,format=raw" % esp

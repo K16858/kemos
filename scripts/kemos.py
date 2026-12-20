@@ -56,12 +56,13 @@ class VmDied(KemosError):
 
 
 class Kemos:
-    def __init__(self, machine="pc", disk_image=None, qemu_arg=(), timeout=30):
+    def __init__(self, machine="pc", disk_image=None, qemu_arg=(), timeout=30,
+                 boot_image=None):
         self.timeout = timeout
         self.events = []
         self.responses = []
         self.stray = bytearray()
-        self._vm = Vm(machine, disk_image, qemu_arg)
+        self._vm = Vm(machine, disk_image, qemu_arg, boot_image)
         self._buf = bytearray()
         self._next_id = 1
 
