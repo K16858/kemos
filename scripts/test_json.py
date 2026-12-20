@@ -181,6 +181,10 @@ CASES = [
     ("mouse x", False),
     ("fbbench", True),
     ("fbbench x", False),
+    ("screen", True),
+    ("screen x", False),
+    ("rawkeys", False),
+    ("rawkeys 41", False),
     ("lsblk", True),
     ("dread nvme0n1 0", NEEDS_NVME),
     ("dread nvme0n1 0 2", NEEDS_NVME),
@@ -394,6 +398,154 @@ def kill_and_wait(k, pid):
     while pid in task_ids(k):
         assert time.time() < deadline, "task %d did not exit after kill" % pid
         time.sleep(0.05)
+
+
+def screen_rows(k):
+    doc = k.call("screen")
+    check_doc(doc, True)
+    return doc
+
+
+def wait_screen(k, want, what):
+    deadline = time.time() + 30
+    while True:
+        doc = screen_rows(k)
+        if want(doc):
+            return doc
+        assert time.time() < deadline, "screen never showed %s: %s" % (
+            what, doc["rows"])
+        time.sleep(0.1)
+
+
+def send_keys(k, data):
+    check_doc(k.call("rawkeys " + data.encode("latin1").hex()), True)
+
+
+def raw_released(k):
+    doc = k.call("rawkeys 41")
+    check_doc(doc, False)
+    assert doc["code"] == "busy", doc
+    assert screen_rows(k)["cursor_enabled"], "terminal state not restored"
+
+
+def term_checks(k, report):
+    def raw_roundtrip():
+        pid = k.call("run -b termtest")["pid"]
+        doc = wait_screen(k, lambda d: d["rows"][2] == "    size 80x25",
+                          "termtest output")
+        assert doc["rows"][4] == "rev!", doc["rows"][:6]
+        assert not doc["cursor_enabled"], "cursor not hidden"
+        assert (doc["cursor_row"], doc["cursor_column"]) == (4, 4), doc
+        send_keys(k, "\x1b[A")
+        wait_screen(k, lambda d: any(r == "got 3: 1b 5b 41" for r in d["rows"]),
+                    "raw escape sequence")
+        deadline = time.time() + 3
+        while pid in task_ids(k):
+            assert time.time() < deadline, "termtest did not exit"
+            time.sleep(0.05)
+        raw_released(k)
+        return "VT100 output and raw input work; raw mode released on exit"
+    report.run("terminal raw mode", raw_roundtrip)
+
+    def raw_killed():
+        pid = k.call("run -b termtest")["pid"]
+        wait_screen(k, lambda d: not d["cursor_enabled"], "hidden cursor")
+        kill_and_wait(k, pid)
+        raw_released(k)
+        return "raw mode and cursor restored when killed"
+    report.run("terminal raw killed", raw_killed)
+
+
+EDIT_BIG_LINES = 40000
+EDIT_BIG_SIZE = sum(len("line %d\n" % i) for i in range(1, EDIT_BIG_LINES + 1))
+CTRL_L = "\x0c"
+
+
+def edit_checks(k, report):
+    # The screen command's own output lands on the console, so ask edit to
+    # redraw (Ctrl+L) before every look at the screen.
+    def settle(want, what):
+        deadline = time.time() + 60
+        while True:
+            send_keys(k, CTRL_L)
+            time.sleep(0.3)
+            doc = screen_rows(k)
+            if want(doc):
+                return doc
+            assert time.time() < deadline, "screen never showed %s: %s" % (
+                what, doc["rows"])
+
+    def start(path):
+        pid = k.call("run -b edit " + path)["pid"]
+        deadline = time.time() + 60
+        while k.call("rawkeys " + CTRL_L.encode().hex())["ok"] is False:
+            assert time.time() < deadline, "edit never entered raw mode"
+            time.sleep(0.2)
+        settle(lambda d: d["rows"][23].startswith(" " + path), "status line")
+        return pid
+
+    def wait_exit(pid):
+        deadline = time.time() + 10
+        while pid in task_ids(k):
+            assert time.time() < deadline, "edit did not exit"
+            time.sleep(0.05)
+        raw_released(k)
+
+    def cat(path):
+        doc = k.call("cat " + path)
+        check_doc(doc, True)
+        return doc["content"]
+
+    def status(text):
+        return lambda d: text in d["rows"][23]
+
+    def basic():
+        pid = start("/jt_edit.txt")
+        for keys, want in (
+                ("hello\rworld\x1b[D\x1b[Dxx\x13", "Ln 2/2 Col 6"),
+                ("\x1b[A\x1b[H\x06wor\r", "Ln 2/2 Col 1"),
+                ("\x1b[3~\x1b[F\x1b[A\x1b[B\x1b[B\t\x7f\x13", "Ln 2/2"),
+                ("\x07\x31\r", "Ln 1/2 Col 1")):
+            send_keys(k, keys)
+            settle(status(want), "edit result for %r" % keys)
+        send_keys(k, "\x11")
+        wait_exit(pid)
+        assert cat("/jt_edit.txt") == "hello\norxxld", cat("/jt_edit.txt")
+        return "insert, delete, arrows, find, goto, save, quit"
+    report.run("edit basic", basic)
+
+    def modified_quit():
+        pid = start("/jt_edit.txt")
+        send_keys(k, "Z")
+        settle(status("[modified]"), "modified flag")
+        send_keys(k, "\x11")
+        wait_screen(k, lambda d: "Ctrl+Q again" in d["rows"][24], "quit prompt")
+        assert pid in task_ids(k), "edit quit without confirmation"
+        send_keys(k, "\x11")
+        wait_exit(pid)
+        assert cat("/jt_edit.txt") == "hello\norxxld"
+        return "quit asks for confirmation and discards unsaved changes"
+    report.run("edit modified quit", modified_quit)
+
+    def large():
+        pid = start("/edit_big.txt")
+        settle(lambda d: d["rows"][0] == "line 1" and
+               "Ln 1/%d" % (EDIT_BIG_LINES + 1) in d["rows"][23],
+               "large file loaded")
+        send_keys(k, "\x07%d\r" % EDIT_BIG_LINES)
+        settle(lambda d: "Ln %d/" % EDIT_BIG_LINES in d["rows"][23] and
+               any(r == "line %d" % EDIT_BIG_LINES for r in d["rows"]),
+               "goto last line")
+        send_keys(k, "\x1b[FX\x13")
+        settle(lambda d: "bytes written" in d["rows"][24], "saved")
+        send_keys(k, "\x11")
+        wait_exit(pid)
+        doc = k.call("ls /")
+        size = [e["size"] for e in doc["entries"]
+                if e["name"].lower() == "edit_big.txt"]
+        assert size == [EDIT_BIG_SIZE + 1], size
+        return "%d byte file edited and saved" % EDIT_BIG_SIZE
+    report.run("edit large file", large)
 
 
 def sse_check(k, report):
@@ -1866,6 +2018,10 @@ def main():
         install_checks(report)
         sys.exit(1 if report.failed else 0)
     if args.machine == "q35-fs":
+        big = os.path.join(tmp.name, "edit_big.txt")
+        with open(big, "w") as f:
+            f.writelines("line %d\n" % i for i in range(1, EDIT_BIG_LINES + 1))
+        mocks.files.append(("edit_big.txt", big))
         make_disk(image, agent_conf("claude", mocks.port("claude")), mocks.files)
         disk_image = image
     try:
@@ -1893,6 +2049,9 @@ def main():
             leak_checks(k, report)
             meta_check(k, report)
             sse_check(k, report)
+            term_checks(k, report)
+            if args.machine == "q35-fs":
+                edit_checks(k, report)
             kill_checks(k, report, args.machine)
             udrv_checks(k, report, args.machine)
             svc_checks(k, report, args.machine)
