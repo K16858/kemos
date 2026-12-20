@@ -19,6 +19,7 @@ constexpr size_t kHeadersMax = 512;
 constexpr size_t kBodyMax = 2304;
 constexpr size_t kResponseMax = 24576;
 constexpr size_t kArenaMax = 32768;
+constexpr uint32_t kRecvTimeoutMs = 120000;
 constexpr uint32_t kMaxTokensLimit = 8192;
 constexpr char kPath[] = "/v1/messages";
 
@@ -251,7 +252,7 @@ bool Run(Session& s, const char* prompt, ClaudeReply& reply) {
   const char* err =
       HttpRequestTcp(ip, "POST", host, port, kPath, s.headers,
                      reinterpret_cast<const uint8_t*>(s.body), strlen(s.body),
-                     resp);
+                     kRecvTimeoutMs, resp);
   if (err != nullptr) {
     return Fail(reply, "request failed: %s", err);
   }

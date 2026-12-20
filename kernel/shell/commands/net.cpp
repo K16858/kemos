@@ -406,7 +406,7 @@ Status CmdHttp(const char* args, Output& out) {
   resp.on_body = CrcUpdate;
   resp.on_body_ctx = &crc;
   const char* err = HttpRequestTcp(ip, "GET", host, static_cast<uint16_t>(port),
-                                   path, "", nullptr, 0, resp);
+                                   path, "", nullptr, 0, kHttpRecvTimeoutMs, resp);
   if (err != nullptr) {
     return Failure(err);
   }

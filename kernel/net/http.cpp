@@ -5,11 +5,11 @@
 namespace {
 
 constexpr uint32_t kConnectTimeoutMs = 5000;
-constexpr uint32_t kRecvTimeoutMs = 10000;
 constexpr size_t kLineMax = 256;
 
 struct Reader {
   const HttpTransport* transport;
+  uint32_t timeout_ms;
   uint8_t buf[1460];
   size_t pos;
   size_t len;
@@ -18,7 +18,7 @@ struct Reader {
 
 bool Fill(Reader& r) {
   const int n = r.transport->recv(r.transport->ctx, r.buf, sizeof(r.buf),
-                                  kRecvTimeoutMs);
+                                  r.timeout_ms);
   if (n < 0) {
     r.error = "receive failed";
     return false;
@@ -191,7 +191,8 @@ bool Equals(const char* a, const char* b) {
 const char* HttpRequest(const HttpTransport& t, const char* method,
                         const char* host, uint16_t port, const char* path,
                         const char* headers, const uint8_t* body,
-                        size_t body_len, HttpResponse& resp) {
+                        size_t body_len, uint32_t recv_timeout_ms,
+                        HttpResponse& resp) {
   resp.status = 0;
   resp.body_total = 0;
   resp.headers[0] = '\0';
@@ -211,7 +212,7 @@ const char* HttpRequest(const HttpTransport& t, const char* method,
   tail[n] = '\0';
 
   char port_text[8] = "";
-  if (port != 80) {
+  if (port != t.default_port) {
     port_text[0] = ':';
     port_text[1 + AppendUint(port_text + 1, port)] = '\0';
   }
@@ -228,6 +229,7 @@ const char* HttpRequest(const HttpTransport& t, const char* method,
 
   Reader r;
   r.transport = &t;
+  r.timeout_ms = recv_timeout_ms;
   r.pos = r.len = 0;
   r.error = "connection closed before response";
   char line[kLineMax];
@@ -308,14 +310,15 @@ int TcpRecvCb(void* ctx, uint8_t* buf, size_t max, uint32_t timeout_ms) {
 const char* HttpRequestTcp(const uint8_t ip[4], const char* method,
                            const char* host, uint16_t port, const char* path,
                            const char* headers, const uint8_t* body,
-                           size_t body_len, HttpResponse& response) {
+                           size_t body_len, uint32_t recv_timeout_ms,
+                           HttpResponse& response) {
   int handle = TcpConnect(ip, port, kConnectTimeoutMs);
   if (handle < 0) {
     return TcpErrorName(handle);
   }
-  const HttpTransport transport = {TcpSendCb, TcpRecvCb, &handle};
+  const HttpTransport transport = {TcpSendCb, TcpRecvCb, &handle, 80};
   const char* error = HttpRequest(transport, method, host, port, path, headers,
-                                  body, body_len, response);
+                                  body, body_len, recv_timeout_ms, response);
   TcpClose(handle);
   return error;
 }
