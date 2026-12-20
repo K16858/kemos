@@ -29,6 +29,13 @@ struct ProcessResult {
   bool faulted;
 };
 
+struct ProcessStatus {
+  bool exited;
+  int exit_code;
+  bool faulted;
+  uint64_t heartbeat_tick;
+};
+
 struct TlsStream;
 
 enum class FdKind : uint8_t { kFree, kFile, kTcp, kTls };
@@ -52,6 +59,8 @@ struct Process {
   int exit_code;
   bool faulted;
   ProcessCapture* capture;
+  // 最後にSYS_SVC_HEARTBEATを呼んだ時刻(起動時もここに記録する)
+  uint64_t heartbeat_tick;
   // 割り当てられたPCIデバイスの状態。無ければnullptr
   UserDriver* drv;
   // ユーザfd(3以降)の実体
@@ -75,6 +84,10 @@ int ProcessSpawnFile(const char* path, int argc, const char* const* argv,
 // captureを指す全プロセスから外す。以後の出力はコンソールへ出る
 void ProcessDetachCapture(const ProcessCapture* capture);
 bool ProcessWait(uint32_t pid, ProcessResult* result);
+// 待たずに状態を見る。detachedや未知のpidはfalse
+bool ProcessPoll(uint32_t pid, ProcessStatus* status);
+// 実行中のプロセスの生存を記録する
+void ProcessHeartbeat();
 // 実行中のプロセス(ユーザタスク)。カーネルタスクならnullptr
 Process* ProcessCurrent();
 [[noreturn]] void ProcessExit(int exit_code);

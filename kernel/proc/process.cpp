@@ -4,6 +4,7 @@
 #include "cpu/segment.hpp"
 #include "fs/vfs.hpp"
 #include "interrupt/asmfunc.h"
+#include "interrupt/timer.hpp"
 #include "memory/frame.hpp"
 #include "memory/heap.hpp"
 #include "memory/memory.hpp"
@@ -51,6 +52,7 @@ Process* AllocSlot() {
       p.exit_code = 0;
       p.faulted = false;
       p.capture = nullptr;
+      p.heartbeat_tick = 0;
       p.drv = nullptr;
       for (FdEntry& fd : p.fds) {
         fd.kind = FdKind::kFree;
@@ -210,6 +212,7 @@ int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
   p->detached = detached;
 
   InterruptGuard guard;
+  p->heartbeat_tick = TimerGetTicks();
   p->parent = parent;
   p->capture = parent != nullptr ? parent->capture : capture;
   Task* task = TaskCreateInSpace(name, ProcessMain, p, p->as->pml4_phys, p);
@@ -284,6 +287,22 @@ bool ProcessWait(uint32_t pid, ProcessResult* result) {
   result->faulted = p->faulted;
   p->in_use = false;
   return true;
+}
+
+bool ProcessPoll(uint32_t pid, ProcessStatus* status) {
+  InterruptGuard guard;
+  for (const Process& p : g_processes) {
+    if (p.in_use && !p.detached && p.pid == pid) {
+      *status = {p.exited, p.exit_code, p.faulted, p.heartbeat_tick};
+      return true;
+    }
+  }
+  return false;
+}
+
+void ProcessHeartbeat() {
+  InterruptGuard guard;
+  ProcessCurrent()->heartbeat_tick = TimerGetTicks();
 }
 
 Process* ProcessCurrent() {

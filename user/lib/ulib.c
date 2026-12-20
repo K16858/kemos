@@ -68,6 +68,8 @@ long tls_connect(unsigned long ip, unsigned port, const char* host,
                   (long)timeout_ms);
 }
 
+long svc_heartbeat(void) { return syscall3(SYS_SVC_HEARTBEAT, 0, 0, 0); }
+
 const char* strerror(long err) {
   switch (err < 0 ? -err : err) {
     case 0:

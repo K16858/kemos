@@ -45,6 +45,8 @@ long tcp_connect(unsigned long ip, unsigned port, unsigned long timeout_ms);
 long tls_connect(unsigned long ip, unsigned port, const char* host,
                  unsigned long timeout_ms);
 
+long svc_heartbeat(void);
+
 const char* strerror(long err);
 size_t strlen(const char* s);
 int strcmp(const char* a, const char* b);

@@ -520,6 +520,10 @@ extern "C" void SyscallDispatch(SyscallFrame* frame) {
       result = SysConnect(proc, FdKind::kTls, frame->rdi, frame->rsi,
                           frame->rdx, frame->r10);
       break;
+    case SYS_SVC_HEARTBEAT:
+      ProcessHeartbeat();
+      result = 0;
+      break;
     default:
       result = UdrvSyscall(proc, frame->rax, frame->rdi, frame->rsi,
                            frame->rdx, frame->r10);
