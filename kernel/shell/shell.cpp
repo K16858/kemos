@@ -10,6 +10,7 @@
 #include "input/readline.hpp"
 #include "interrupt/timer.hpp"
 #include "shell/command.hpp"
+#include "shell/complete.hpp"
 #include "shell/machine.hpp"
 #include "shell/pipeline.hpp"
 #include "shell/program_policy.hpp"
@@ -250,7 +251,7 @@ void PollSerial() {
 }
 
 bool InputPending(bool machine_requests) {
-  return ReadLineReady() || (machine_requests && MachineLineReady()) ||
+  return ReadLineReady() || ReadLineTabPending() || (machine_requests && MachineLineReady()) ||
          !KeyboardQueueEmpty() || (!SerialRxEmpty() && (machine_requests || !MachineActive())) ||
          TimerBlinkDue();
 }
@@ -263,12 +264,15 @@ void ShellMain(void* /*arg*/) {
     PollSerial();
     TimerPoll();
     bool too_long;
-    if (MachineTryGetLine(g_line, sizeof(g_line), &too_long)) {
+    if (ReadLineTabPending()) {
+      ShellCompleteTab(PrintPrompt);
+    } else if (MachineTryGetLine(g_line, sizeof(g_line), &too_long)) {
       ExecuteRequest(g_line, too_long);
     } else if (ReadLineTryGetLine(g_line, sizeof(g_line), &too_long)) {
       if (too_long) {
         Output(false).Error("line too long", ErrorKind::kUsage);
       } else {
+        ReadLineHistoryAdd(g_line);
         Execute(g_line, false, 0);
       }
       PrintPrompt();
