@@ -33,7 +33,6 @@ Status CmdDate(const char* /*args*/, Output& out) {
   const uint64_t unix_seconds = WallClockUnixSeconds();
   char iso[21];
   FormatIso(unix_seconds, iso);
-  out.Text("%s\n", iso);
   out.Str("iso8601", iso);
   out.Uint("unix", unix_seconds);
   out.Bool("synced", WallClockSynced());
@@ -56,9 +55,6 @@ Status CmdNtp(const char* args, Output& out) {
   FormatIso(result.unix_seconds, iso);
   char server[16];
   FormatIp(result.server, server);
-  out.Text("%s from %s (clock was %s%lu s off)\n", iso, server,
-           offset < 0 ? "-" : "+",
-           static_cast<uint64_t>(offset < 0 ? -offset : offset));
   out.Str("server", server);
   out.Str("iso8601", iso);
   out.Uint("unix", result.unix_seconds);
