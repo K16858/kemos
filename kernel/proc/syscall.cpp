@@ -12,6 +12,7 @@
 #include "graphics/console.hpp"
 #include "input/readline.hpp"
 #include "proc/errno_map.hpp"
+#include "proc/pipe.hpp"
 #include "interrupt/timer.hpp"
 #include "memory/frame.hpp"
 #include "memory/heap.hpp"
@@ -105,17 +106,15 @@ int64_t CopyString(const Process* proc, uint64_t user, char* out, size_t max) {
 }
 
 int* FileSlot(Process* proc, uint64_t fd) {
-  if (fd < kFirstFileFd || fd >= kMaxFds ||
-      proc->fds[fd].kind != FdKind::kFile) {
+  if (fd >= kMaxFds || proc->fds[fd].kind != FdKind::kFile) {
     return nullptr;
   }
   return &proc->fds[fd].handle;
 }
 
 FdEntry* SocketSlot(Process* proc, uint64_t fd) {
-  if (fd < kFirstFileFd || fd >= kMaxFds ||
-      (proc->fds[fd].kind != FdKind::kTcp &&
-       proc->fds[fd].kind != FdKind::kTls)) {
+  if (fd >= kMaxFds || (proc->fds[fd].kind != FdKind::kTcp &&
+                        proc->fds[fd].kind != FdKind::kTls)) {
     return nullptr;
   }
   return &proc->fds[fd];
@@ -153,6 +152,14 @@ int64_t SysOpen(Process* proc, uint64_t path_addr, uint64_t flags) {
 }
 
 int64_t SysClose(Process* proc, uint64_t fd) {
+  if (fd < kMaxFds && (proc->fds[fd].kind == FdKind::kPipeRead ||
+                       proc->fds[fd].kind == FdKind::kPipeWrite)) {
+    Pipe* pipe = proc->fds[fd].pipe;
+    const bool reader = proc->fds[fd].kind == FdKind::kPipeRead;
+    proc->fds[fd].kind = FdKind::kFree;
+    reader ? PipeCloseReader(pipe) : PipeCloseWriter(pipe);
+    return 0;
+  }
   const FdEntry* socket = SocketSlot(proc, fd);
   if (socket != nullptr) {
     const FdEntry entry = *socket;
@@ -247,6 +254,33 @@ int64_t SysSocketWrite(Process* proc, const FdEntry& entry, uint64_t buf,
                                               : TlsWrite(entry.tls, chunk, n);
     if (rc < 0) {
       return ErrnoFromNet(rc);
+    }
+    done += n;
+  }
+  return static_cast<int64_t>(done);
+}
+
+int64_t SysPipeRead(Process* proc, Pipe* pipe, uint64_t buf, uint64_t len) {
+  uint8_t chunk[kFileChunk];
+  const int64_t n =
+      PipeRead(pipe, chunk, len < kFileChunk ? len : kFileChunk);
+  if (n <= 0) {
+    return n;
+  }
+  return UserCopy(proc->as, buf, chunk, n, true) ? n : -EFAULT;
+}
+
+int64_t SysPipeWrite(Process* proc, Pipe* pipe, uint64_t buf, uint64_t len) {
+  uint8_t chunk[kFileChunk];
+  uint64_t done = 0;
+  while (done < len) {
+    const size_t n = len - done < kFileChunk ? len - done : kFileChunk;
+    if (!UserCopy(proc->as, buf + done, chunk, n, false)) {
+      return -EFAULT;
+    }
+    const int64_t rc = PipeWrite(pipe, chunk, n);
+    if (rc < 0) {
+      return rc;
     }
     done += n;
   }
@@ -421,13 +455,22 @@ int64_t SysWait(uint64_t pid) {
 }
 
 int64_t SysWrite(Process* proc, uint64_t fd, uint64_t buf, uint64_t len) {
-  if (fd >= kFirstFileFd) {
-    const FdEntry* socket = SocketSlot(proc, fd);
-    if (socket != nullptr) {
-      return SysSocketWrite(proc, *socket, buf, len);
-    }
-    const int* slot = FileSlot(proc, fd);
-    return slot == nullptr ? -EBADF : SysFileWrite(proc, *slot, buf, len);
+  if (fd >= kMaxFds) {
+    return -EBADF;
+  }
+  const FdEntry& entry = proc->fds[fd];
+  switch (entry.kind) {
+    case FdKind::kFile:
+      return SysFileWrite(proc, entry.handle, buf, len);
+    case FdKind::kTcp:
+    case FdKind::kTls:
+      return SysSocketWrite(proc, entry, buf, len);
+    case FdKind::kPipeWrite:
+      return SysPipeWrite(proc, entry.pipe, buf, len);
+    case FdKind::kPipeRead:
+      return -EBADF;
+    case FdKind::kFree:
+      break;
   }
   if (fd != 1 && fd != 2) {
     return -EBADF;
@@ -484,13 +527,22 @@ int64_t SysTermRaw(Process* proc, uint64_t on) {
 
 // 1行読む。行末の '\n' を含めて返し、len に収まらない分は捨てる
 int64_t SysRead(Process* proc, uint64_t fd, uint64_t buf, uint64_t len) {
-  if (fd >= kFirstFileFd) {
-    const FdEntry* socket = SocketSlot(proc, fd);
-    if (socket != nullptr) {
-      return SysSocketRead(proc, *socket, buf, len);
-    }
-    const int* slot = FileSlot(proc, fd);
-    return slot == nullptr ? -EBADF : SysFileRead(proc, *slot, buf, len);
+  if (fd >= kMaxFds) {
+    return -EBADF;
+  }
+  const FdEntry& entry = proc->fds[fd];
+  switch (entry.kind) {
+    case FdKind::kFile:
+      return SysFileRead(proc, entry.handle, buf, len);
+    case FdKind::kTcp:
+    case FdKind::kTls:
+      return SysSocketRead(proc, entry, buf, len);
+    case FdKind::kPipeRead:
+      return SysPipeRead(proc, entry.pipe, buf, len);
+    case FdKind::kPipeWrite:
+      return -EBADF;
+    case FdKind::kFree:
+      break;
   }
   if (fd != 0) {
     return -EBADF;

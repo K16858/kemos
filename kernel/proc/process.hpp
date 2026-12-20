@@ -41,8 +41,9 @@ struct ProcessStatus {
 };
 
 struct TlsStream;
+struct Pipe;
 
-enum class FdKind : uint8_t { kFree, kFile, kTcp, kTls };
+enum class FdKind : uint8_t { kFree, kFile, kTcp, kTls, kPipeRead, kPipeWrite };
 
 struct FdEntry {
   FdKind kind;
@@ -50,6 +51,14 @@ struct FdEntry {
   int handle;
   TlsStream* tls;
   uint32_t timeout_ms;
+  Pipe* pipe;
+};
+
+// 起動するプロセスの標準入出力(fd 0, 1)。kFreeならコンソール。成功したspawnは
+// これらを引き取り(プロセス終了時に閉じる)、失敗した場合は呼び出し側が閉じる
+struct ProcessStdio {
+  FdEntry in;
+  FdEntry out;
 };
 
 struct Process {
@@ -90,12 +99,13 @@ constexpr const char* kAgentProgram = "agent";
 int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
                  const char* const* argv, bool detached, Process* parent,
                  ProcessCapture* capture, const char** error,
-                 const PciDevice* grant = nullptr, bool console = false);
+                 const PciDevice* grant = nullptr, bool console = false,
+                 const ProcessStdio* stdio = nullptr);
 // VFS上のELFファイルを読み込んで、ProcessSpawnと同様に開始する
 int ProcessSpawnFile(const char* path, int argc, const char* const* argv,
                      bool detached, Process* parent, ProcessCapture* capture,
                      const char** error, const PciDevice* grant = nullptr,
-                     bool console = false);
+                     bool console = false, const ProcessStdio* stdio = nullptr);
 // 終了を待って結果を返し、スロットを解放する。detachedや未知のpidはfalse
 // captureを指す全プロセスから外す。以後の出力はコンソールへ出る
 void ProcessDetachCapture(const ProcessCapture* capture);

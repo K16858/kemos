@@ -15,6 +15,7 @@
 #include "net/tls.hpp"
 #include "proc/elf.hpp"
 #include "proc/errno_map.hpp"
+#include "proc/pipe.hpp"
 #include "proc/udrv.hpp"
 #include "shell/printk.hpp"
 
@@ -79,6 +80,10 @@ void CloseFiles(Process* p) {
       TcpClose(fd.handle);
     } else if (fd.kind == FdKind::kTls) {
       TlsClose(fd.tls);
+    } else if (fd.kind == FdKind::kPipeRead) {
+      PipeCloseReader(fd.pipe);
+    } else if (fd.kind == FdKind::kPipeWrite) {
+      PipeCloseWriter(fd.pipe);
     }
     fd.kind = FdKind::kFree;
   }
@@ -185,7 +190,8 @@ void ProcessMain(void* arg) {
 int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
                  const char* const* argv, bool detached, Process* parent,
                  ProcessCapture* capture, const char** error,
-                 const PciDevice* grant, bool console) {
+                 const PciDevice* grant, bool console,
+                 const ProcessStdio* stdio) {
   const bool is_agent = strcmp(name, kAgentProgram) == 0;
   if (is_agent && ProcessCurrent() != nullptr) {
     *error = "the agent cannot be started by a program";
@@ -222,6 +228,10 @@ int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
     return -EINVAL;
   }
   VfsGetCwd(p->cwd);
+  if (stdio != nullptr) {
+    p->fds[0] = stdio->in;
+    p->fds[1] = stdio->out;
+  }
   p->detached = detached;
   p->config_access = console && is_agent;
 
@@ -243,7 +253,8 @@ int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
 
 int ProcessSpawnFile(const char* path, int argc, const char* const* argv,
                      bool detached, Process* parent, ProcessCapture* capture,
-                     const char** error, const PciDevice* grant, bool console) {
+                     const char** error, const PciDevice* grant, bool console,
+                     const ProcessStdio* stdio) {
   VfsStatInfo info;
   FsError err = VfsStat(path, &info);
   if (err == FsError::kOk && (info.is_dir || info.size > kMaxElfFileSize)) {
@@ -263,7 +274,7 @@ int ProcessSpawnFile(const char* path, int argc, const char* const* argv,
   int pid = ErrnoFromFs(err);
   if (err == FsError::kOk) {
     pid = ProcessSpawn(BaseName(path), image, size, argc, argv, detached,
-                       parent, capture, error, grant, console);
+                       parent, capture, error, grant, console, stdio);
   } else {
     *error = FsErrorMessage(err);
   }
