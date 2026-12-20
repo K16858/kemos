@@ -48,6 +48,7 @@ extern const CommandTable kNetCommands;
 extern const CommandTable kUsbCommands;
 extern const CommandTable kI2cCommands;
 extern const CommandTable kDiskCommands;
+extern const CommandTable kInstallCommands;
 extern const CommandTable kTaskCommands;
 extern const CommandTable kProcCommands;
 extern const CommandTable kFsCommands;

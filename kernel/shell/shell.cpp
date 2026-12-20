@@ -32,6 +32,7 @@ const Group kGroups[] = {
     {"usb", &kUsbCommands},
     {"i2c", &kI2cCommands},
     {"disk", &kDiskCommands},
+    {"install", &kInstallCommands},
     {"task", &kTaskCommands},
     {"process", &kProcCommands},
     {"files", &kFsCommands},
