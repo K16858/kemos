@@ -12,7 +12,10 @@ constexpr uint32_t kMaxSector = 4096;
 
 const uint8_t kEspType[16] = {0x28, 0x73, 0x2a, 0xc1, 0x1f, 0xf8, 0xd2, 0x11,
                               0xba, 0x4b, 0x00, 0xa0, 0xc9, 0x3e, 0xc9, 0x3b};
-const char kName[] = "EFI System";
+const uint8_t kDataType[16] = {0xa2, 0xa0, 0xd0, 0xeb, 0xe5, 0xb9, 0x33, 0x44,
+                               0x87, 0xc0, 0x68, 0xb6, 0xb7, 0x26, 0x99, 0xc7};
+const char kEspName[] = "EFI System";
+const char kDataName[] = "KEMOS Data";
 
 uint8_t g_entries[kEntriesBytes];
 uint8_t g_sector[kMaxSector];
@@ -116,24 +119,30 @@ bool GptWipe(BlockDevice* disk) {
          FlushBlockDevice(disk);
 }
 
-bool GptWriteEsp(BlockDevice* disk, uint64_t first_lba, uint64_t sectors,
-                 const uint8_t disk_guid[16], const uint8_t part_guid[16]) {
-  if (!ValidSector(disk)) {
+bool GptWrite(BlockDevice* disk, const uint8_t disk_guid[16],
+              const GptPartition* parts, int count) {
+  if (!ValidSector(disk) || count < 1 || count > 128) {
     return false;
   }
   const uint64_t es = EntrySectors(disk);
-  if (sectors == 0 || first_lba < 2 + es ||
-      first_lba + sectors > disk->sector_count - 1 - es) {
-    return false;
-  }
-
   memset(g_entries, 0, kEntriesBytes);
-  memcpy(g_entries, kEspType, 16);
-  memcpy(g_entries + 16, part_guid, 16);
-  Put64(g_entries + 32, first_lba);
-  Put64(g_entries + 40, first_lba + sectors - 1);
-  for (uint32_t i = 0; i < sizeof(kName) - 1; ++i) {
-    Put16(g_entries + 56 + 2 * i, static_cast<uint8_t>(kName[i]));
+  uint64_t next = 2 + es;
+  for (int i = 0; i < count; ++i) {
+    const GptPartition& p = parts[i];
+    if (p.sectors == 0 || p.first_lba < next ||
+        p.first_lba + p.sectors > disk->sector_count - 1 - es) {
+      return false;
+    }
+    next = p.first_lba + p.sectors;
+    uint8_t* e = g_entries + 128 * i;
+    memcpy(e, p.kind == GptKind::kEsp ? kEspType : kDataType, 16);
+    memcpy(e + 16, p.guid, 16);
+    Put64(e + 32, p.first_lba);
+    Put64(e + 40, p.first_lba + p.sectors - 1);
+    const char* name = p.kind == GptKind::kEsp ? kEspName : kDataName;
+    for (uint32_t k = 0; name[k] != '\0'; ++k) {
+      Put16(e + 56 + 2 * k, static_cast<uint8_t>(name[k]));
+    }
   }
 
   memset(g_sector, 0, disk->sector_size);

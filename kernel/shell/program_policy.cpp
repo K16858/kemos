@@ -39,8 +39,8 @@ const char* ProgramOriginRefusal(const char* cmd, const char* args) {
   if (StrEq(cmd, "dread")) {
     return "raw disk reads could expose the config file; run it from the console";
   }
-  if (StrEq(cmd, "install")) {
-    return "install must be run from the console";
+  if (StrEq(cmd, "install") || StrEq(cmd, "upgrade")) {
+    return "install and upgrade must be run from the console";
   }
   if (StrEq(cmd, "svc")) {
     if (WordIs(args, 0, "add")) {

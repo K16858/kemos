@@ -38,7 +38,7 @@ Status CmdInstall(const char* args, Output& out) {
   }
   InstallReport report;
   ErrorKind kind;
-  const char* error = Install(disk, &report, &kind);
+  const char* error = Install(disk, nullptr, &report, &kind);
   if (error != nullptr) {
     return Failure(error, kind);
   }
@@ -46,6 +46,9 @@ Status CmdInstall(const char* args, Output& out) {
   out.Str("partition", report.partition);
   out.Uint("esp_lba", report.esp_first_lba);
   out.Uint("esp_sectors", report.esp_sectors);
+  out.Str("data_partition", report.data_partition);
+  out.Uint("data_lba", report.data_first_lba);
+  out.Uint("data_sectors", report.data_sectors);
   out.Uint("files", report.files);
   out.Uint("bytes", report.bytes);
   out.Bool("verified", true);
@@ -53,9 +56,37 @@ Status CmdInstall(const char* args, Output& out) {
   return Ok();
 }
 
+Status CmdUpgrade(const char* args, Output& out) {
+  char disk_name[16];
+  char extra[2];
+  args = NextToken(args, disk_name, sizeof(disk_name));
+  NextToken(args, extra, sizeof(extra));
+  if (disk_name[0] == '\0' || extra[0] != '\0') {
+    return UsageError();
+  }
+  BlockDevice* disk = FindBlockDevice(disk_name);
+  if (disk == nullptr) {
+    return Failure("no such disk", ErrorKind::kNoDevice);
+  }
+  InstallReport report;
+  ErrorKind kind;
+  const char* error = Upgrade(disk, &report, &kind);
+  if (error != nullptr) {
+    return Failure(error, kind);
+  }
+  out.Str("disk", disk->name);
+  out.Str("partition", report.partition);
+  out.Uint("files", report.files);
+  out.Uint("bytes", report.bytes);
+  out.Bool("verified", true);
+  return Ok();
+}
+
 const Command kCommands[] = {
     {"install", "wipe a disk and install KEMOS (token = disk name)",
      "install DISK DISK", CmdInstall},
+    {"upgrade", "replace the system files of an installed disk (keeps config and data)",
+     "upgrade DISK", CmdUpgrade},
 };
 
 }  // namespace

@@ -2,6 +2,7 @@
 #include <cstring>
 
 #include "interrupt/timer.hpp"
+#include "install/install.hpp"
 #include "shell/command.hpp"
 #include "shell/shell.hpp"
 
@@ -70,6 +71,7 @@ Status CmdHello(const char* args, Output& out) {
   out.Str("version", kOsVersion);
   out.Uint("protocol", kProtocolVersion);
   out.Str("edition", kEditionName);
+  out.Bool("live", BootedLive());
   if (!out.json()) {
     return Ok();
   }

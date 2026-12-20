@@ -13,6 +13,11 @@
 // Paths are absolute; "." and ".." are resolved lexically and a path without
 // a leading '/' is taken relative to the root.
 
+// Volume labels of an installed KEMOS: the EFI System Partition is mounted at
+// "/" and the data partition at "/data".
+constexpr const char* kSystemLabel = "KEMOS";
+constexpr const char* kDataLabel = "KEMOSDATA";
+
 constexpr uint32_t kVfsPathMax = 256;
 constexpr uint32_t kVfsNameMax = kFatNameMax;
 
@@ -46,7 +51,8 @@ struct VfsMountInfo {
   uint32_t free_clusters;
 };
 
-// Mounts the first FAT32 volume found on a block device at "/".
+// Mounts the first volume that is not labelled kDataLabel at "/" and the first
+// one labelled kDataLabel at "/data".
 void InitializeVfs();
 
 FsError VfsMount(const char* device, const char* path);

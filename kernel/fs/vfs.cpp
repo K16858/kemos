@@ -296,11 +296,19 @@ void InitializeVfs() {
   for (int i = 0; i < BlockDeviceCount(); ++i) {
     BlockDevice* dev = BlockDeviceAt(i);
     FatVolume* vol = FatMount(dev);
-    if (vol != nullptr) {
-      g_mounts[0] = {true, "/", 1, vol};
-      printk("vfs: mounted %s at /\n", dev->name);
-      return;
+    if (vol == nullptr) {
+      continue;
     }
+    FatInfo info;
+    FatGetInfo(vol, &info);
+    const bool data = strcmp(info.label, kDataLabel) == 0;
+    Mount& slot = g_mounts[data ? 1 : 0];
+    if (slot.used) {
+      FatUnmount(vol);
+      continue;
+    }
+    slot = data ? Mount{true, "/data", 5, vol} : Mount{true, "/", 1, vol};
+    printk("vfs: mounted %s at %s\n", dev->name, slot.path);
   }
 }
 
