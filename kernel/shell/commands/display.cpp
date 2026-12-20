@@ -1,5 +1,7 @@
+#include "cpu/interrupt_guard.hpp"
 #include "graphics/screen.hpp"
 #include "input/mouse.hpp"
+#include "input/readline.hpp"
 #include "interrupt/timer.hpp"
 #include "shell/command.hpp"
 #include "shell/printk.hpp"
@@ -50,11 +52,79 @@ Status CmdFbBench(const char* args, Output& out) {
   return Ok();
 }
 
+// 出力で画面が動くので、先に全体を複製してから出す
+Status CmdScreen(const char* args, Output& out) {
+  if (args[0] != '\0') {
+    return UsageError();
+  }
+  static char rows[Console::kRows][Console::kColumns + 1];
+  int cursor_row, cursor_column;
+  bool cursor_enabled;
+  {
+    InterruptGuard guard;
+    const Console* console = GetLogConsole();
+    for (int row = 0; row < Console::kRows; ++row) {
+      int len = 0;
+      for (int col = 0; col < Console::kColumns; ++col) {
+        const char c = console->Row(row)[col];
+        rows[row][col] = c == '\0' ? ' ' : c;
+        len = c == '\0' ? len : col + 1;
+      }
+      rows[row][len] = '\0';
+    }
+    cursor_row = console->CursorRow();
+    cursor_column = console->CursorColumn();
+    cursor_enabled = console->CursorEnabled();
+  }
+  out.Uint("cursor_row", cursor_row);
+  out.Uint("cursor_column", cursor_column);
+  out.Bool("cursor_enabled", cursor_enabled);
+  out.BeginArray("rows");
+  for (const auto& row : rows) {
+    out.Str(nullptr, row);
+  }
+  out.EndArray();
+  return Ok();
+}
+
+int HexDigit(char c) {
+  if (c >= '0' && c <= '9') {
+    return c - '0';
+  }
+  if (c >= 'a' && c <= 'f') {
+    return c - 'a' + 10;
+  }
+  return -1;
+}
+
+Status CmdRawkeys(const char* args, Output& /*out*/) {
+  if (args[0] == '\0') {
+    return UsageError();
+  }
+  if (!ReadLineRaw()) {
+    return Failure("console is not in raw mode", ErrorKind::kBusy);
+  }
+  for (const char* p = args; *p != '\0'; p += 2) {
+    const int hi = HexDigit(p[0]);
+    const int lo = hi < 0 ? -1 : HexDigit(p[1]);
+    if (lo < 0) {
+      return UsageError();
+    }
+    if (!ReadLinePushRaw(static_cast<char>(hi << 4 | lo))) {
+      return Failure("input queue full", ErrorKind::kBusy);
+    }
+  }
+  return Ok();
+}
+
 const Command kCommands[] = {
     {"mouse", "show mouse position, buttons and packet counts", "mouse",
      CmdMouse},
     {"fbbench", "time full-screen frame buffer fills (redraws the console)",
      "fbbench", CmdFbBench},
+    {"screen", "show the console text and cursor", "screen", CmdScreen},
+    {"rawkeys", "send hex-encoded bytes to a process reading the raw console",
+     "rawkeys <hex>", CmdRawkeys},
 };
 
 }  // namespace
