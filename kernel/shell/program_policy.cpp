@@ -36,6 +36,9 @@ bool WordIs(const char* args, int index, const char* expect) {
 }  // namespace
 
 const char* ProgramOriginRefusal(const char* cmd, const char* args) {
+  if (StrEq(cmd, "dread")) {
+    return "raw disk reads could expose the config file; run it from the console";
+  }
   if (StrEq(cmd, "install")) {
     return "install must be run from the console";
   }
