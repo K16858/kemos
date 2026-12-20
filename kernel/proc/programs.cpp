@@ -28,6 +28,7 @@ DECLARE_PROGRAM(cfgtest);
 DECLARE_PROGRAM(sockfault);
 DECLARE_PROGRAM(edit);
 DECLARE_PROGRAM(termtest);
+DECLARE_PROGRAM(iobench);
 DECLARE_PROGRAM(agent);
 
 #define PROGRAM_ENTRY(name) {#name, prog_##name##_start, prog_##name##_end}
@@ -51,6 +52,7 @@ const Program kPrograms[] = {
     PROGRAM_ENTRY(sockfault),
     PROGRAM_ENTRY(edit),
     PROGRAM_ENTRY(termtest),
+    PROGRAM_ENTRY(iobench),
     PROGRAM_ENTRY(agent),
 };
 

@@ -37,4 +37,5 @@ PROGRAM cfgtest
 PROGRAM sockfault
 PROGRAM edit
 PROGRAM termtest
+PROGRAM iobench
 PROGRAM agent
