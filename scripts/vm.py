@@ -74,15 +74,21 @@ class Vm:
 
     def _start(self):
         tmp = self.tmp
-        boot = os.path.join(tmp, "esp", "EFI", "BOOT")
-        os.makedirs(boot)
-        shutil.copy(os.path.join(ROOT, "Loader.efi"),
-                    os.path.join(boot, "BOOTX64.EFI"))
-        shutil.copy(os.path.join(ROOT, "kernel.elf"),
-                    os.path.join(tmp, "esp", "kernel.elf"))
+        empty = os.path.join(tmp, "empty")
+        os.makedirs(empty)
+        esp = os.path.join(tmp, "esp.img")
+        subprocess.run([sys.executable,
+                        os.path.join(ROOT, "scripts", "make_disk.py"), esp,
+                        "--size-mib", "48", "--bin-dir", empty,
+                        "--file", "EFI/BOOT/BOOTX64.EFI="
+                        + os.path.join(ROOT, "Loader.efi"),
+                        "--file", "kernel.elf="
+                        + os.path.join(ROOT, "kernel.elf")],
+                       check=True, stderr=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL)
         shutil.copy(os.path.join(ROOT, "scripts", "OVMF_VARS.fd"), tmp)
         sock_path = os.path.join(tmp, "serial.sock")
-        esp_drive = "file=fat:rw:" + os.path.join(tmp, "esp") + ",format=raw"
+        esp_drive = "file=%s,format=raw" % esp
         self.qemu = subprocess.Popen([
             "qemu-system-x86_64", "-m", "1G",
             "-drive", "if=pflash,format=raw,readonly=on,file="
