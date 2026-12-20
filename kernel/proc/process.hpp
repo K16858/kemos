@@ -29,11 +29,16 @@ struct ProcessResult {
   bool faulted;
 };
 
-enum class FdKind : uint8_t { kFree, kFile };
+struct TlsStream;
+
+enum class FdKind : uint8_t { kFree, kFile, kTcp, kTls };
 
 struct FdEntry {
   FdKind kind;
+  // kFile: VFSのfd、kTcp: TCPのhandle
   int handle;
+  TlsStream* tls;
+  uint32_t timeout_ms;
 };
 
 struct Process {

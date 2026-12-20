@@ -7,6 +7,8 @@
 #include "memory/frame.hpp"
 #include "memory/heap.hpp"
 #include "memory/memory.hpp"
+#include "net/tcp.hpp"
+#include "net/tls.hpp"
 #include "proc/elf.hpp"
 #include "proc/errno_map.hpp"
 #include "proc/udrv.hpp"
@@ -64,6 +66,10 @@ void CloseFiles(Process* p) {
   for (FdEntry& fd : p->fds) {
     if (fd.kind == FdKind::kFile) {
       VfsClose(fd.handle);
+    } else if (fd.kind == FdKind::kTcp) {
+      TcpClose(fd.handle);
+    } else if (fd.kind == FdKind::kTls) {
+      TlsClose(fd.tls);
     }
     fd.kind = FdKind::kFree;
   }

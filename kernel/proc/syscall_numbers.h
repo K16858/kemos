@@ -6,8 +6,8 @@
 // 番号は rax、戻り値は rax。失敗は -E*(下のErrno)
 enum SyscallNumber {
   SYS_EXIT = 0,      // exit(code)
-  SYS_WRITE = 1,     // write(fd, buf, len): fd 1/2 はコンソール、3以降はファイル。書いたバイト数を返す
-  SYS_READ = 2,      // read(fd, buf, len): fd 0 はコンソールから1行('\n'込み)、3以降はファイル。読んだバイト数を返す(0はEOF)
+  SYS_WRITE = 1,     // write(fd, buf, len): fd 1/2 はコンソール、3以降はファイルまたはソケット。書いたバイト数を返す
+  SYS_READ = 2,      // read(fd, buf, len): fd 0 はコンソールから1行('\n'込み)、3以降はファイルまたはソケット(読めるまで待つ。タイムアウトは-ETIMEDOUT)。読んだバイト数を返す(0はEOF)
   SYS_GETPID = 3,    // getpid()
   SYS_SLEEP_MS = 4,  // sleep_ms(ms)
   SYS_UPTIME_MS = 5, // uptime_ms()
@@ -19,7 +19,10 @@ enum SyscallNumber {
   SYS_MKDIR = 11,    // mkdir(path)
   SYS_UNLINK = 12,   // unlink(path): ファイルまたは空ディレクトリ
   SYS_SPAWN = 13,    // spawn(path, argv): argvはNULL終端。pidを返す
-  SYS_WAIT = 14      // wait(pid): 終了コードを返す
+  SYS_WAIT = 14,     // wait(pid): 終了コードを返す
+  SYS_DNS_RESOLVE = 15,  // dns_resolve(name): IPv4アドレスをa<<24|b<<16|c<<8|d で返す
+  SYS_TCP_CONNECT = 16,  // tcp_connect(ip, port, timeout_ms): fd(3以降)を返す。timeout_msは接続とそのfdの受信待ちの上限(0は不可)
+  SYS_TLS_CONNECT = 17   // tls_connect(ip, port, host, timeout_ms): TLS 1.2。証明書をhostに対して検証し、fdを返す。受信タイムアウトでfdは使えなくなる
 };
 
 enum Errno {
@@ -31,6 +34,7 @@ enum Errno {
   ECHILD = 10,
   EAGAIN = 11,
   ENOMEM = 12,
+  EACCES = 13,
   EFAULT = 14,
   EBUSY = 16,
   EEXIST = 17,
@@ -39,8 +43,14 @@ enum Errno {
   EINVAL = 22,
   EMFILE = 24,
   ENOSPC = 28,
+  EPIPE = 32,
   ENOSYS = 38,
-  ENOTEMPTY = 39
+  ENOTEMPTY = 39,
+  EPROTO = 71,
+  ENETUNREACH = 101,
+  ECONNRESET = 104,
+  ETIMEDOUT = 110,
+  EHOSTUNREACH = 113
 };
 
 // VfsOpenのフラグと同じ値

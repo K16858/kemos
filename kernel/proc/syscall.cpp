@@ -10,6 +10,9 @@
 #include "interrupt/timer.hpp"
 #include "memory/memory.hpp"
 #include "memory/paging.hpp"
+#include "net/dns.hpp"
+#include "net/tcp.hpp"
+#include "net/tls.hpp"
 #include "proc/process.hpp"
 #include "proc/syscall_numbers.h"
 #include "proc/udrv.hpp"
@@ -35,6 +38,7 @@ static_assert(sizeof(UserDirent::name) == kVfsNameMax + 1);
 
 constexpr uint32_t kOpenFlagsMask = O_READ | O_WRITE | O_CREATE | O_TRUNC | O_APPEND;
 constexpr size_t kFileChunk = 512;
+constexpr size_t kSocketChunk = 1024;
 constexpr size_t kArgBytesMax = 1024;
 constexpr size_t kWriteChunk = 128;
 constexpr size_t kReadMax = 128;
@@ -97,6 +101,23 @@ int* FileSlot(Process* proc, uint64_t fd) {
   return &proc->fds[fd].handle;
 }
 
+FdEntry* SocketSlot(Process* proc, uint64_t fd) {
+  if (fd < kFirstFileFd || fd >= kMaxFds ||
+      (proc->fds[fd].kind != FdKind::kTcp &&
+       proc->fds[fd].kind != FdKind::kTls)) {
+    return nullptr;
+  }
+  return &proc->fds[fd];
+}
+
+int FreeFdSlot(const Process* proc) {
+  for (int slot = kFirstFileFd; slot < kMaxFds; ++slot) {
+    if (proc->fds[slot].kind == FdKind::kFree) {
+      return slot;
+    }
+  }
+  return -1;
+}
 
 int64_t SysOpen(Process* proc, uint64_t path_addr, uint64_t flags) {
   char path[kVfsPathMax];
@@ -107,11 +128,8 @@ int64_t SysOpen(Process* proc, uint64_t path_addr, uint64_t flags) {
   if ((flags & ~kOpenFlagsMask) != 0) {
     return -EINVAL;
   }
-  int slot = kFirstFileFd;
-  while (slot < kMaxFds && proc->fds[slot].kind != FdKind::kFree) {
-    ++slot;
-  }
-  if (slot == kMaxFds) {
+  const int slot = FreeFdSlot(proc);
+  if (slot < 0) {
     return -EMFILE;
   }
   int vfd;
@@ -119,11 +137,22 @@ int64_t SysOpen(Process* proc, uint64_t path_addr, uint64_t flags) {
   if (err != FsError::kOk) {
     return ErrnoFromFs(err);
   }
-  proc->fds[slot] = {FdKind::kFile, vfd};
+  proc->fds[slot] = {FdKind::kFile, vfd, nullptr, 0};
   return slot;
 }
 
 int64_t SysClose(Process* proc, uint64_t fd) {
+  const FdEntry* socket = SocketSlot(proc, fd);
+  if (socket != nullptr) {
+    const FdEntry entry = *socket;
+    proc->fds[fd].kind = FdKind::kFree;
+    if (entry.kind == FdKind::kTcp) {
+      TcpClose(entry.handle);
+    } else {
+      TlsClose(entry.tls);
+    }
+    return 0;
+  }
   int* slot = FileSlot(proc, fd);
   if (slot == nullptr) {
     return -EBADF;
@@ -174,6 +203,92 @@ int64_t SysFileWrite(Process* proc, int vfd, uint64_t buf, uint64_t len) {
     }
   }
   return static_cast<int64_t>(done);
+}
+
+int64_t SysSocketRead(Process* proc, const FdEntry& entry, uint64_t buf,
+                      uint64_t len) {
+  uint8_t chunk[kSocketChunk];
+  const size_t want = len < kSocketChunk ? len : kSocketChunk;
+  const int n = entry.kind == FdKind::kTcp
+                    ? TcpRecv(entry.handle, chunk, want, entry.timeout_ms)
+                    : TlsRead(entry.tls, chunk, want, entry.timeout_ms);
+  if (n < 0) {
+    return ErrnoFromNet(n);
+  }
+  return UserCopy(proc->as, buf, chunk, n, true) ? n : -EFAULT;
+}
+
+int64_t SysSocketWrite(Process* proc, const FdEntry& entry, uint64_t buf,
+                       uint64_t len) {
+  uint8_t chunk[kSocketChunk];
+  uint64_t done = 0;
+  while (done < len) {
+    const size_t n = len - done < kSocketChunk ? len - done : kSocketChunk;
+    if (!UserCopy(proc->as, buf + done, chunk, n, false)) {
+      return -EFAULT;
+    }
+    const int rc = entry.kind == FdKind::kTcp ? TcpSend(entry.handle, chunk, n)
+                                              : TlsWrite(entry.tls, chunk, n);
+    if (rc < 0) {
+      return ErrnoFromNet(rc);
+    }
+    done += n;
+  }
+  return static_cast<int64_t>(done);
+}
+
+int64_t SysDnsResolve(Process* proc, uint64_t name_addr) {
+  char name[kDnsNameMax + 1];
+  const int64_t len = CopyString(proc, name_addr, name, sizeof(name));
+  if (len < 0) {
+    return len;
+  }
+  DnsResult result;
+  const char* error = DnsResolve(name, result);
+  if (error != nullptr) {
+    return ErrnoFromDns(error);
+  }
+  return (static_cast<int64_t>(result.ip[0]) << 24) | (result.ip[1] << 16) |
+         (result.ip[2] << 8) | result.ip[3];
+}
+
+int64_t SysConnect(Process* proc, FdKind kind, uint64_t ip_value, uint64_t port,
+                   uint64_t host_addr, uint64_t timeout_ms) {
+  char host[kDnsNameMax + 1];
+  if (kind == FdKind::kTls) {
+    const int64_t len = CopyString(proc, host_addr, host, sizeof(host));
+    if (len < 0) {
+      return len;
+    }
+  }
+  if (ip_value > UINT32_MAX || port == 0 || port > UINT16_MAX ||
+      timeout_ms == 0 || timeout_ms > UINT32_MAX) {
+    return -EINVAL;
+  }
+  const int slot = FreeFdSlot(proc);
+  if (slot < 0) {
+    return -EMFILE;
+  }
+  const uint8_t ip[4] = {static_cast<uint8_t>(ip_value >> 24),
+                         static_cast<uint8_t>(ip_value >> 16),
+                         static_cast<uint8_t>(ip_value >> 8),
+                         static_cast<uint8_t>(ip_value)};
+  FdEntry entry = {kind, -1, nullptr, static_cast<uint32_t>(timeout_ms)};
+  if (kind == FdKind::kTcp) {
+    entry.handle = TcpConnect(ip, static_cast<uint16_t>(port), entry.timeout_ms);
+    if (entry.handle < 0) {
+      return ErrnoFromNet(entry.handle);
+    }
+  } else {
+    const char* message;
+    const int rc = TlsOpen(ip, static_cast<uint16_t>(port), host,
+                           entry.timeout_ms, &entry.tls, &message);
+    if (rc != 0) {
+      return ErrnoFromNet(rc);
+    }
+  }
+  proc->fds[slot] = entry;
+  return slot;
 }
 
 int64_t SysLseek(Process* proc, uint64_t fd, uint64_t offset) {
@@ -274,6 +389,10 @@ int64_t SysWait(uint64_t pid) {
 
 int64_t SysWrite(Process* proc, uint64_t fd, uint64_t buf, uint64_t len) {
   if (fd >= kFirstFileFd) {
+    const FdEntry* socket = SocketSlot(proc, fd);
+    if (socket != nullptr) {
+      return SysSocketWrite(proc, *socket, buf, len);
+    }
     const int* slot = FileSlot(proc, fd);
     return slot == nullptr ? -EBADF : SysFileWrite(proc, *slot, buf, len);
   }
@@ -310,6 +429,10 @@ int64_t SysWrite(Process* proc, uint64_t fd, uint64_t buf, uint64_t len) {
 // 1行読む。行末の '\n' を含めて返し、len に収まらない分は捨てる
 int64_t SysRead(Process* proc, uint64_t fd, uint64_t buf, uint64_t len) {
   if (fd >= kFirstFileFd) {
+    const FdEntry* socket = SocketSlot(proc, fd);
+    if (socket != nullptr) {
+      return SysSocketRead(proc, *socket, buf, len);
+    }
     const int* slot = FileSlot(proc, fd);
     return slot == nullptr ? -EBADF : SysFileRead(proc, *slot, buf, len);
   }
@@ -385,6 +508,17 @@ extern "C" void SyscallDispatch(SyscallFrame* frame) {
       break;
     case SYS_WAIT:
       result = SysWait(frame->rdi);
+      break;
+    case SYS_DNS_RESOLVE:
+      result = SysDnsResolve(proc, frame->rdi);
+      break;
+    case SYS_TCP_CONNECT:
+      result = SysConnect(proc, FdKind::kTcp, frame->rdi, frame->rsi, 0,
+                          frame->rdx);
+      break;
+    case SYS_TLS_CONNECT:
+      result = SysConnect(proc, FdKind::kTls, frame->rdi, frame->rsi,
+                          frame->rdx, frame->r10);
       break;
     default:
       result = UdrvSyscall(proc, frame->rax, frame->rdi, frame->rsi,
