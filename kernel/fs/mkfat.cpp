@@ -133,5 +133,5 @@ bool FatFormat(BlockDevice* dev, uint32_t hidden_sectors, const char* label,
   memset(root, 0, ss);
   memcpy(root, padded, sizeof(padded));
   root[11] = kAttrVolumeId;
-  return dev->write(dev, data_start, 1, root);
+  return dev->write(dev, data_start, 1, root) && FlushBlockDevice(dev);
 }

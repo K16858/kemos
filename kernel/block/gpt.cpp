@@ -112,7 +112,8 @@ bool GptWipe(BlockDevice* disk) {
   }
   const uint64_t es = EntrySectors(disk);
   return WriteZeros(disk, 0, 2 + es) &&
-         WriteZeros(disk, BackupEntriesLba(disk), 1 + es);
+         WriteZeros(disk, BackupEntriesLba(disk), 1 + es) &&
+         FlushBlockDevice(disk);
 }
 
 bool GptWriteEsp(BlockDevice* disk, uint64_t first_lba, uint64_t sectors,
@@ -152,7 +153,8 @@ bool GptWriteEsp(BlockDevice* disk, uint64_t first_lba, uint64_t sectors,
          disk->write(disk, BackupEntriesLba(disk), static_cast<uint32_t>(es),
                      g_entries) &&
          WriteHeader(disk, disk->sector_count - 1, 1, BackupEntriesLba(disk),
-                     disk_guid);
+                     disk_guid) &&
+         FlushBlockDevice(disk);
 }
 
 bool GptVerify(BlockDevice* disk) {

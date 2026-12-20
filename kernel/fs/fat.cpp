@@ -162,12 +162,7 @@ bool FatSet(FatVolume* v, uint32_t cluster, uint32_t value) {
 
 bool ZeroCluster(FatVolume* v, uint32_t cluster) {
   v->dir_buf_lba = kInvalid;
-  for (uint32_t i = 0; i < v->spc; ++i) {
-    if (!WriteSectors(v, ClusterLba(v, cluster) + i, 1, v->zero_buf)) {
-      return false;
-    }
-  }
-  return true;
+  return WriteSectors(v, ClusterLba(v, cluster), v->spc, v->zero_buf);
 }
 
 // Allocates a zeroed cluster and links it after `prev` (0: not linked).
@@ -214,6 +209,12 @@ FsError FreeChain(FatVolume* v, uint32_t cluster) {
     cluster = next;
   }
   return FsError::kOk;
+}
+
+// Ends a modifying operation: pushes the device's write cache to the medium.
+FsError Sync(FatVolume* v, FsError result) {
+  return FlushBlockDevice(v->dev) || result != FsError::kOk ? result
+                                                            : FsError::kIo;
 }
 
 FsError FlushFsInfo(FatVolume* v) {
@@ -945,14 +946,17 @@ FatVolume* FatMount(BlockDevice* dev) {
   v->fat_buf = static_cast<uint8_t*>(KMalloc(ss));
   v->dir_buf = static_cast<uint8_t*>(KMalloc(ss));
   v->io_buf = static_cast<uint8_t*>(KMalloc(ss));
-  v->zero_buf = static_cast<uint8_t*>(KMalloc(ss));
   if (v->fat_buf == nullptr || v->dir_buf == nullptr || v->io_buf == nullptr ||
-      v->zero_buf == nullptr ||
       !ParseBootSector(dev, v->io_buf, v)) {
     ReleaseVolume(v);
     return nullptr;
   }
-  memset(v->zero_buf, 0, ss);
+  v->zero_buf = static_cast<uint8_t*>(KMalloc(v->spc * ss));
+  if (v->zero_buf == nullptr) {
+    ReleaseVolume(v);
+    return nullptr;
+  }
+  memset(v->zero_buf, 0, v->spc * ss);
   v->fat_buf_index = kInvalid;
   v->dir_buf_lba = kInvalid;
   v->free_count = kInvalid;
@@ -1073,10 +1077,10 @@ FsError FatWrite(FatVolume* vol, FatEntry* file, uint64_t off, const void* buf,
   }
   const FsError s = StoreEntry(vol, file);
   const FsError f = FlushFsInfo(vol);
-  if (r != FsError::kOk) {
-    return r;
+  if (r == FsError::kOk) {
+    r = s != FsError::kOk ? s : f;
   }
-  return s != FsError::kOk ? s : f;
+  return Sync(vol, r);
 }
 
 FsError FatTruncate(FatVolume* vol, FatEntry* file, uint32_t size) {
@@ -1107,10 +1111,10 @@ FsError FatTruncate(FatVolume* vol, FatEntry* file, uint32_t size) {
   }
   const FsError s = StoreEntry(vol, file);
   const FsError f = FlushFsInfo(vol);
-  if (r != FsError::kOk) {
-    return r;
+  if (r == FsError::kOk) {
+    r = s != FsError::kOk ? s : f;
   }
-  return s != FsError::kOk ? s : f;
+  return Sync(vol, r);
 }
 
 FsError FatCreate(FatVolume* vol, const char* path, bool directory,
@@ -1238,11 +1242,14 @@ FsError FatCreate(FatVolume* vol, const char* path, bool directory,
     }
   }
   const FsError f = FlushFsInfo(vol);
-  if (r != FsError::kOk) {
-    return r;
+  if (r == FsError::kOk) {
+    r = f;
   }
-  *out = e;
-  return f;
+  r = Sync(vol, r);
+  if (r == FsError::kOk) {
+    *out = e;
+  }
+  return r;
 }
 
 FsError FatRemove(FatVolume* vol, const char* path) {
@@ -1282,5 +1289,5 @@ FsError FatRemove(FatVolume* vol, const char* path) {
   }
   r = FreeChain(vol, e.first_cluster);
   const FsError f = FlushFsInfo(vol);
-  return r != FsError::kOk ? r : f;
+  return Sync(vol, r != FsError::kOk ? r : f);
 }

@@ -200,7 +200,7 @@ Status CmdDwriteTest(const char* args, Output& out) {
   bool restored = true;
   if (written) {
     restored = dev->write(dev, a.lba, sectors, orig) &&
-               dev->read(dev, a.lba, sectors, back);
+               FlushBlockDevice(dev) && dev->read(dev, a.lba, sectors, back);
     for (uint32_t i = 0; restored && i < kTestBytes; ++i) {
       restored = back[i] == orig[i];
     }

@@ -254,8 +254,7 @@ bool BlockWrite(BlockDevice* dev, uint64_t lba, uint32_t count,
   MutexLock lock(d->io_mutex);
   return Transfer(d, lba, count,
                   const_cast<uint8_t*>(static_cast<const uint8_t*>(buf)),
-                  true) &&
-         Execute(d, kAtaFlushCacheExt, 0, 0, 0, false);
+                  true);
 }
 
 bool BlockFlush(BlockDevice* dev) {
