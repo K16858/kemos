@@ -10,9 +10,6 @@ Status CmdApic(const char* /*args*/, Output& out) {
   const uint32_t lapic_id = LocalApicId();
   const uint32_t lapic_version = LocalApicVersion();
   const uint32_t timer_hz = TimerLapicFrequency();
-  out.Text("lapic id=%u version=0x%x\n", lapic_id, lapic_version);
-  out.Text("lapic timer %u Hz (div 16), tick %u Hz\n", timer_hz,
-           TimerFrequency());
   out.BeginObject("lapic");
   out.Uint("id", lapic_id);
   out.Hex("version", lapic_version);
@@ -23,8 +20,6 @@ Status CmdApic(const char* /*args*/, Output& out) {
   out.BeginArray("ioapics");
   for (int i = 0; i < IoApicCount(); ++i) {
     const IoApicDetail d = IoApicGetDetail(i);
-    out.Text("ioapic id=%u version=0x%x entries=%u gsi_base=%u\n", d.id,
-             d.version, d.max_entries + 1u, d.gsi_base);
     out.BeginObject();
     out.Uint("id", d.id);
     out.Hex("version", d.version);
@@ -37,9 +32,6 @@ Status CmdApic(const char* /*args*/, Output& out) {
   out.BeginArray("routes");
   for (int i = 0; i < IoApicRouteCount(); ++i) {
     const IoApicRoute& r = IoApicGetRoute(i);
-    out.Text("irq %u -> gsi %u -> vector 0x%x %s %s\n", r.irq, r.gsi, r.vector,
-             r.active_low ? "active-low" : "active-high",
-             r.level_triggered ? "level" : "edge");
     out.BeginObject();
     out.Uint("irq", r.irq);
     out.Uint("gsi", r.gsi);
@@ -56,7 +48,6 @@ Status CmdApic(const char* /*args*/, Output& out) {
     if (d.handler == nullptr) {
       continue;
     }
-    out.Text("vector 0x%x hits %lu\n", v, d.count);
     out.BeginObject();
     out.Hex("vector", v);
     out.Uint("hits", d.count);
