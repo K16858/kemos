@@ -6,6 +6,7 @@ usage: test_json.py [--machine pc|q35|q35-full|q35-fs|q35-sata] [--internet]
 """
 import argparse
 import os
+import socket
 import struct
 import subprocess
 import sys
@@ -211,9 +212,18 @@ CASES = [
     ("run shellrun svc add a /b", True, {"output": "\"code\":\"refused\""}),
     ("run shellrun install sda sda", True, {"output": "\"code\":\"refused\""}),
     ("run shellrun run agent", True, {"output": "\"code\":\"refused\""}),
-    ("run shellrun run -b /bin/agent", True, {"output": "\"code\":\"refused\""}),
-    ("run shellrun cat /etc/kemos.conf", True, {"output": "\"code\":\"refused\""}),
-    ("run shellrun write /x/KEMOS.CONF a", True, {"output": "\"code\":\"refused\""}),
+    ("run shellrun run -b /bin/agent", RUN_FS, {"output": "\"code\":\"refused\""}),
+    ("run launch /bin/agent -x", RUN_FS, {"output": "permission denied"}),
+    ("run shellrun cat /etc/kemos.conf", RUN_FS, {"output": "\"code\":\"refused\""}),
+    ("run shellrun cat /ETC/../etc/Kemos.Conf", RUN_FS, {"output": "\"code\":\"refused\""}),
+    ("run shellrun cp /etc/kemos.conf /leak.txt", RUN_FS, {"output": "\"code\":\"refused\""}),
+    ("run shellrun write /etc/KEMOS.CONF a", RUN_FS, {"output": "\"code\":\"refused\""}),
+    ("run shellrun dread sda", True, {"output": "\"code\":\"refused\""}),
+    ("run launch /bin/cat /etc/kemos.conf", RUN_FS, {"output": "permission denied"}),
+    ("run cfgtest /bin/hello /etc/kemos.conf /ETC/KEMOS.CONF /etc/../etc/kemos.conf //etc/./kemos.conf",
+     RUN_FS, {"exit_code": 0, "output": "open /bin/hello: opened\nopen /etc/kemos.conf: failed\n"
+              "open /ETC/KEMOS.CONF: failed\nopen /etc/../etc/kemos.conf: failed\n"
+              "open //etc/./kemos.conf: failed\nconfig_get: -13\n"}),
     ("run shellrun run hello", True, {"output": "\"ok\":true"}),
     ("run agent -x", True, {"exit_code": 2, "output": "usage: agent"}),
     ("run agent -c /none.conf -p hi", True,
@@ -925,9 +935,9 @@ def agent_checks(k, report, machine, mocks):
     report.run("agent large request", big)
 
     def protected():
-        agent(claude, "tool read /etc/kemos.conf", output="is protected")
-        agent(claude, "tool read /ETC/Kemos.Conf", output="is protected")
-        agent(claude, "tool write /etc/kemos.conf x", output="is protected")
+        agent(claude, "tool read /etc/kemos.conf", output="permission denied")
+        agent(claude, "tool read /ETC/Kemos.Conf", output="permission denied")
+        agent(claude, "tool write /etc/kemos.conf x", output="permission denied")
         agent(claude, "tool read /ai/claude.conf", output="is protected")
         assert "ai_provider=claude" in k.call("cat /etc/kemos.conf")["content"]
     report.run("agent config file protected", protected)
@@ -962,6 +972,13 @@ def agent_checks(k, report, machine, mocks):
             k.send(b"hello\r")
             data = k.read_until(b"you> ")
             assert b"Mock reply to: hello" in data, data
+            long_line = "q" * 1500
+            for i in range(0, len(long_line), 25):
+                k.send(long_line[i:i + 25].encode())
+                time.sleep(0.1)
+            k.send(b"\r")
+            k.read_until(b"you> ", timeout=60)
+            assert mock.requests[-1]["conversation"][-1]["text"] == long_line
             k.send(b"tool shell uptime\r")
             data = k.read_until(b"approve? [y/N] ")
             assert b"[tool] shell: uptime" in data, data
@@ -970,7 +987,8 @@ def agent_checks(k, report, machine, mocks):
             assert b"tool result: {\"ok\":true" in data, data
             conv = mock.requests[-1]["conversation"]
             assert [m["role"] for m in conv] == [
-                "user", "assistant", "user", "assistant", "tool"], conv
+                "user", "assistant", "user", "assistant", "user", "assistant",
+                "tool"], conv
             k.send(b"tool shell uptime\r")
             k.read_until(b"approve? [y/N] ")
             k.send(b"n\r")
@@ -985,6 +1003,117 @@ def agent_checks(k, report, machine, mocks):
             k.reenter_machine_mode()
         return "approval y/n and read_file without prompt"
     report.run("agent approval on the console", interactive)
+
+
+def boundary_checks(k, report, machine, mocks):
+    if machine != "q35-fs":
+        return
+    claude = "/ai/claude.conf"
+
+    def agent_shell(cmd):
+        doc = k.call("run agent -c %s -p tool shell %s" % (claude, cmd))
+        check_doc(doc, True, {"exit_code": 0})
+        return doc["output"]
+
+    def default_config():
+        doc = k.call("run agent -p hello default")
+        check_doc(doc, True, {"exit_code": 0, "output": "Mock reply to: hello default"})
+        return doc["output"]
+    report.run("agent reads config via config_get", default_config)
+
+    def long_output():
+        check_doc(k.call("run agent -c /ai/openai.conf -p tool bigwrite /ai_big.txt"),
+                  True, {"output": "wrote 6000 bytes"})
+        doc = k.call("run cat /ai_big.txt")
+        check_doc(doc, True, {"exit_code": 0})
+        assert len(doc["output"]) == 6000 and not doc["truncated"], doc["truncated"]
+        check_doc(k.call("rm /ai_big.txt"), True)
+        return "%d bytes captured" % len(doc["output"])
+    report.run("process output longer than 2 KiB", long_output)
+
+    def no_leak_file():
+        assert not k.call("stat /leak.txt")["ok"]
+    report.run("config not copied", no_leak_file)
+
+    def not_agent():
+        check_doc(k.call("run cfgtest"), True, {"output": "config_get: -13"})
+        out = agent_shell("run cfgtest")
+        assert "config_get: -13" in out, out
+        out = agent_shell("run launch /bin/cfgtest")
+        assert "config_get: -13" in out, out
+        out = agent_shell("run -b cfgtest")
+        assert "refused" not in out, out
+    report.run("config_get only for the console agent", not_agent)
+
+    def no_recursion():
+        for cmd in ("run launch /bin/agent -x", "run -b /bin/agent -x",
+                    "run agent -x"):
+            out = agent_shell(cmd)
+            assert "refused" in out or "permission denied" in out, out
+            assert "usage: agent" not in out, out
+        check_doc(k.call("run launch /bin/agent -x"), True,
+                  {"output": "cannot spawn /bin/agent: permission denied"})
+        out = agent_shell("run launch /bin/launch /bin/agent -x")
+        assert "usage: agent" not in out, out
+    report.run("agent cannot be started by programs", no_recursion)
+
+    def config_via_shell():
+        out = agent_shell("cat /etc/kemos.conf")
+        assert "refused" in out and "ai_provider" not in out, out
+        out = agent_shell("stat /etc/kemos.conf")
+        assert "refused" in out, out
+        out = agent_shell("rm /etc/kemos.conf")
+        assert "refused" in out, out
+        assert "ai_provider=claude" in k.call("cat /etc/kemos.conf")["content"]
+    report.run("config unreachable from agent shell", config_via_shell)
+
+
+def leak_checks(k, report):
+    def listener(handler):
+        server = socket.socket()
+        server.bind(("0.0.0.0", 0))
+        server.listen(64)
+        threading.Thread(target=handler, args=(server,), daemon=True).start()
+        return server
+
+    def hold(server):
+        held = []
+        while True:
+            held.append(server.accept()[0])
+
+    def close(server):
+        while True:
+            threading.Timer(0.3, server.accept()[0].close).start()
+
+    def sockfault(port, count):
+        doc = k.call("run sockfault %d %d" % (port, count), timeout=30)
+        check_doc(doc, True, {"faulted": True,
+                              "output": "sockfault: %d connected" % count})
+
+    def usage():
+        return k.call("pages")["free_pages"], k.call("heap")["final"]["used"]
+
+    def closing_peer():
+        port = listener(close).getsockname()[1]
+        before = usage()
+        for _ in range(4):
+            sockfault(port, 3)
+            time.sleep(3)
+        assert usage() == before, (before, usage())
+        return "12 sockets abandoned by faulting processes; 8 slots reused"
+    report.run("sockets freed after faults", closing_peer)
+
+    def silent_peer():
+        port = listener(hold).getsockname()[1]
+        before = usage()
+        for _ in range(2):
+            sockfault(port, 3)
+        time.sleep(6)
+        sockfault(port, 8)
+        time.sleep(6)
+        assert usage() == before, (before, usage())
+        return "slots held by a silent peer are reclaimed"
+    report.run("connection slots reclaimed", silent_peer)
 
 
 def socket_checks(k, report, web_port, tls_port):
@@ -1481,11 +1610,13 @@ def main():
             if args.internet:
                 https_checks(k, report)
             agent_checks(k, report, args.machine, mocks)
+            boundary_checks(k, report, args.machine, mocks)
             if args.machine == "q35-fs":
                 tcc_checks(k, report)
                 fetch_checks(k, report)
             socket_checks(k, report, web.server_address[1],
                           web_tls.server_address[1])
+            leak_checks(k, report)
             meta_check(k, report)
             sse_check(k, report)
             kill_checks(k, report, args.machine)
