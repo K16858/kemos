@@ -2,6 +2,8 @@
 
 #include "block/block.hpp"
 #include "install/install.hpp"
+#include "install/setup.hpp"
+#include "shell/machine.hpp"
 #include "shell/command.hpp"
 
 namespace {
@@ -56,6 +58,28 @@ Status CmdInstall(const char* args, Output& out) {
   return Ok();
 }
 
+Status CmdSetup(const char* args, Output& out) {
+  if (args[0] != '\0') {
+    return UsageError();
+  }
+  if (MachineActive()) {
+    return Failure("setup is interactive: run `mode human` first",
+                   ErrorKind::kRefused);
+  }
+  SetupResult result;
+  ErrorKind kind;
+  const char* error = RunSetup(&result, &kind);
+  if (error != nullptr) {
+    return Failure(error, kind);
+  }
+  out.Str("disk", result.disk->name);
+  out.Str("partition", result.report.partition);
+  out.Str("data_partition", result.report.data_partition);
+  out.Uint("files", result.report.files);
+  out.Bool("verified", true);
+  return Ok();
+}
+
 Status CmdUpgrade(const char* args, Output& out) {
   char disk_name[16];
   char extra[2];
@@ -85,6 +109,8 @@ Status CmdUpgrade(const char* args, Output& out) {
 const Command kCommands[] = {
     {"install", "wipe a disk and install KEMOS (token = disk name)",
      "install DISK DISK", CmdInstall},
+    {"setup", "interactive installer (keyboard, disk, time zone, AI agent)",
+     "setup", CmdSetup},
     {"upgrade", "replace the system files of an installed disk (keeps config and data)",
      "upgrade DISK", CmdUpgrade},
 };
