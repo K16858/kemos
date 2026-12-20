@@ -11,7 +11,7 @@ import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MACHINES = ["pc", "q35", "q35-full", "q35-fs"]
+MACHINES = ["pc", "q35", "q35-full", "q35-fs", "q35-sata"]
 
 
 class StartError(Exception):
@@ -40,6 +40,15 @@ def qemu_args(machine, tmp, esp_drive, disk_image=None):
                   "-device", "nvme,serial=kemos0,drive=nvm",
                   "-device", "qemu-xhci",
                   "-device", "e1000e"]
+    if machine == "q35-sata":
+        image = disk_image or os.path.join(tmp, "sata.img")
+        if not disk_image:
+            subprocess.run([sys.executable,
+                            os.path.join(ROOT, "scripts", "make_disk.py"),
+                            image], check=True, stderr=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL)
+        qargs += ["-drive", "file=%s,if=none,id=sata,format=raw" % image,
+                  "-device", "ide-hd,drive=sata,bus=ide.1"]
     return qargs
 
 

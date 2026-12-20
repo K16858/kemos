@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Headless QEMU test runner: boots the OS, runs shell commands over COM1.
 
-usage: test_qemu.py [-f FILE] [-t SECONDS] [-m pc|q35|q35-full|q35-fs] [--raw]
+usage: test_qemu.py [-f FILE] [-t SECONDS] [-m pc|q35|q35-full|q35-fs|q35-sata] [--raw]
                     [--disk-image IMAGE] [-q=QEMU_ARG ...] [command ...]
 
 Machines:
@@ -13,6 +13,9 @@ Machines:
             --disk-image IMAGE uses that file in place (writes persist, so it
             can be checked with fsck.fat afterwards), otherwise a throwaway
             image is built
+  q35-sata  q35 + a FAT32 GPT image (scripts/make_disk.py) as a SATA disk next
+            to the ESP on the built-in AHCI controller; --disk-image works
+            as for q35-fs
 
 By default only the transcript from the kernel banner ("Hello, KEMOS!") on is
 printed, with ANSI escape sequences removed. --raw prints the whole serial
@@ -119,7 +122,7 @@ def main():
                     help="seconds to wait for each prompt")
     ap.add_argument("-m", "--machine", choices=MACHINES,
                     default="pc", help="machine preset (default: pc)")
-    ap.add_argument("--disk-image", help="disk image for the q35-fs machine")
+    ap.add_argument("--disk-image", help="disk image for the q35-fs and q35-sata machines")
     ap.add_argument("--raw", action="store_true",
                     help="print the whole serial stream unmodified")
     ap.add_argument("-q", "--qemu-arg", action="append", default=[],
