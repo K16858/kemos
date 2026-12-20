@@ -17,6 +17,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 from kemos import Crash, Kemos, KemosError
 import mock_claude
+import mock_web
 from vm import MACHINES, StartError
 
 DUMMY_KEY = "sk-ant-dummy-not-a-real-key"
@@ -475,6 +476,31 @@ def ai_checks(k, report, machine, mock):
         "hello", False, error="ai_max_tokens is not set"))
 
 
+def socket_checks(k, report, web_port, tls_port):
+    def httpget(args, exit_code, output):
+        def fn():
+            doc = k.call("run httpget " + args)
+            check_doc(doc, True, {"exit_code": exit_code, "output": output})
+            return str(doc)
+        return fn
+    base = "http://10.0.2.2:%d" % web_port
+    report.run("httpget status and body", httpget(
+        base + "/hello", 0, "HTTP/1.0 200 OK\nsocket hello\n"))
+    report.run("httpget 404", httpget(
+        base + "/nope", 0, "HTTP/1.0 404 Not Found\nmissing\n"))
+    report.run("httpget multi-segment body", httpget(
+        base + "/big", 0, "line 0149\n"))
+    report.run("httpget connection refused", httpget(
+        "http://10.0.2.2:1/", 1, "httpget: connect: connection reset"))
+    report.run("httpget bad scheme", httpget(
+        "ftp://10.0.2.2/", 2, "only http:// and https://"))
+    report.run("httpget bad port", httpget(
+        "http://10.0.2.2:99999/", 2, "bad port"))
+    report.run("httpget untrusted tls", httpget(
+        "https://10.0.2.2:%d/hello" % tls_port, 1,
+        "httpget: connect: permission denied (certificate rejected)"))
+
+
 def https_checks(k, report):
     def fetch(url, error=None):
         def fn():
@@ -486,6 +512,12 @@ def https_checks(k, report):
             return str(doc)
         return fn
     report.run("https example.com", fetch("https://example.com/"))
+    report.run("httpget dns+tls", case_runner(
+        k, "run httpget https://example.com/", True,
+        {"exit_code": 0, "output": "HTTP/1.0 200 OK"}))
+    report.run("httpget dns failure", case_runner(
+        k, "run httpget http://nonexistent.invalid/", True,
+        {"exit_code": 1, "output": "httpget: resolve:"}))
     report.run("https expired", fetch("https://expired.badssl.com/",
                                       "certificate expired"))
     report.run("https wrong host", fetch("https://wrong.host.badssl.com/",
@@ -721,6 +753,10 @@ def main():
     mock = mock_claude.make_server(api_key=DUMMY_KEY)
     mock_url = "http://10.0.2.2:%d" % mock.server_address[1]
     threading.Thread(target=mock.serve_forever, daemon=True).start()
+    web = mock_web.make_server()
+    web_tls = mock_web.make_server(tls_dir=tmp.name)
+    for server in (web, web_tls):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
     if args.machine == "q35-sata":
         make_disk(image, [])
         try:
@@ -751,6 +787,8 @@ def main():
             ai_checks(k, report, args.machine, mock)
             if args.machine == "q35-fs":
                 fetch_checks(k, report)
+            socket_checks(k, report, web.server_address[1],
+                          web_tls.server_address[1])
             meta_check(k, report)
             kill_checks(k, report, args.machine)
             udrv_checks(k, report, args.machine)
