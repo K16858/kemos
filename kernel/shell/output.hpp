@@ -31,8 +31,19 @@ class Output {
     out.id_ = id;
     return out;
   }
+  // JSON only, written to buf instead of the console. Output that does not
+  // fit is dropped and overflowed() becomes true.
+  static Output Capture(char* buf, size_t cap) {
+    Output out(true);
+    out.text_ = false;
+    out.capture_ = buf;
+    out.capture_cap_ = cap;
+    return out;
+  }
 
   bool json() const { return json_; }
+  size_t captured() const { return capture_len_; }
+  bool overflowed() const { return overflowed_; }
 
   void Str(const char* key, const char* value);
   // A string written in chunks. Text mode writes the bytes raw, without key.
@@ -77,6 +88,10 @@ class Output {
   bool json_;
   bool text_;
   bool machine_ = false;
+  char* capture_ = nullptr;
+  size_t capture_cap_ = 0;
+  size_t capture_len_ = 0;
+  bool overflowed_ = false;
   int64_t id_ = -1;
   bool opened_ = false;
   int depth_ = 0;

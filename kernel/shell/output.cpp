@@ -5,7 +5,15 @@
 #include "shell/printk.hpp"
 
 void Output::Write(const char* s) {
-  if (machine_) {
+  if (capture_ != nullptr) {
+    for (; *s != '\0'; ++s) {
+      if (capture_len_ == capture_cap_) {
+        overflowed_ = true;
+        return;
+      }
+      capture_[capture_len_++] = *s;
+    }
+  } else if (machine_) {
     MachineWrite(s);
   } else {
     printk("%s", s);
