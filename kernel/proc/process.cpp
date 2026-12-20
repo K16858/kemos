@@ -1,5 +1,7 @@
 #include "proc/process.hpp"
 
+#include <cstring>
+
 #include "cpu/interrupt_guard.hpp"
 #include "cpu/segment.hpp"
 #include "fs/vfs.hpp"
@@ -53,6 +55,7 @@ Process* AllocSlot() {
       p.faulted = false;
       p.capture = nullptr;
       p.heartbeat_tick = 0;
+      p.config_access = false;
       p.drv = nullptr;
       for (FdEntry& fd : p.fds) {
         fd.kind = FdKind::kFree;
@@ -180,7 +183,12 @@ void ProcessMain(void* arg) {
 int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
                  const char* const* argv, bool detached, Process* parent,
                  ProcessCapture* capture, const char** error,
-                 const PciDevice* grant) {
+                 const PciDevice* grant, bool console) {
+  const bool is_agent = strcmp(name, kAgentProgram) == 0;
+  if (is_agent && ProcessCurrent() != nullptr) {
+    *error = "the agent cannot be started by a program";
+    return -EACCES;
+  }
   Process* p = AllocSlot();
   if (p == nullptr) {
     *error = "too many processes";
@@ -212,6 +220,7 @@ int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
     return -EINVAL;
   }
   p->detached = detached;
+  p->config_access = console && is_agent;
 
   InterruptGuard guard;
   p->heartbeat_tick = TimerGetTicks();
@@ -231,7 +240,7 @@ int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
 
 int ProcessSpawnFile(const char* path, int argc, const char* const* argv,
                      bool detached, Process* parent, ProcessCapture* capture,
-                     const char** error, const PciDevice* grant) {
+                     const char** error, const PciDevice* grant, bool console) {
   VfsStatInfo info;
   FsError err = VfsStat(path, &info);
   if (err == FsError::kOk && (info.is_dir || info.size > kMaxElfFileSize)) {
@@ -251,7 +260,7 @@ int ProcessSpawnFile(const char* path, int argc, const char* const* argv,
   int pid = ErrnoFromFs(err);
   if (err == FsError::kOk) {
     pid = ProcessSpawn(BaseName(path), image, size, argc, argv, detached,
-                       parent, capture, error, grant);
+                       parent, capture, error, grant, console);
   } else {
     *error = FsErrorMessage(err);
   }

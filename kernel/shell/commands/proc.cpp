@@ -36,7 +36,7 @@ Status CmdProgs(const char* /*args*/, Output& out) {
   return Ok();
 }
 
-Status RunLine(const char* args, const PciDevice* grant, Output& out) {
+Status RunLine(const char* args, const PciDevice* grant, bool console, Output& out) {
   char line[kLineMax];
   size_t n = 0;
   for (; args[n] != '\0' && n + 1 < sizeof(line); ++n) {
@@ -105,12 +105,14 @@ Status RunLine(const char* args, const PciDevice* grant, Output& out) {
 
   const char* error = nullptr;
   const int pid =
-      from_file ? ProcessSpawnFile(path, argc, argv, background, nullptr, sink, &error, grant)
+      from_file ? ProcessSpawnFile(path, argc, argv, background, nullptr, sink, &error, grant, console)
                 : ProcessSpawn(program->name, program->begin, program->size(),
                                argc, argv, background, nullptr, sink, &error,
-                               grant);
+                               grant, console);
   if (pid < 0) {
-    return Failure(error, pid == -EBUSY ? ErrorKind::kBusy : ErrorKind::kFailed);
+    return Failure(error, pid == -EBUSY      ? ErrorKind::kBusy
+                          : pid == -EACCES ? ErrorKind::kRefused
+                                           : ErrorKind::kFailed);
   }
   if (background) {
     out.Uint("pid", static_cast<uint32_t>(pid));
@@ -133,7 +135,7 @@ Status RunLine(const char* args, const PciDevice* grant, Output& out) {
 
 // run [-b] <prog> [args...]
 Status CmdRun(const char* args, Output& out) {
-  return RunLine(args, nullptr, out);
+  return RunLine(args, nullptr, true, out);
 }
 
 // drvrun <bus:dev.fn> [-b] <prog> [args...]
@@ -147,7 +149,7 @@ Status CmdDrvrun(const char* args, Output& out) {
   if (device == nullptr) {
     return Failure("no such device", ErrorKind::kNotFound);
   }
-  return RunLine(p + 1, device, out);
+  return RunLine(p + 1, device, false, out);
 }
 
 const Command kCommands[] = {

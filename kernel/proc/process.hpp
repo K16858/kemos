@@ -64,6 +64,8 @@ struct Process {
   ProcessCapture* capture;
   // 最後にSYS_SVC_HEARTBEATを呼んだ時刻(起動時もここに記録する)
   uint64_t heartbeat_tick;
+  // コンソールの run で起動されたエージェントだけがSYS_CONFIG_GETを使える
+  bool config_access;
   // 割り当てられたPCIデバイスの状態。無ければnullptr
   UserDriver* drv;
   // ユーザfd(3以降)の実体
@@ -77,15 +79,19 @@ struct Process {
   WaitQueue waiters;
 };
 
+constexpr const char* kAgentProgram = "agent";
+
 // ELFイメージからプロセスを作って開始する。parentがあれば出力先(capture)は親のものを引き継ぐ。成功ならpid、失敗なら負のerrnoと*errorに理由
+// agentはユーザプロセスの文脈からは起動できない(-EACCES)。consoleは人間のコンソールの run からの起動で、agentだけがconfig_accessを得る
 int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
                  const char* const* argv, bool detached, Process* parent,
                  ProcessCapture* capture, const char** error,
-                 const PciDevice* grant = nullptr);
+                 const PciDevice* grant = nullptr, bool console = false);
 // VFS上のELFファイルを読み込んで、ProcessSpawnと同様に開始する
 int ProcessSpawnFile(const char* path, int argc, const char* const* argv,
                      bool detached, Process* parent, ProcessCapture* capture,
-                     const char** error, const PciDevice* grant = nullptr);
+                     const char** error, const PciDevice* grant = nullptr,
+                     bool console = false);
 // 終了を待って結果を返し、スロットを解放する。detachedや未知のpidはfalse
 // captureを指す全プロセスから外す。以後の出力はコンソールへ出る
 void ProcessDetachCapture(const ProcessCapture* capture);
