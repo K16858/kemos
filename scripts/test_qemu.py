@@ -39,6 +39,7 @@ from vm import MACHINES, StartError, Vm
 PROMPT = b"\n> "
 EXCEPTION = re.compile(rb"(^|\n)EXCEPTION \d+")
 ANSI = re.compile(r"\x1b\[[0-9;?=]*[A-Za-z]")
+ANSI_BYTES = re.compile(ANSI.pattern.encode())
 BANNER = re.compile(r"^Hello, KEMOS!$", re.M)
 GRACE = 0.5
 
@@ -78,7 +79,7 @@ def drain(sock, cur):
 def read_until_prompt(sock, transcript, deadline, what):
     cur = b""
     try:
-        while not cur.endswith(PROMPT):
+        while not ANSI_BYTES.sub(b"", cur).endswith(PROMPT):
             data = recv(sock, deadline - time.monotonic())
             if data is None:
                 raise Failure(EXIT_TIMEOUT, "timeout waiting for prompt after " + what)
