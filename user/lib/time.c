@@ -1,3 +1,4 @@
+#include <sys/time.h>
 #include <time.h>
 
 #include "ulib.h"
@@ -8,6 +9,13 @@ time_t time(time_t* out) {
     *out = now;
   }
   return now;
+}
+
+int gettimeofday(struct timeval* tv, void* tz) {
+  (void)tz;
+  tv->tv_sec = time(NULL);
+  tv->tv_usec = 0;
+  return 0;
 }
 
 clock_t clock(void) { return (clock_t)uptime_ms(); }
