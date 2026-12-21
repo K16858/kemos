@@ -416,6 +416,32 @@ int64_t SysGetcwd(Process* proc, uint64_t buf_addr, uint64_t cap) {
              : -EFAULT;
 }
 
+int64_t SysPipe(Process* proc, uint64_t fds_addr) {
+  const int read_slot = FreeFdSlot(proc);
+  if (read_slot < 0) {
+    return -EMFILE;
+  }
+  proc->fds[read_slot].kind = FdKind::kPipeRead;
+  const int write_slot = FreeFdSlot(proc);
+  proc->fds[read_slot].kind = FdKind::kFree;
+  if (write_slot < 0) {
+    return -EMFILE;
+  }
+  Pipe* pipe = PipeCreate();
+  if (pipe == nullptr) {
+    return -ENOMEM;
+  }
+  int32_t fds[2] = {read_slot, write_slot};
+  if (!UserCopy(proc->as, fds_addr, fds, sizeof(fds), true)) {
+    PipeCloseReader(pipe);
+    PipeCloseWriter(pipe);
+    return -EFAULT;
+  }
+  proc->fds[read_slot] = {FdKind::kPipeRead, 0, nullptr, 0, pipe};
+  proc->fds[write_slot] = {FdKind::kPipeWrite, 0, nullptr, 0, pipe};
+  return 0;
+}
+
 int64_t SysSpawn(Process* proc, uint64_t path_addr, uint64_t argv_addr) {
   char path[kVfsPathMax];
   char strings[kArgBytesMax];
@@ -755,6 +781,9 @@ extern "C" void SyscallDispatch(SyscallFrame* frame) {
     case SYS_TLS_CONNECT:
       result = SysConnect(proc, FdKind::kTls, frame->rdi, frame->rsi,
                           frame->rdx, frame->r10);
+      break;
+    case SYS_PIPE:
+      result = SysPipe(proc, frame->rdi);
       break;
     case SYS_SHELL:
       result = SysShell(proc, frame->rdi, frame->rsi, frame->rdx);

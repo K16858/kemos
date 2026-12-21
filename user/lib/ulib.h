@@ -57,3 +57,6 @@ long cell_width(unsigned long codepoint);
 
 // シェルの1行を実行し、結果のJSONをbuf(cap<=SHELL_BUF_MAX)へ書いて長さを返す。収まらなければ-ERANGE
 long shell_run(const char* line, char* buf, unsigned long cap);
+
+// パイプを作る。fds[0]が読み端、fds[1]が書き端のfd
+long pipe_open(int fds[2]);
