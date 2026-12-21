@@ -21,7 +21,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 from kemos import Crash, Kemos, KemosError, VmDied
 import mock_ai
 import mock_web
-from vm import MACHINES, SDK_TAR, StartError, sdk_args
+from vm import MACHINES, SDK_TAR, StartError, boot_args, sdk_args
 
 DUMMY_KEY = "dummy-not-a-real-key"
 EDITIONS = ("server", "desktop")
@@ -967,7 +967,7 @@ def svc_persistence(report):
 def make_disk(path, config, files=()):
     subprocess.run([sys.executable,
                     os.path.join(ROOT, "scripts", "make_disk.py"), path]
-                   + sdk_args() + ["--config=" + line for line in config]
+                   + sdk_args() + boot_args() + ["--config=" + line for line in config]
                    + ["--file=%s=%s" % item for item in files],
                    check=True, capture_output=True)
 
@@ -2245,7 +2245,8 @@ def install_checks(report):
                                   "verified": True})
             doc = k.call("mount")
             check_doc(doc, True)
-            assert sorted(m["path"] for m in doc["mounts"]) == ["/", "/data"], doc
+            assert sorted(m["path"] for m in doc["mounts"]) == [
+                "/", "/mnt/%sp1" % name, "/mnt/%sp2" % name], doc
             return str(doc)
     guarded("upgrade: run", upgrade)
 
