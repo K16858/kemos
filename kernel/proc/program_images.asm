@@ -42,4 +42,5 @@ PROGRAM cwdtest
 PROGRAM yes
 PROGRAM head
 PROGRAM wc
+PROGRAM more
 PROGRAM agent
