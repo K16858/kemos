@@ -1943,6 +1943,62 @@ def fsops_checks(k, report, machine):
     report.run("umount errors", umount_errors)
 
 
+def util_checks(k, report, machine):
+    if machine != "q35-fs":
+        return
+
+    def ok(cmd, expect=None):
+        doc = k.call(cmd)
+        check_doc(doc, True, expect)
+        return doc
+
+    def out(cmd, code=0):
+        doc = ok(cmd)
+        assert doc["exit_code"] == code, (cmd, doc)
+        return doc["output"]
+
+    def eq(cmd, want, code=0):
+        got = out(cmd, code)
+        assert got == want, (cmd, got, want)
+
+    def make_file(path, lines):
+        ok("write %s x" % path)
+        ok("rm " + path)
+        for line in lines:
+            ok("echo %s >> %s" % (line, path))
+
+    def grep():
+        make_file("/g.txt", ["Apple pie", "banana", "cherry tart",
+                             "apple", "a.c", "abc"])
+        eq("grep apple /g.txt", "apple\n")
+        eq("grep -i apple /g.txt", "Apple pie\napple\n")
+        eq("grep -n an /g.txt", "2:banana\n")
+        eq("grep -c a /g.txt", "5\n")
+        eq("grep -v a /g.txt", "Apple pie\n")
+        eq("grep -vc a /g.txt", "1\n")
+        eq("grep ^a /g.txt", "apple\na.c\nabc\n")
+        eq("grep e$ /g.txt", "Apple pie\napple\n")
+        eq("grep ^apple$ /g.txt", "apple\n")
+        eq("grep a.c /g.txt", "a.c\nabc\n")
+        eq("grep a\\.c /g.txt", "a.c\n")
+        eq("grep ^ab*c$ /g.txt", "abc\n")
+        eq("grep ^a.*c$ /g.txt", "a.c\nabc\n")
+        eq("grep [bc]an /g.txt", "banana\n")
+        eq("grep ^[a-c][a-z]* /g.txt", "banana\ncherry tart\napple\na.c\nabc\n")
+        eq("grep ^[^a-b] /g.txt", "Apple pie\ncherry tart\n")
+        eq("grep -i ^[a]pple /g.txt", "Apple pie\napple\n")
+        eq("grep zzz /g.txt", "", 1)
+        eq("grep -c zzz /g.txt", "0\n", 1)
+        eq("cat /g.txt | grep an", "banana\n")
+        assert out("grep -n a /g.txt /g.txt").startswith("/g.txt:2:banana\n")
+        assert "unterminated" in out("grep [a /g.txt", 2)
+        assert "cannot read" in out("grep a /nosuch", 2)
+        assert "usage" in out("grep", 2)
+        ok("rm /g.txt")
+        return "grep: options, anchors, classes, pipes"
+    report.run("grep", grep)
+
+
 def pipe_checks(k, report, machine):
     if machine != "q35-fs":
         return
@@ -2641,6 +2697,7 @@ def main():
                 io_checks(k, report)
             cwd_checks(k, report, args.machine)
             fsops_checks(k, report, args.machine)
+            util_checks(k, report, args.machine)
             pipe_checks(k, report, args.machine)
             console_checks(k, report, args.machine)
             kill_checks(k, report, args.machine)

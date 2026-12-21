@@ -79,6 +79,35 @@ long readdir(int fd, struct UserDirent* entry) {
   return syscall3(SYS_READDIR, fd, (long)entry, 0);
 }
 
+char* read_all(int fd, size_t* len) {
+  size_t cap = 4096;
+  size_t used = 0;
+  char* data = malloc(cap);
+  while (data != NULL) {
+    if (used + 1 == cap) {
+      cap *= 2;
+      char* grown = realloc(data, cap);
+      if (grown == NULL) {
+        free(data);
+        return NULL;
+      }
+      data = grown;
+    }
+    const long n = read(fd, data + used, cap - used - 1);
+    if (n < 0) {
+      free(data);
+      return NULL;
+    }
+    if (n == 0) {
+      data[used] = '\0';
+      *len = used;
+      return data;
+    }
+    used += (size_t)n;
+  }
+  return NULL;
+}
+
 int mkdir(const char* path, unsigned int mode) {
   (void)mode;
   return (int)Result(syscall3(SYS_MKDIR, (long)path, 0, 0));

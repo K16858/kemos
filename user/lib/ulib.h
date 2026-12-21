@@ -28,6 +28,8 @@ static inline long syscall4(long number, long a1, long a2, long a3, long a4) {
 long sleep_ms(unsigned long ms);
 unsigned long uptime_ms(void);
 long readdir(int fd, struct UserDirent* entry);
+// fdの残りをすべて読み、NUL終端したmalloc済みバッファを返す(*lenは本体の長さ)。失敗はNULL
+char* read_all(int fd, size_t* len);
 long spawn(const char* path, const char* const* argv);
 long wait(long pid);
 // IPv4アドレスは a<<24|b<<16|c<<8|d。timeout_msは接続とそのfdの受信待ちの上限

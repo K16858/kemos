@@ -43,4 +43,5 @@ PROGRAM yes
 PROGRAM head
 PROGRAM wc
 PROGRAM more
+PROGRAM grep
 PROGRAM agent
