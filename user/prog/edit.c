@@ -7,11 +7,12 @@
 #include <unistd.h>
 
 #include "ulib.h"
+#include "utf8.h"
 
-// 1バイト=1桁として扱う。UTF-8はバイト列のまま読み書きでき、画面では'?'になる
+// 行はUTF-8のバイト列。カーソルはコードポイントの境界のバイト位置、画面上の桁は表示幅(全角は2桁)で数える
 enum {
   kTabWidth = 8,
-  kKeyUp = 1000,
+  kKeyUp = 0x110000,
   kKeyDown,
   kKeyRight,
   kKeyLeft,
@@ -28,6 +29,7 @@ enum {
   kCtrlS = 19,
   kMaxCols = 256,
   kMaxRows = 64,
+  kMaxRowBytes = kMaxCols * 4 + 1,
 };
 
 typedef struct {
@@ -48,7 +50,7 @@ static char g_msg[kMaxCols];
 static char g_query[kMaxCols];
 static char g_prompt_text[kMaxCols];
 static int g_prompting;
-static char g_shadow[kMaxRows][kMaxCols + 1];
+static char g_shadow[kMaxRows][kMaxRowBytes];
 
 static char* g_out;
 static size_t g_out_len, g_out_cap;
@@ -244,37 +246,119 @@ static int save(void) {
   return 0;
 }
 
+static int char_len(const Line* l, int at) {
+  unsigned cp;
+  return at < l->len ? utf8_decode((const unsigned char*)l->s + at, l->len - at, &cp) : 1;
+}
+
 static int render_col(const Line* l, int cx) {
   int col = 0;
-  for (int i = 0; i < cx; ++i) {
-    col += l->s[i] == '\t' ? kTabWidth - col % kTabWidth : 1;
+  for (int i = 0; i < cx;) {
+    unsigned cp;
+    i += utf8_decode((const unsigned char*)l->s + i, l->len - i, &cp);
+    col += cp == '\t' ? kTabWidth - col % kTabWidth : utf8_cells(cp);
   }
   return col;
 }
 
-static void format_row(int filerow, char* dst) {
+// 表示桁rx以下で最も右の文字境界のバイト位置
+static int col_to_index(const Line* l, int rx) {
+  int col = 0;
+  int i = 0;
+  while (i < l->len) {
+    unsigned cp;
+    const int n = utf8_decode((const unsigned char*)l->s + i, l->len - i, &cp);
+    col += cp == '\t' ? kTabWidth - col % kTabWidth : utf8_cells(cp);
+    if (col > rx) {
+      break;
+    }
+    i += n;
+  }
+  return i;
+}
+
+static int str_cells(const char* s) {
+  int cells = 0;
+  const int len = (int)strlen(s);
+  for (int i = 0; i < len;) {
+    unsigned cp;
+    i += utf8_decode((const unsigned char*)s + i, len - i, &cp);
+    cells += utf8_cells(cp);
+  }
+  return cells;
+}
+
+// srcの先頭から表示幅max_cellsに収まる分だけをdstへ写し、NUL終端する。幅を返す
+static int copy_cells(char* dst, const char* src, int max_cells) {
+  int cells = 0;
   int n = 0;
+  const int len = (int)strlen(src);
+  for (int i = 0; i < len;) {
+    unsigned cp;
+    const int used = utf8_decode((const unsigned char*)src + i, len - i, &cp);
+    if (cells + utf8_cells(cp) > max_cells) {
+      break;
+    }
+    cells += utf8_cells(cp);
+    memcpy(dst + n, src + i, (size_t)used);
+    n += used;
+    i += used;
+  }
+  dst[n] = '\0';
+  return cells;
+}
+
+static int put_utf8(char* dst, unsigned cp) {
+  if (cp < 0x80) {
+    dst[0] = (char)cp;
+    return 1;
+  }
+  if (cp < 0x800) {
+    dst[0] = (char)(0xc0 | cp >> 6);
+    dst[1] = (char)(0x80 | (cp & 0x3f));
+    return 2;
+  }
+  if (cp < 0x10000) {
+    dst[0] = (char)(0xe0 | cp >> 12);
+    dst[1] = (char)(0x80 | (cp >> 6 & 0x3f));
+    dst[2] = (char)(0x80 | (cp & 0x3f));
+    return 3;
+  }
+  dst[0] = (char)(0xf0 | cp >> 18);
+  dst[1] = (char)(0x80 | (cp >> 12 & 0x3f));
+  dst[2] = (char)(0x80 | (cp >> 6 & 0x3f));
+  dst[3] = (char)(0x80 | (cp & 0x3f));
+  return 4;
+}
+
+// 画面1行ぶんの文字列を作り、使った表示幅を返す。左端(g_coloff)や右端で全角が切れる所は空白にする
+static int format_row(int filerow, char* dst) {
+  int n = 0;
+  int cells = 0;
   if (filerow < g_nlines) {
     const Line* l = &g_lines[filerow];
     int col = 0;
-    for (int i = 0; i < l->len && n < g_cols; ++i) {
-      unsigned char c = (unsigned char)l->s[i];
-      if (c == '\t') {
-        int w = kTabWidth - col % kTabWidth;
-        for (int k = 0; k < w; ++k, ++col) {
-          if (col >= g_coloff && n < g_cols) {
-            dst[n++] = ' ';
-          }
+    for (int i = 0; i < l->len && col < g_coloff + g_cols;) {
+      unsigned cp;
+      i += utf8_decode((const unsigned char*)l->s + i, l->len - i, &cp);
+      const int w = cp == '\t' ? kTabWidth - col % kTabWidth : utf8_cells(cp);
+      if (col + w > g_coloff + g_cols) {
+        break;
+      }
+      if (cp == '\t' || col < g_coloff) {
+        for (int k = col < g_coloff ? g_coloff : col; k < col + w; ++k) {
+          dst[n++] = ' ';
+          ++cells;
         }
       } else {
-        if (col >= g_coloff) {
-          dst[n++] = c >= 0x20 && c < 0x7f ? (char)c : '?';
-        }
-        ++col;
+        n += put_utf8(dst + n, cp < 0x20 || cp == 0x7f ? '?' : cp);
+        cells += w;
       }
+      col += w;
     }
   }
   dst[n] = '\0';
+  return cells;
 }
 
 static void scroll(int rx) {
@@ -293,7 +377,7 @@ static void scroll(int rx) {
   }
 }
 
-static void put_row(int row, const char* text, int reverse) {
+static void put_row(int row, const char* text, int cells, int reverse) {
   if (strcmp(g_shadow[row], text) == 0) {
     return;
   }
@@ -307,7 +391,7 @@ static void put_row(int row, const char* text, int reverse) {
   out_str(text);
   if (reverse) {
     out_str("\x1b[0m");
-  } else if ((int)strlen(text) < g_cols) {
+  } else if (cells < g_cols) {
     out_str("\x1b[K");
   }
 }
@@ -316,30 +400,33 @@ static void render(void) {
   const int rx = g_cy < g_nlines ? render_col(&g_lines[g_cy], g_cx) : 0;
   scroll(rx);
   out_str("\x1b[?25l");
-  char text[kMaxCols + 1];
+  char text[kMaxRowBytes];
   for (int row = 0; row < g_rows - 2; ++row) {
-    format_row(g_rowoff + row, text);
-    put_row(row, text, 0);
+    const int cells = format_row(g_rowoff + row, text);
+    put_row(row, text, cells, 0);
   }
   char left[kMaxCols];
   char right[64];
   snprintf(left, sizeof(left), " %s%s", g_path, g_modified ? " [modified]" : "");
   snprintf(right, sizeof(right), "Ln %d/%d Col %d ", g_cy + 1, g_nlines, rx + 1);
   const int width = g_cols - 1;
-  int llen = (int)strlen(left);
   const int rlen = (int)strlen(right);
-  memset(text, ' ', (size_t)width);
-  text[width] = '\0';
-  memcpy(text, left, (size_t)(llen < width ? llen : width));
-  if (width - rlen > llen) {
-    memcpy(text + width - rlen, right, (size_t)rlen);
+  const int lcells = copy_cells(text, left, width);
+  int n = (int)strlen(text);
+  const int right_at = width - rlen > lcells ? width - rlen : width;
+  memset(text + n, ' ', (size_t)(right_at - lcells));
+  n += right_at - lcells;
+  if (right_at < width) {
+    memcpy(text + n, right, (size_t)rlen);
+    n += rlen;
   }
-  put_row(g_rows - 2, text, 1);
-  snprintf(text, (size_t)g_cols, "%s", g_prompting ? g_prompt_text : g_msg);
-  put_row(g_rows - 1, text, 0);
+  text[n] = '\0';
+  put_row(g_rows - 2, text, width, 1);
+  const int mcells = copy_cells(text, g_prompting ? g_prompt_text : g_msg, g_cols - 1);
+  put_row(g_rows - 1, text, mcells, 0);
   char pos[32];
   if (g_prompting) {
-    snprintf(pos, sizeof(pos), "\x1b[%d;%dH", g_rows, (int)strlen(text) + 1);
+    snprintf(pos, sizeof(pos), "\x1b[%d;%dH", g_rows, mcells + 1);
   } else {
     snprintf(pos, sizeof(pos), "\x1b[%d;%dH", g_cy - g_rowoff + 1, rx - g_coloff + 1);
   }
@@ -370,6 +457,22 @@ static int in_byte(void) {
 
 static int read_key(void) {
   int c = in_byte();
+  if (c >= 0xc0) {
+    unsigned char bytes[4] = {(unsigned char)c};
+    const int total = c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : 2;
+    for (int i = 1; i < total; ++i) {
+      const int next = in_byte();
+      if (next < 0) {
+        return -1;
+      }
+      bytes[i] = (unsigned char)next;
+    }
+    unsigned cp;
+    return utf8_decode(bytes, total, &cp) == total ? (int)cp : 0;
+  }
+  if (c >= 0x80) {
+    return 0;
+  }
   if (c != 0x1b || g_in_pos == g_in_len || g_in[g_in_pos] != '[') {
     return c == 0x1b ? kKeyEsc : c;
   }
@@ -421,10 +524,11 @@ static int prompt(const char* label, char* buf, int cap) {
       break;
     }
     if ((c == 0x7f || c == 8) && len > 0) {
-      buf[--len] = '\0';
-    } else if (c >= 0x20 && c < 0x7f && len + 1 < cap &&
-               (int)strlen(label) + len + 2 < g_cols) {
-      buf[len++] = (char)c;
+      len = utf8_prev((const unsigned char*)buf, len);
+      buf[len] = '\0';
+    } else if (c >= 0x20 && c != 0x7f && c < kKeyUp && len + 4 < cap &&
+               str_cells(label) + str_cells(buf) + 3 < g_cols) {
+      len += put_utf8(buf + len, (unsigned)c);
       buf[len] = '\0';
     }
   }
@@ -433,9 +537,11 @@ static int prompt(const char* label, char* buf, int cap) {
   return result;
 }
 
-static void insert_char(char c) {
-  line_insert(&g_lines[g_cy], g_cx, &c, 1);
-  ++g_cx;
+static void insert_char(unsigned cp) {
+  char bytes[4];
+  const int n = put_utf8(bytes, cp);
+  line_insert(&g_lines[g_cy], g_cx, bytes, n);
+  g_cx += n;
   g_modified = 1;
 }
 
@@ -451,8 +557,9 @@ static void insert_newline(void) {
 
 static void delete_back(void) {
   if (g_cx > 0) {
-    line_remove(&g_lines[g_cy], g_cx - 1, 1);
-    --g_cx;
+    const int prev = utf8_prev((const unsigned char*)g_lines[g_cy].s, g_cx);
+    line_remove(&g_lines[g_cy], prev, g_cx - prev);
+    g_cx = prev;
   } else if (g_cy > 0) {
     Line* prev = &g_lines[g_cy - 1];
     g_cx = prev->len;
@@ -468,7 +575,7 @@ static void delete_back(void) {
 static void delete_forward(void) {
   Line* l = &g_lines[g_cy];
   if (g_cx < l->len) {
-    line_remove(l, g_cx, 1);
+    line_remove(l, g_cx, char_len(l, g_cx));
   } else if (g_cy + 1 < g_nlines) {
     line_insert(l, l->len, g_lines[g_cy + 1].s, g_lines[g_cy + 1].len);
     lines_remove(g_cy + 1);
@@ -478,17 +585,13 @@ static void delete_forward(void) {
   g_modified = 1;
 }
 
-static void clamp_cx(void) {
-  if (g_cx > g_lines[g_cy].len) {
-    g_cx = g_lines[g_cy].len;
-  }
-}
-
 static void move_key(int key) {
+  const int rx = render_col(&g_lines[g_cy], g_cx);
+  int vertical = 0;
   switch (key) {
     case kKeyLeft:
       if (g_cx > 0) {
-        --g_cx;
+        g_cx = utf8_prev((const unsigned char*)g_lines[g_cy].s, g_cx);
       } else if (g_cy > 0) {
         --g_cy;
         g_cx = g_lines[g_cy].len;
@@ -496,18 +599,20 @@ static void move_key(int key) {
       break;
     case kKeyRight:
       if (g_cx < g_lines[g_cy].len) {
-        ++g_cx;
+        g_cx += char_len(&g_lines[g_cy], g_cx);
       } else if (g_cy + 1 < g_nlines) {
         ++g_cy;
         g_cx = 0;
       }
       break;
     case kKeyUp:
+      vertical = 1;
       if (g_cy > 0) {
         --g_cy;
       }
       break;
     case kKeyDown:
+      vertical = 1;
       if (g_cy + 1 < g_nlines) {
         ++g_cy;
       }
@@ -519,13 +624,17 @@ static void move_key(int key) {
       g_cx = g_lines[g_cy].len;
       break;
     case kKeyPageUp:
+      vertical = 1;
       g_cy = g_cy > g_rows - 2 ? g_cy - (g_rows - 2) : 0;
       break;
     case kKeyPageDown:
+      vertical = 1;
       g_cy = g_cy + (g_rows - 2) < g_nlines ? g_cy + (g_rows - 2) : g_nlines - 1;
       break;
   }
-  clamp_cx();
+  if (vertical) {
+    g_cx = col_to_index(&g_lines[g_cy], rx);
+  }
 }
 
 static void find(void) {
@@ -542,7 +651,7 @@ static void find(void) {
   for (int i = 0; i <= g_nlines; ++i) {
     const int row = (g_cy + i) % g_nlines;
     const Line* l = &g_lines[row];
-    const int from = i == 0 ? g_cx + 1 : 0;
+    const int from = i == 0 ? g_cx + char_len(l, g_cx) : 0;
     if (from > l->len || l->len == 0) {
       continue;
     }
@@ -642,8 +751,8 @@ int main(int argc, char** argv) {
         move_key(key);
         break;
       default:
-        if (key == '\t' || (key >= 0x20 && key != 0x7f && key < 256)) {
-          insert_char((char)key);
+        if (key == '\t' || (key >= 0x20 && key != 0x7f && key < kKeyUp)) {
+          insert_char((unsigned)key);
         }
         break;
     }
