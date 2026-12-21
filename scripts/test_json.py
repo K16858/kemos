@@ -801,6 +801,14 @@ def udrv_checks(k, report, machine):
         return "mac, port io, dma, msi ok"
     report.run("udrv sample driver", sample_driver)
 
+    def rtl8168_probe_failure():
+        before = free_pages()
+        drvrun("rtl8168d", True, {
+            "exit_code": 1, "output": "rtl8168d: unsupported device 8086:10d3"})
+        assert free_pages() == before, "pages leaked"
+        return "refuses a device that is not an RTL8168"
+    report.run("udrv rtl8168d probe failure", rtl8168_probe_failure)
+
     def no_grant():
         check_doc(k.call("run nicdrv"), True,
                   {"exit_code": 1, "output": "cfg_read failed"})
