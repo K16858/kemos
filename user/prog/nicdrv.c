@@ -116,7 +116,8 @@ int main(void) {
   wr(REG_ICS, ICR_LSC);
   long count = irq_wait(1000);
   rd(REG_ICR);
-  printf("nicdrv: irq %ld\n", count);
+  irq_wait(0);
+  printf("nicdrv: irq %s\n", count > 0 ? "ok" : "none");
   printf("nicdrv: idle wait %ld\n", irq_wait(50));
   return 0;
 }

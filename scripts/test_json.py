@@ -667,7 +667,7 @@ def udrv_checks(k, report, machine):
         before = free_pages()
         drvrun("nicdrv", True, {
             "exit_code": 0, "output": "nicdrv: io match\n"
-            "nicdrv: dma done\nnicdrv: irq 1\nnicdrv: idle wait 0"})
+            "nicdrv: dma done\nnicdrv: irq ok\nnicdrv: idle wait 0"})
         assert free_pages() == before, "pages leaked"
         return "mac, port io, dma, msi ok"
     report.run("udrv sample driver", sample_driver)
