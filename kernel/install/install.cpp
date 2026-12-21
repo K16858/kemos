@@ -155,15 +155,6 @@ bool ReplaceImage(FatVolume* vol, const Image& image) {
                                    FsError::kOk;
 }
 
-FsError MakeDir(FatVolume* vol, const char* path) {
-  FatEntry dir;
-  const FsError found = FatLookup(vol, path, &dir);
-  if (found == FsError::kOk) {
-    return FatIsDir(dir) ? FsError::kOk : FsError::kExists;
-  }
-  return found == FsError::kNotFound ? FatCreate(vol, path, true, &dir) : found;
-}
-
 bool VerifyImage(FatVolume* vol, const Image& image) {
   FatEntry entry;
   if (FatLookup(vol, image.path, &entry) != FsError::kOk ||
@@ -222,7 +213,7 @@ const char* WriteConfig(FatVolume* vol, const char* config) {
   FatCursor cursor = {};
   uint32_t done;
   const uint32_t size = static_cast<uint32_t>(strlen(config));
-  if (MakeDir(vol, "/etc") != FsError::kOk ||
+  if (FatMakeDir(vol, "/etc") != FsError::kOk ||
       FatCreate(vol, kConfigPath, false, &entry) != FsError::kOk ||
       FatWrite(vol, &entry, &cursor, 0, config, size, &done) != FsError::kOk ||
       done != size) {
@@ -450,11 +441,11 @@ const char* Upgrade(BlockDevice* disk, InstallReport* report,
     RestoreMounts(saved, saved_count);
     return Fail(kind, ErrorKind::kIo, "system volume does not mount");
   }
-  if (MakeDir(vol, kDataMount) != FsError::kOk) {
+  if (FatMakeDir(vol, kDataMount) != FsError::kOk) {
     error = "mkdir failed";
   }
   for (int i = 0; error == nullptr && i < g_sdk_dir_count; ++i) {
-    if (MakeDir(vol, g_sdk_dirs[i]) != FsError::kOk) {
+    if (FatMakeDir(vol, g_sdk_dirs[i]) != FsError::kOk) {
       error = "mkdir failed";
     }
   }

@@ -1159,6 +1159,15 @@ FsError FatTruncate(FatVolume* vol, FatEntry* file, uint32_t size) {
   return Sync(vol, r);
 }
 
+FsError FatMakeDir(FatVolume* vol, const char* path) {
+  FatEntry dir;
+  const FsError found = FatLookup(vol, path, &dir);
+  if (found == FsError::kOk) {
+    return FatIsDir(dir) ? FsError::kOk : FsError::kExists;
+  }
+  return found == FsError::kNotFound ? FatCreate(vol, path, true, &dir) : found;
+}
+
 FsError FatCreate(FatVolume* vol, const char* path, bool directory,
                   FatEntry* out) {
   FatEntry parent;

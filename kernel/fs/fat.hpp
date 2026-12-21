@@ -86,5 +86,7 @@ FsError FatTruncate(FatVolume* vol, FatEntry* file, uint32_t size);
 
 FsError FatCreate(FatVolume* vol, const char* path, bool directory,
                   FatEntry* out);
+// Creates the directory unless it already exists.
+FsError FatMakeDir(FatVolume* vol, const char* path);
 // Removes a file or an empty directory.
 FsError FatRemove(FatVolume* vol, const char* path);
