@@ -3,6 +3,8 @@
 #include <cstring>
 
 #include "cpu/interrupt_guard.hpp"
+#include "graphics/font.hpp"
+#include "lib/utf8.hpp"
 
 namespace {
 
@@ -35,6 +37,10 @@ size_t g_history_count = 0;
 // 履歴を辿っている位置。g_history_count なら編集中の行
 size_t g_history_pos = 0;
 char g_saved[kReadLineMax];
+
+uint8_t g_utf8[4];
+size_t g_utf8_length = 0;
+size_t g_utf8_total = 0;
 
 bool g_raw = false;
 char g_raw_buffer[kRawMax];
@@ -83,6 +89,34 @@ void Repeat(const char* unit, size_t unit_len, size_t times) {
   }
 }
 
+size_t PrevStart(size_t position) {
+  do {
+    --position;
+  } while (position > 0 && (static_cast<uint8_t>(g_buffer[position]) & 0xc0) == 0x80);
+  return position;
+}
+
+size_t CharLength(size_t position) {
+  char32_t cp;
+  return Utf8Decode(g_buffer + position, g_length - position, &cp);
+}
+
+struct Extent {
+  size_t cells = 0;
+  size_t chars = 0;
+};
+
+Extent Measure(size_t from, size_t to) {
+  Extent extent;
+  while (from < to) {
+    char32_t cp;
+    from += Utf8Decode(g_buffer + from, g_length - from, &cp);
+    extent.cells += LookupGlyph(cp).cells;
+    ++extent.chars;
+  }
+  return extent;
+}
+
 void MoveLeft(size_t n) { Repeat("\x1b[D", 3, n); }
 
 void MoveRight(size_t n) { Repeat("\x1b[C", 3, n); }
@@ -90,9 +124,9 @@ void MoveRight(size_t n) { Repeat("\x1b[C", 3, n); }
 // 画面上のカーソルをg_cursorからpositionへ動かし、g_cursorも更新する
 void MoveTo(size_t position) {
   if (position < g_cursor) {
-    MoveLeft(g_cursor - position);
+    MoveLeft(Measure(position, g_cursor).cells);
   } else {
-    MoveRight(position - g_cursor);
+    MoveRight(Measure(g_cursor, position).cells);
   }
   g_cursor = position;
 }
@@ -107,24 +141,24 @@ void Insert(const char* text, size_t n) {
   g_length += n;
   g_cursor += n;
   Print(g_buffer + g_cursor - n, g_length - g_cursor + n);
-  MoveLeft(g_length - g_cursor);
+  MoveLeft(Measure(g_cursor, g_length).cells);
 }
 
 void EraseRange(size_t from, size_t to) {
   MoveTo(to);
-  const size_t n = to - from;
-  Repeat("\b", 1, n);
+  const Extent erased = Measure(from, to);
+  Repeat("\b", 1, erased.chars);
   g_cursor = from;
   memmove(g_buffer + from, g_buffer + to, g_length - to + 1);
-  g_length -= n;
+  g_length -= to - from;
   Print(g_buffer + from, g_length - from);
-  Repeat(" ", 1, n);
-  MoveLeft(g_length - from + n);
+  Repeat(" ", 1, erased.cells);
+  MoveLeft(Measure(from, g_length).cells + erased.cells);
 }
 
 void ReplaceLine(const char* text) {
   MoveTo(g_length);
-  Repeat("\b", 1, g_length);
+  Repeat("\b", 1, Measure(0, g_length).chars);
   g_length = 0;
   g_cursor = 0;
   g_buffer[0] = '\0';
@@ -167,12 +201,12 @@ void Navigate(char final, unsigned param, unsigned modifier) {
       break;
     case 'C':
       if (g_cursor < g_length) {
-        MoveTo(g_cursor + 1);
+        MoveTo(g_cursor + CharLength(g_cursor));
       }
       break;
     case 'D':
       if (g_cursor > 0) {
-        MoveTo(g_cursor - 1);
+        MoveTo(PrevStart(g_cursor));
       }
       break;
     case 'H':
@@ -187,7 +221,7 @@ void Navigate(char final, unsigned param, unsigned modifier) {
       } else if (param == 4 || param == 8) {
         MoveTo(g_length);
       } else if (param == 3 && g_cursor < g_length) {
-        EraseRange(g_cursor, g_cursor + 1);
+        EraseRange(g_cursor, g_cursor + CharLength(g_cursor));
       }
       break;
   }
@@ -213,6 +247,31 @@ void PushEscape(char c) {
       Navigate(c, g_param, 0);
     }
   }
+}
+
+// 0x80以上のバイトを1文字分ためて挿入する。ためている間や不正な並びは true を返して捨てる
+bool PushUtf8(char c) {
+  const uint8_t byte = static_cast<uint8_t>(c);
+  if (byte < 0x80) {
+    g_utf8_length = 0;
+    return false;
+  }
+  if (byte >= 0xc0) {
+    g_utf8_length = 0;
+    g_utf8_total = byte >= 0xf0 ? 4 : byte >= 0xe0 ? 3 : 2;
+  } else if (g_utf8_length == 0) {
+    return true;
+  }
+  g_utf8[g_utf8_length++] = byte;
+  if (g_utf8_length == g_utf8_total) {
+    g_utf8_length = 0;
+    char32_t cp;
+    if (Utf8Decode(reinterpret_cast<const char*>(g_utf8), g_utf8_total, &cp) ==
+        g_utf8_total) {
+      Insert(reinterpret_cast<const char*>(g_utf8), g_utf8_total);
+    }
+  }
+  return true;
 }
 
 }  // namespace
@@ -253,6 +312,9 @@ void ReadLinePushChar(char c) {
   if (c != '\x1b' && g_console != nullptr) {
     g_console->ScrollToBottom();
   }
+  if (PushUtf8(c)) {
+    return;
+  }
   switch (c) {
     case '\x1b':
       g_escape = Escape::kEsc;
@@ -263,7 +325,7 @@ void ReadLinePushChar(char c) {
       break;
     case '\b':
       if (g_cursor > 0) {
-        EraseRange(g_cursor - 1, g_cursor);
+        EraseRange(PrevStart(g_cursor), g_cursor);
       }
       break;
     case '\t':
@@ -360,7 +422,7 @@ void ReadLineInsert(const char* text) {
 void ReadLineReprint() {
   InterruptGuard guard;
   Print(g_buffer, g_length);
-  MoveLeft(g_length - g_cursor);
+  MoveLeft(Measure(g_cursor, g_length).cells);
 }
 
 void ReadLineSetRaw(bool raw) {
