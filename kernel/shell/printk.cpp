@@ -17,14 +17,28 @@ struct Sink {
   size_t size;
   size_t len;
   bool to_log;
+  char pending[128];
+  size_t pending_len;
 };
+
+void FlushConsole(Sink& sink) {
+  if (sink.pending_len > 0) {
+    sink.pending[sink.pending_len] = '\0';
+    g_log_console->PutString(sink.pending);
+    sink.pending_len = 0;
+  }
+}
 
 void ConsolePut(Sink& sink, char c) {
   if (g_log_console == nullptr) {
     return;
   }
-  char buf[2] = {c, '\0'};
-  g_log_console->PutString(buf);
+  if (c != '\0') {
+    sink.pending[sink.pending_len++] = c;
+    if (sink.pending_len == sizeof(sink.pending) - 1) {
+      FlushConsole(sink);
+    }
+  }
   if (sink.to_log) {
     MachineLogChar(c);
   }
@@ -180,18 +194,22 @@ Console* GetLogConsole() {
 
 int vprintk(const char* format, va_list args) {
   InterruptGuard guard;
-  Sink sink{ConsolePut, nullptr, 0, 0, true};
-  return Format(sink, format, args);
+  Sink sink{ConsolePut, nullptr, 0, 0, true, {}, 0};
+  const int written = Format(sink, format, args);
+  FlushConsole(sink);
+  return written;
 }
 
 int vprintk_console(const char* format, va_list args) {
   InterruptGuard guard;
-  Sink sink{ConsolePut, nullptr, 0, 0, false};
-  return Format(sink, format, args);
+  Sink sink{ConsolePut, nullptr, 0, 0, false, {}, 0};
+  const int written = Format(sink, format, args);
+  FlushConsole(sink);
+  return written;
 }
 
 int vsnprintk(char* buf, size_t size, const char* format, va_list args) {
-  Sink sink{BufferPut, buf, size, 0, false};
+  Sink sink{BufferPut, buf, size, 0, false, {}, 0};
   Format(sink, format, args);
   if (size > 0) {
     buf[sink.len < size ? sink.len : size - 1] = '\0';
