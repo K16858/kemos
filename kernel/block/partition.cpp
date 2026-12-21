@@ -21,6 +21,7 @@ struct Partition {
   BlockDevice dev;
   BlockDevice* parent;
   uint64_t first_lba;
+  uint8_t guid[16];  // GPT unique GUID, zero for MBR
 };
 
 Partition g_partitions[kMaxPartitions];
@@ -72,7 +73,7 @@ void AppendUint(char* out, int* n, unsigned v) {
 }
 
 void AddPartition(BlockDevice* disk, unsigned slot, uint64_t first,
-                  uint64_t sectors) {
+                  uint64_t sectors, const uint8_t* guid) {
   if (sectors == 0 || first >= disk->sector_count ||
       sectors > disk->sector_count - first) {
     printk("part: %s slot %u ignored (bad range)\n", disk->name, slot);
@@ -98,6 +99,11 @@ void AddPartition(BlockDevice* disk, unsigned slot, uint64_t first,
   p->name[n] = '\0';
   p->parent = disk;
   p->first_lba = first;
+  if (guid != nullptr) {
+    memcpy(p->guid, guid, sizeof(p->guid));
+  } else {
+    memset(p->guid, 0, sizeof(p->guid));
+  }
   p->dev = {p->name, disk->sector_size, sectors, PartRead, PartWrite, p,
             PartFlush};
   if (!RegisterBlockDevice(&p->dev)) {
@@ -181,7 +187,7 @@ bool ScanGpt(BlockDevice* disk) {
         continue;
       }
       AddPartition(disk, static_cast<unsigned>((off + i) / entry_size + 1),
-                   first, last - first + 1);
+                   first, last - first + 1, e + 16);
     }
   }
   return true;
@@ -205,7 +211,7 @@ void ScanMbr(BlockDevice* disk) {
     if (type == 0 || type == 0x05 || type == 0x0f || type == 0x85) {
       continue;
     }
-    AddPartition(disk, i + 1, Le32(e + 8), Le32(e + 12));
+    AddPartition(disk, i + 1, Le32(e + 8), Le32(e + 12), nullptr);
   }
 }
 
@@ -261,4 +267,14 @@ const BlockDevice* PartitionParent(const BlockDevice* dev) {
     }
   }
   return nullptr;
+}
+
+bool PartitionGuid(const BlockDevice* dev, uint8_t guid[16]) {
+  for (const Partition& p : g_partitions) {
+    if (p.used && &p.dev == dev) {
+      memcpy(guid, p.guid, sizeof(p.guid));
+      return true;
+    }
+  }
+  return false;
 }

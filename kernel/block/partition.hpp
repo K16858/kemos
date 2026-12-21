@@ -12,3 +12,7 @@ void RescanPartitions(BlockDevice* disk);
 
 // Returns the disk a partition device belongs to, nullptr for anything else.
 const BlockDevice* PartitionParent(const BlockDevice* dev);
+
+// Copies a GPT partition's unique GUID (zero for an MBR partition). Returns
+// false if `dev` is not a partition.
+bool PartitionGuid(const BlockDevice* dev, uint8_t guid[16]);
