@@ -295,8 +295,8 @@ static void search(int again) {
 static int run(void) {
   for (;;) {
     draw();
-    g_message[0] = '\0';
     const int c = read_key();
+    g_message[0] = '\0';
     switch (c) {
       case 'q':
       case -1:
