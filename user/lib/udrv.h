@@ -49,3 +49,19 @@ static inline long irq_enable(void) {
 static inline long irq_wait(unsigned long timeout_ms) {
   return udrv_call(SYS_DRV_IRQ_WAIT, (long)timeout_ms, 0, 0, 0);
 }
+
+static inline long net_attach(const unsigned char mac[6]) {
+  return udrv_call(SYS_DRV_NET_ATTACH, (long)mac, 0, 0, 0);
+}
+
+static inline long net_link(unsigned up) {
+  return udrv_call(SYS_DRV_NET_LINK, up, 0, 0, 0);
+}
+
+static inline long net_rx(const void* frame, unsigned len) {
+  return udrv_call(SYS_DRV_NET_RX, (long)frame, len, 0, 0);
+}
+
+static inline long net_tx(void* buf, unsigned cap, unsigned long timeout_ms) {
+  return udrv_call(SYS_DRV_NET_TX, (long)buf, cap, (long)timeout_ms, 0);
+}
