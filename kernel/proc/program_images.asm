@@ -44,4 +44,5 @@ PROGRAM head
 PROGRAM wc
 PROGRAM more
 PROGRAM grep
+PROGRAM sort
 PROGRAM agent

@@ -1998,6 +1998,23 @@ def util_checks(k, report, machine):
         return "grep: options, anchors, classes, pipes"
     report.run("grep", grep)
 
+    def sort():
+        make_file("/s.txt", ["pear", "10", "apple", "9", "pear", "Zed"])
+        eq("sort /s.txt", "10\n9\nZed\napple\npear\npear\n")
+        eq("sort -r /s.txt", "pear\npear\napple\nZed\n9\n10\n")
+        eq("sort -n /s.txt", "Zed\napple\npear\npear\n9\n10\n")
+        eq("sort -nr /s.txt", "10\n9\npear\npear\napple\nZed\n")
+        eq("cat /s.txt | sort | head 2", "10\n9\n")
+        eq("sort /s.txt /s.txt | wc", "12 50\n")
+        ok("write /s1.txt x")
+        eq("sort /s1.txt", "x\n")
+        assert "cannot read" in out("sort /nosuch", 2)
+        assert "usage" in out("sort -x", 2)
+        ok("rm /s.txt")
+        ok("rm /s1.txt")
+        return "sort: -r -n, files and pipes"
+    report.run("sort", sort)
+
 
 def pipe_checks(k, report, machine):
     if machine != "q35-fs":
