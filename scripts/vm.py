@@ -24,16 +24,29 @@ def sdk_args():
     return args
 
 
+def boot_args():
+    """make_disk.py arguments that make an image bootable by OVMF."""
+    return ["--file", "EFI/BOOT/BOOTX64.EFI=" + os.path.join(ROOT, "Loader.efi"),
+            "--file", "kernel.elf=" + os.path.join(ROOT, "kernel.elf"),
+            "--file", "sdk.tar=" + SDK_TAR]
+
+
 class StartError(Exception):
     pass
 
 
-def qemu_args(machine, tmp, esp_drive, disk_image=None):
+def boots_from_disk(machine, boot_image):
+    return machine == "q35-fs" or (machine == "q35-sata" and not boot_image)
+
+
+def qemu_args(machine, tmp, esp_drive, disk_image=None, boot_image=None):
     if machine == "pc":
         return ["-M", "pc", "-drive", esp_drive + ",if=ide"]
-    qargs = ["-M", "q35",
-             "-drive", esp_drive + ",if=none,id=esp",
-             "-device", "ide-hd,drive=esp,bootindex=0"]
+    qargs = ["-M", "q35"]
+    own_boot = boots_from_disk(machine, boot_image)
+    if not own_boot:
+        qargs += ["-drive", esp_drive + ",if=none,id=esp",
+                  "-device", "ide-hd,drive=esp,bootindex=0"]
     if machine in ("q35-full", "q35-fs"):
         image = os.path.join(tmp, "nvme.img")
         if machine == "q35-fs" and disk_image:
@@ -41,13 +54,14 @@ def qemu_args(machine, tmp, esp_drive, disk_image=None):
         elif machine == "q35-fs":
             subprocess.run([sys.executable,
                             os.path.join(ROOT, "scripts", "make_disk.py"),
-                            image] + sdk_args(), check=True, stderr=subprocess.DEVNULL,
-                           stdout=subprocess.DEVNULL)
+                            image] + sdk_args() + boot_args(), check=True,
+                           stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
         else:
             with open(image, "wb") as f:
                 f.truncate(64 * 1024 * 1024)
         qargs += ["-drive", "file=%s,if=none,id=nvm,format=raw" % image,
-                  "-device", "nvme,serial=kemos0,drive=nvm",
+                  "-device", "nvme,serial=kemos0,drive=nvm"
+                  + (",bootindex=0" if own_boot else ""),
                   "-device", "qemu-xhci",
                   "-device", "e1000e"]
     if machine == "q35-sata":
@@ -55,10 +69,11 @@ def qemu_args(machine, tmp, esp_drive, disk_image=None):
         if not disk_image:
             subprocess.run([sys.executable,
                             os.path.join(ROOT, "scripts", "make_disk.py"),
-                            image] + sdk_args(), check=True, stderr=subprocess.DEVNULL,
-                           stdout=subprocess.DEVNULL)
+                            image] + sdk_args() + boot_args(), check=True,
+                           stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
         qargs += ["-drive", "file=%s,if=none,id=sata,format=raw" % image,
-                  "-device", "ide-hd,drive=sata,bus=ide.1"]
+                  "-device", "ide-hd,drive=sata,bus=ide.1"
+                  + (",bootindex=0" if own_boot else "")]
     return qargs
 
 
@@ -89,7 +104,7 @@ class Vm:
         empty = os.path.join(tmp, "empty")
         os.makedirs(empty)
         esp = self.boot_image or os.path.join(tmp, "esp.img")
-        if not self.boot_image:
+        if not self.boot_image and not boots_from_disk(self.machine, None):
             subprocess.run([sys.executable,
                             os.path.join(ROOT, "scripts", "make_disk.py"), esp,
                             "--size-mib", "48", "--bin-dir", empty,
@@ -97,6 +112,7 @@ class Vm:
                             + os.path.join(ROOT, "Loader.efi"),
                             "--file", "kernel.elf="
                             + os.path.join(ROOT, "kernel.elf"),
+                            "--guid-seed", "1",
                             "--file", "sdk.tar=" + SDK_TAR],
                            check=True, stderr=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL)
@@ -109,7 +125,8 @@ class Vm:
             + os.path.join(ROOT, "scripts", "OVMF_CODE.fd"),
             "-drive", "if=pflash,format=raw,file="
             + os.path.join(tmp, "OVMF_VARS.fd"),
-        ] + qemu_args(self.machine, tmp, esp_drive, self.disk_image) + [
+        ] + qemu_args(self.machine, tmp, esp_drive, self.disk_image,
+                      self.boot_image) + [
             "-display", "none", "-no-reboot",
             "-d", "cpu_reset", "-D", os.path.join(tmp, "qemu.log"),
             "-serial", "unix:%s,server,nowait" % sock_path,
