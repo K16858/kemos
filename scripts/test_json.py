@@ -2405,6 +2405,17 @@ def console_checks(k, report, machine):
         return "; ".join(want[:4])
     report.run("console history and editing", check_history)
 
+    def burst():
+        check_doc(k.call("mode human"), True)
+        try:
+            k.send(b"echo " + b"x" * 3000 + b"\r")
+            data = k.read_until(b"x\r\n/> ", timeout=60)
+        finally:
+            k.reenter_machine_mode()
+        assert data.count(b"x") == 6000, data.count(b"x")
+        return "3000 characters sent at once"
+    report.run("console burst input", burst)
+
     def cleanup():
         for name in ("alpha.txt", "alpine.txt", "beta.txt"):
             ok("rm /cmpl/" + name)
