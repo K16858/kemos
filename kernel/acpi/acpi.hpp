@@ -66,6 +66,8 @@ struct FadtInfo {
   uint8_t century_register;
   uint32_t flags;
   uint64_t dsdt;
+  uint32_t smi_cmd_port;
+  uint8_t acpi_enable;
   uint32_t pm1a_cnt_port;
   uint32_t pm1b_cnt_port;
   bool reset_supported;

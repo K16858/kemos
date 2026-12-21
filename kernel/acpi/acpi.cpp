@@ -93,7 +93,11 @@ struct __attribute__((packed)) Fadt {
   SdtHeader header;
   uint32_t firmware_ctrl;
   uint32_t dsdt;
-  uint8_t reserved0[20];
+  uint8_t reserved0[4];
+  uint32_t smi_cmd;
+  uint8_t acpi_enable;
+  uint8_t acpi_disable;
+  uint8_t reserved8[10];
   uint32_t pm1a_cnt_blk;
   uint32_t pm1b_cnt_blk;
   uint8_t reserved1[4];
@@ -120,6 +124,7 @@ struct __attribute__((packed)) Fadt {
 static_assert(sizeof(Rsdp) == 36);
 static_assert(sizeof(SdtHeader) == 36);
 static_assert(__builtin_offsetof(Fadt, dsdt) == 40);
+static_assert(__builtin_offsetof(Fadt, smi_cmd) == 48);
 static_assert(__builtin_offsetof(Fadt, pm1a_cnt_blk) == 64);
 static_assert(__builtin_offsetof(Fadt, pm_tmr_blk) == 76);
 static_assert(__builtin_offsetof(Fadt, pm_tmr_len) == 91);
@@ -265,6 +270,8 @@ void ParseFadt(const SdtHeader* header) {
     g_fadt.pm_timer_port = static_cast<uint32_t>(fadt->x_pm_tmr_blk.address);
   }
   g_fadt.dsdt = fadt->dsdt;
+  g_fadt.smi_cmd_port = fadt->smi_cmd;
+  g_fadt.acpi_enable = fadt->acpi_enable;
   g_fadt.pm1a_cnt_port = fadt->pm1a_cnt_blk;
   g_fadt.pm1b_cnt_port = fadt->pm1b_cnt_blk;
   g_fadt.reset_supported = false;

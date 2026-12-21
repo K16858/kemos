@@ -15,7 +15,13 @@ constexpr uint8_t kSpaceIo = 1;
 constexpr uint16_t kKbdStatusPort = 0x64;
 constexpr uint8_t kKbdInputFull = 0x02;
 constexpr uint8_t kKbdPulseReset = 0xfe;
+constexpr uint16_t kResetControlPort = 0xcf9;
+constexpr uint8_t kResetSystem = 0x02;
+constexpr uint8_t kResetFull = 0x04;
 constexpr uint16_t kSlpEn = 1u << 13;
+constexpr uint16_t kSciEn = 1u << 0;
+constexpr uint32_t kAcpiEnableWaitMs = 3000;
+constexpr uint32_t kAcpiEnablePollMs = 10;
 constexpr uint8_t kAmlBytePrefix = 0x0a;
 constexpr uint8_t kAmlPackageOp = 0x12;
 constexpr uint32_t kSignatureLength = 4;
@@ -90,28 +96,68 @@ bool FindSleepType(SleepType* type) {
   return false;
 }
 
+const char* EnableAcpi(const FadtInfo& fadt) {
+  const uint16_t port = static_cast<uint16_t>(fadt.pm1a_cnt_port);
+  if ((IoIn16(port) & kSciEn) != 0) {
+    return nullptr;
+  }
+  if (fadt.smi_cmd_port == 0 || fadt.acpi_enable == 0) {
+    return "SCI_EN is clear and the FADT has no ACPI enable command";
+  }
+  IoOut8(static_cast<uint16_t>(fadt.smi_cmd_port), fadt.acpi_enable);
+  for (uint32_t waited = 0; waited < kAcpiEnableWaitMs;
+       waited += kAcpiEnablePollMs) {
+    if ((IoIn16(port) & kSciEn) != 0) {
+      return nullptr;
+    }
+    SleepMs(kAcpiEnablePollMs);
+  }
+  return "SCI_EN did not become set after the ACPI enable command";
+}
+
+bool ResetViaFadt(const FadtInfo& fadt) {
+  if (!fadt.valid || !fadt.reset_supported) {
+    return false;
+  }
+  if (fadt.reset_space == kSpaceIo) {
+    IoOut8(static_cast<uint16_t>(fadt.reset_address), fadt.reset_value);
+    return true;
+  }
+  if (fadt.reset_space == kSpaceMemory) {
+    volatile uint8_t* reg =
+        static_cast<volatile uint8_t*>(MapMmio(fadt.reset_address, 1));
+    if (reg == nullptr) {
+      return false;
+    }
+    *reg = fadt.reset_value;
+    return true;
+  }
+  return false;
+}
+
+void ResetViaCf9() {
+  IoOut8(kResetControlPort, kResetSystem);
+  IoOut8(kResetControlPort, kResetSystem | kResetFull);
+}
+
+void ResetViaKbc() {
+  while ((IoIn8(kKbdStatusPort) & kKbdInputFull) != 0) {
+  }
+  IoOut8(kKbdStatusPort, kKbdPulseReset);
+}
+
 }  // namespace
 
 const char* AcpiReboot() {
   const FadtInfo& fadt = GetFadt();
-  if (!fadt.valid || !fadt.reset_supported) {
-    while ((IoIn8(kKbdStatusPort) & kKbdInputFull) != 0) {
-    }
-    IoOut8(kKbdStatusPort, kKbdPulseReset);
-  } else if (fadt.reset_space == kSpaceIo) {
-    IoOut8(static_cast<uint16_t>(fadt.reset_address), fadt.reset_value);
-  } else if (fadt.reset_space == kSpaceMemory) {
-    volatile uint8_t* reg =
-        static_cast<volatile uint8_t*>(MapMmio(fadt.reset_address, 1));
-    if (reg == nullptr) {
-      return "cannot map the reset register";
-    }
-    *reg = fadt.reset_value;
-  } else {
-    return "unsupported reset register address space";
+  if (ResetViaFadt(fadt)) {
+    SleepMs(kPowerOffWaitMs);
   }
+  ResetViaCf9();
   SleepMs(kPowerOffWaitMs);
-  return "the reset request had no effect";
+  ResetViaKbc();
+  SleepMs(kPowerOffWaitMs);
+  return "the FADT reset register, port 0xCF9 and the keyboard controller all had no effect";
 }
 
 const char* AcpiShutdown() {
@@ -122,6 +168,9 @@ const char* AcpiShutdown() {
   SleepType type;
   if (!FindSleepType(&type)) {
     return "\\_S5 not found in the DSDT or SSDTs";
+  }
+  if (const char* error = EnableAcpi(fadt)) {
+    return error;
   }
   IoOut16(static_cast<uint16_t>(fadt.pm1a_cnt_port),
           static_cast<uint16_t>(type.a << 10) | kSlpEn);
