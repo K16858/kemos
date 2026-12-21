@@ -45,6 +45,8 @@ class Console {
         void ClearCells(int row, int from, int to);
         void PutEscapeChar(char c);
         void ExecuteCsi(char final);
+        void MarkDirty(int row, int from, int to);
+        void MarkAllDirty();
         void Flush();
         void NotifyUpdate();
 
@@ -60,6 +62,8 @@ class Console {
         int params_[2];
         bool csi_private_;
         uint32_t dirty_;
+        int dirty_from_[kRows];
+        int dirty_to_[kRows];
         void (*update_hook_)();
         char buffer_[kRows][kColumns + 1];
         bool reverse_cells_[kRows][kColumns];

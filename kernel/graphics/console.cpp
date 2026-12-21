@@ -27,6 +27,8 @@ Console::Console(PixelWriter& writer, const PixelColor& fg_color,
       params_{0, 0},
       csi_private_{false},
       dirty_{0},
+      dirty_from_{},
+      dirty_to_{},
       update_hook_{nullptr},
       history_start_{0},
       history_count_{0},
@@ -75,7 +77,7 @@ void Console::PutString(const char* s, size_t n) {
       tx[tx_len++] = *s;
       buffer_[cursor_row_][cursor_column_] = *s;
       reverse_cells_[cursor_row_][cursor_column_] = reverse_;
-      dirty_ |= 1u << cursor_row_;
+      MarkDirty(cursor_row_, cursor_column_, cursor_column_ + 1);
       if (++cursor_column_ == kColumns) {
         NewLine();
       }
@@ -168,7 +170,7 @@ void Console::ClearCells(int row, int from, int to) {
     buffer_[row][col] = 0;
     reverse_cells_[row][col] = false;
   }
-  dirty_ |= 1u << row;
+  MarkDirty(row, from, to);
 }
 
 void Console::RowSource(int row, const char** text,
@@ -249,14 +251,32 @@ void Console::Clear() {
 void Console::Repaint() {
   InterruptGuard guard;
   cursor_visible_ = false;
-  dirty_ = (1u << kRows) - 1;
+  MarkAllDirty();
   Flush();
+}
+
+void Console::MarkDirty(int row, int from, int to) {
+  if (dirty_ & (1u << row)) {
+    dirty_from_[row] = from < dirty_from_[row] ? from : dirty_from_[row];
+    dirty_to_[row] = to > dirty_to_[row] ? to : dirty_to_[row];
+  } else {
+    dirty_ |= 1u << row;
+    dirty_from_[row] = from;
+    dirty_to_[row] = to;
+  }
+}
+
+void Console::MarkAllDirty() {
+  for (int row = 0; row < kRows; ++row) {
+    dirty_ &= ~(1u << row);
+    MarkDirty(row, 0, kColumns);
+  }
 }
 
 void Console::Flush() {
   for (int row = 0; row < kRows; ++row) {
     if (dirty_ & (1u << row)) {
-      for (int col = 0; col < kColumns; ++col) {
+      for (int col = dirty_from_[row]; col < dirty_to_[row]; ++col) {
         DrawCell(row, col);
       }
     }
@@ -284,7 +304,7 @@ void Console::NewLine() {
     buffer_[kRows - 1][col] = 0;
     reverse_cells_[kRows - 1][col] = false;
   }
-  dirty_ = (1u << kRows) - 1;
+  MarkAllDirty();
 }
 
 void Console::PushHistory() {
@@ -304,7 +324,7 @@ void Console::SnapToBottom() {
   if (view_offset_ != 0) {
     view_offset_ = 0;
     cursor_visible_ = false;
-    dirty_ = (1u << kRows) - 1;
+    MarkAllDirty();
   }
 }
 
@@ -318,7 +338,7 @@ void Console::ScrollView(int lines) {
   HideCursor();
   view_offset_ = offset;
   cursor_visible_ = false;
-  dirty_ = (1u << kRows) - 1;
+  MarkAllDirty();
   Flush();
 }
 
