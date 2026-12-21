@@ -185,6 +185,9 @@ CASES = [
     ("screen x", False),
     ("rawkeys", False),
     ("rawkeys 41", False),
+    ("keys", False),
+    ("keys zz", False),
+    ("keys 1b5b363b327e", True),
     ("lsblk", True),
     ("dread nvme0n1 0", NEEDS_NVME),
     ("dread nvme0n1 0 2", NEEDS_NVME),
@@ -546,6 +549,131 @@ def edit_checks(k, report):
         assert size == [EDIT_BIG_SIZE + 1], size
         return "%d byte file edited and saved" % EDIT_BIG_SIZE
     report.run("edit large file", large)
+
+
+PAGE_UP = "\x1b[5;2~"
+PAGE_DOWN = "\x1b[6;2~"
+
+
+def type_keys(k, data):
+    check_doc(k.call("keys " + data.encode("latin1").hex()), True)
+
+
+def scrollback_checks(k, report):
+    def scroll():
+        check_doc(k.call("screen"), True)
+        type_keys(k, PAGE_UP)
+        doc = k.call("screen")
+        check_doc(doc, True)
+        assert doc["view_offset"] == 24, doc["view_offset"]
+        assert any("view_offset: 0" in r for r in doc["rows"]), doc["rows"]
+        type_keys(k, PAGE_UP * 2 + PAGE_DOWN)
+        assert k.call("screen")["view_offset"] == 24
+        type_keys(k, PAGE_UP + "\x15")
+        assert k.call("screen")["view_offset"] == 0, "key press stayed scrolled"
+        type_keys(k, PAGE_DOWN * 3)
+        assert k.call("screen")["view_offset"] == 0
+        type_keys(k, PAGE_UP)
+        check_doc(k.call("echo again"), True)
+        assert k.call("screen")["view_offset"] == 0, "output stayed scrolled"
+        return "Shift+PgUp/PgDn scroll the console history; key or output returns"
+    report.run("console scrollback", scroll)
+
+
+def output_checks(k, report):
+    def machine_speed():
+        t0 = time.time()
+        doc = k.call("run tail /edit_big.txt 0", timeout=60)
+        elapsed = time.time() - t0
+        check_doc(doc, True, {"exit_code": 0})
+        assert len(doc["output"]) == 64 * 1024, len(doc["output"])
+        assert elapsed < 4, "64 KiB captured in %.1f s" % elapsed
+        return "64 KiB captured in %.2f s" % elapsed
+    report.run("output speed machine", machine_speed)
+
+    def console_speed():
+        check_doc(k.call("mode human"), True)
+        try:
+            k.read_quiet(0.5)
+            t0 = time.time()
+            k.send(b"run tail /edit_big.txt 0\r")
+            k.read_until(b"exit_code: 0", timeout=60)
+            elapsed = time.time() - t0
+            k.read_until(b"> ")
+        finally:
+            k.reenter_machine_mode()
+        assert elapsed < 10, "%d bytes took %.1f s" % (EDIT_BIG_SIZE, elapsed)
+        return "%d bytes to the console in %.2f s" % (EDIT_BIG_SIZE, elapsed)
+    report.run("output speed console", console_speed)
+
+    def more_screen(want, what, redraw=True):
+        deadline = time.time() + 30
+        while True:
+            if redraw:
+                send_keys(k, CTRL_L)
+            time.sleep(0.3)
+            doc = screen_rows(k)
+            if want(doc):
+                return doc
+            assert time.time() < deadline, "more never showed %s: %s" % (
+                what, doc["rows"])
+
+    def more_file():
+        pid = k.call("run -b more /edit_big.txt")["pid"]
+        deadline = time.time() + 30
+        while k.call("rawkeys " + CTRL_L.encode().hex())["ok"] is False:
+            assert time.time() < deadline, "more never entered raw mode"
+            time.sleep(0.2)
+
+        def status(text):
+            return lambda d: text in d["rows"][24]
+
+        more_screen(lambda d: d["rows"][0] == "line 1" and
+                    status("1-24/%d" % EDIT_BIG_LINES)(d), "first page")
+        for keys, want in (
+                (" ", "25-48/"),
+                ("b", "1-24/"),
+                ("\r", "2-25/"),
+                ("\x1b[6~", "26-49/"),
+                ("\x1b[5~", "2-25/"),
+                ("\x1b[A", "1-24/"),
+                ("\x1b[F", "(END)"),
+                ("\x1b[H", "1-24/")):
+            send_keys(k, keys)
+            more_screen(status(want), "status %r after %r" % (want, keys))
+        send_keys(k, "/line 123\r")
+        doc = more_screen(lambda d: d["rows"][0] == "line 123", "search hit")
+        send_keys(k, "n")
+        more_screen(lambda d: d["rows"][0] == "line 1230", "next hit")
+        send_keys(k, "/nosuchtext\r")
+        time.sleep(1)
+        doc = screen_rows(k)
+        assert status("Pattern not found")(doc), doc["rows"]
+        send_keys(k, "q")
+        deadline = time.time() + 10
+        while pid in task_ids(k):
+            assert time.time() < deadline, "more did not exit"
+            time.sleep(0.05)
+        raw_released(k)
+        return "pages, lines, home/end, search, quit"
+    report.run("more file", more_file)
+
+    def more_pipe():
+        check_doc(k.call("mode human"), True)
+        try:
+            k.read_quiet(0.5)
+            k.send(b"run tail /edit_big.txt 0 | run more\r")
+            data = k.read_until(b"(stdin)  1-24/", timeout=30)
+            assert b"line 24" in data, data
+            k.send(b" ")
+            k.read_until(b"(stdin)  25-48/")
+            k.send(b"q")
+            data = k.read_until(b"exit_code: 0")
+            k.read_until(b"> ")
+        finally:
+            k.reenter_machine_mode()
+        return "reads keys from the console while stdin is a pipe"
+    report.run("more pipe", more_pipe)
 
 
 def io_checks(k, report):
@@ -2369,8 +2497,10 @@ def main():
             meta_check(k, report)
             sse_check(k, report)
             term_checks(k, report)
+            scrollback_checks(k, report)
             if args.machine == "q35-fs":
                 edit_checks(k, report)
+                output_checks(k, report)
                 io_checks(k, report)
             cwd_checks(k, report, args.machine)
             pipe_checks(k, report, args.machine)
