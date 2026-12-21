@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string.h>
+
 #include "ulib.h"
 
 // sから1文字を読み、使ったバイト数(1以上)を返す。不正なバイト列はU+FFFDとして1バイト進む
@@ -50,4 +52,73 @@ static inline int utf8_prev(const unsigned char* s, int at) {
     --at;
   } while (at > 0 && (s[at] & 0xc0) == 0x80);
   return at;
+}
+
+static inline int utf8_encode(char* dst, unsigned cp) {
+  if (cp < 0x80) {
+    dst[0] = (char)cp;
+    return 1;
+  }
+  if (cp < 0x800) {
+    dst[0] = (char)(0xc0 | cp >> 6);
+    dst[1] = (char)(0x80 | (cp & 0x3f));
+    return 2;
+  }
+  if (cp < 0x10000) {
+    dst[0] = (char)(0xe0 | cp >> 12);
+    dst[1] = (char)(0x80 | (cp >> 6 & 0x3f));
+    dst[2] = (char)(0x80 | (cp & 0x3f));
+    return 3;
+  }
+  dst[0] = (char)(0xf0 | cp >> 18);
+  dst[1] = (char)(0x80 | (cp >> 12 & 0x3f));
+  dst[2] = (char)(0x80 | (cp >> 6 & 0x3f));
+  dst[3] = (char)(0x80 | (cp & 0x3f));
+  return 4;
+}
+
+static inline int utf8_str_cells(const char* s) {
+  int cells = 0;
+  const int len = (int)strlen(s);
+  for (int i = 0; i < len;) {
+    unsigned cp;
+    i += utf8_decode((const unsigned char*)s + i, len - i, &cp);
+    cells += utf8_cells(cp);
+  }
+  return cells;
+}
+
+// srcの先頭から表示幅max_cellsに収まる分だけをdstへ写し、NUL終端する。幅を返す
+static inline int utf8_copy_cells(char* dst, const char* src, int max_cells) {
+  int cells = 0;
+  int n = 0;
+  const int len = (int)strlen(src);
+  for (int i = 0; i < len;) {
+    unsigned cp;
+    const int used = utf8_decode((const unsigned char*)src + i, len - i, &cp);
+    if (cells + utf8_cells(cp) > max_cells) {
+      break;
+    }
+    cells += utf8_cells(cp);
+    memcpy(dst + n, src + i, (size_t)used);
+    n += used;
+    i += used;
+  }
+  dst[n] = '\0';
+  return cells;
+}
+
+// 先頭バイトlead(0xc0以上)の続きをnext()で読み、コードポイントを返す。入力が尽きれば-1、不正なら0
+static inline int utf8_read_rest(int lead, int (*next)(void)) {
+  unsigned char bytes[4] = {(unsigned char)lead};
+  const int total = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : 2;
+  for (int i = 1; i < total; ++i) {
+    const int c = next();
+    if (c < 0) {
+      return -1;
+    }
+    bytes[i] = (unsigned char)c;
+  }
+  unsigned cp;
+  return utf8_decode(bytes, total, &cp) == total ? (int)cp : 0;
 }

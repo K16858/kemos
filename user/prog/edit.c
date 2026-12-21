@@ -277,60 +277,6 @@ static int col_to_index(const Line* l, int rx) {
   return i;
 }
 
-static int str_cells(const char* s) {
-  int cells = 0;
-  const int len = (int)strlen(s);
-  for (int i = 0; i < len;) {
-    unsigned cp;
-    i += utf8_decode((const unsigned char*)s + i, len - i, &cp);
-    cells += utf8_cells(cp);
-  }
-  return cells;
-}
-
-// srcの先頭から表示幅max_cellsに収まる分だけをdstへ写し、NUL終端する。幅を返す
-static int copy_cells(char* dst, const char* src, int max_cells) {
-  int cells = 0;
-  int n = 0;
-  const int len = (int)strlen(src);
-  for (int i = 0; i < len;) {
-    unsigned cp;
-    const int used = utf8_decode((const unsigned char*)src + i, len - i, &cp);
-    if (cells + utf8_cells(cp) > max_cells) {
-      break;
-    }
-    cells += utf8_cells(cp);
-    memcpy(dst + n, src + i, (size_t)used);
-    n += used;
-    i += used;
-  }
-  dst[n] = '\0';
-  return cells;
-}
-
-static int put_utf8(char* dst, unsigned cp) {
-  if (cp < 0x80) {
-    dst[0] = (char)cp;
-    return 1;
-  }
-  if (cp < 0x800) {
-    dst[0] = (char)(0xc0 | cp >> 6);
-    dst[1] = (char)(0x80 | (cp & 0x3f));
-    return 2;
-  }
-  if (cp < 0x10000) {
-    dst[0] = (char)(0xe0 | cp >> 12);
-    dst[1] = (char)(0x80 | (cp >> 6 & 0x3f));
-    dst[2] = (char)(0x80 | (cp & 0x3f));
-    return 3;
-  }
-  dst[0] = (char)(0xf0 | cp >> 18);
-  dst[1] = (char)(0x80 | (cp >> 12 & 0x3f));
-  dst[2] = (char)(0x80 | (cp >> 6 & 0x3f));
-  dst[3] = (char)(0x80 | (cp & 0x3f));
-  return 4;
-}
-
 // 画面1行ぶんの文字列を作り、使った表示幅を返す。左端(g_coloff)や右端で全角が切れる所は空白にする
 static int format_row(int filerow, char* dst) {
   int n = 0;
@@ -351,7 +297,7 @@ static int format_row(int filerow, char* dst) {
           ++cells;
         }
       } else {
-        n += put_utf8(dst + n, cp < 0x20 || cp == 0x7f ? '?' : cp);
+        n += utf8_encode(dst + n, cp < 0x20 || cp == 0x7f ? '?' : cp);
         cells += w;
       }
       col += w;
@@ -411,7 +357,7 @@ static void render(void) {
   snprintf(right, sizeof(right), "Ln %d/%d Col %d ", g_cy + 1, g_nlines, rx + 1);
   const int width = g_cols - 1;
   const int rlen = (int)strlen(right);
-  const int lcells = copy_cells(text, left, width);
+  const int lcells = utf8_copy_cells(text, left, width);
   int n = (int)strlen(text);
   const int right_at = width - rlen > lcells ? width - rlen : width;
   memset(text + n, ' ', (size_t)(right_at - lcells));
@@ -422,7 +368,7 @@ static void render(void) {
   }
   text[n] = '\0';
   put_row(g_rows - 2, text, width, 1);
-  const int mcells = copy_cells(text, g_prompting ? g_prompt_text : g_msg, g_cols - 1);
+  const int mcells = utf8_copy_cells(text, g_prompting ? g_prompt_text : g_msg, g_cols - 1);
   put_row(g_rows - 1, text, mcells, 0);
   char pos[32];
   if (g_prompting) {
@@ -458,17 +404,7 @@ static int in_byte(void) {
 static int read_key(void) {
   int c = in_byte();
   if (c >= 0xc0) {
-    unsigned char bytes[4] = {(unsigned char)c};
-    const int total = c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : 2;
-    for (int i = 1; i < total; ++i) {
-      const int next = in_byte();
-      if (next < 0) {
-        return -1;
-      }
-      bytes[i] = (unsigned char)next;
-    }
-    unsigned cp;
-    return utf8_decode(bytes, total, &cp) == total ? (int)cp : 0;
+    return utf8_read_rest(c, in_byte);
   }
   if (c >= 0x80) {
     return 0;
@@ -527,8 +463,8 @@ static int prompt(const char* label, char* buf, int cap) {
       len = utf8_prev((const unsigned char*)buf, len);
       buf[len] = '\0';
     } else if (c >= 0x20 && c != 0x7f && c < kKeyUp && len + 4 < cap &&
-               str_cells(label) + str_cells(buf) + 3 < g_cols) {
-      len += put_utf8(buf + len, (unsigned)c);
+               utf8_str_cells(label) + utf8_str_cells(buf) + 3 < g_cols) {
+      len += utf8_encode(buf + len, (unsigned)c);
       buf[len] = '\0';
     }
   }
@@ -539,7 +475,7 @@ static int prompt(const char* label, char* buf, int cap) {
 
 static void insert_char(unsigned cp) {
   char bytes[4];
-  const int n = put_utf8(bytes, cp);
+  const int n = utf8_encode(bytes, cp);
   line_insert(&g_lines[g_cy], g_cx, bytes, n);
   g_cx += n;
   g_modified = 1;
