@@ -180,6 +180,14 @@ long spawnx(const char* const* argv, int in_fd, int out_fd, unsigned long flags)
   return syscall4(SYS_SPAWNX, (long)argv, in_fd, out_fd, (long)flags);
 }
 
+long names(int kind, unsigned long index, char* buf, unsigned long cap) {
+  return syscall4(SYS_NAMES, kind, (long)index, (long)buf, (long)cap);
+}
+
+long history_add(const char* line) {
+  return syscall3(SYS_HISTORY_ADD, (long)line, 0, 0);
+}
+
 long waitx(long pid, int* faulted) {
   return syscall3(SYS_WAITX, pid, (long)faulted, 0);
 }

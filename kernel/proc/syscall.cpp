@@ -23,8 +23,10 @@
 #include "net/tcp.hpp"
 #include "net/tls.hpp"
 #include "proc/process.hpp"
+#include "proc/programs.hpp"
 #include "proc/syscall_numbers.h"
 #include "proc/udrv.hpp"
+#include "shell/command.hpp"
 #include "shell/pipeline.hpp"
 #include "shell/printk.hpp"
 #include "shell/shell.hpp"
@@ -530,6 +532,50 @@ int64_t SysSpawnx(Process* proc, uint64_t argv_addr, int64_t in_fd,
   return pid;
 }
 
+int64_t SysNames(Process* proc, uint64_t kind, uint64_t index, uint64_t buf_addr,
+                 uint64_t cap) {
+  if (!proc->console_shell) {
+    return -EACCES;
+  }
+  const char* name = nullptr;
+  switch (kind) {
+    case NAMES_COMMANDS:
+      name = index < CommandCount() ? CommandAt(index).name : nullptr;
+      break;
+    case NAMES_PROGRAMS:
+      name = index < ProgramCount() ? ProgramAt(index).name : nullptr;
+      break;
+    case NAMES_HISTORY:
+      name = index < ReadLineHistoryCount() ? ReadLineHistoryAt(index) : nullptr;
+      break;
+    default:
+      return -EINVAL;
+  }
+  if (name == nullptr) {
+    return -ENOENT;
+  }
+  const size_t len = strlen(name);
+  if (cap <= len) {
+    return -ERANGE;
+  }
+  return UserCopy(proc->as, buf_addr, const_cast<char*>(name), len + 1, true)
+             ? static_cast<int64_t>(len)
+             : -EFAULT;
+}
+
+int64_t SysHistoryAdd(Process* proc, uint64_t line_addr) {
+  if (!proc->console_shell) {
+    return -EACCES;
+  }
+  char line[SHELL_LINE_MAX];
+  const int64_t len = CopyString(proc, line_addr, line, sizeof(line));
+  if (len < 0) {
+    return len;
+  }
+  ReadLineHistoryAdd(line);
+  return 0;
+}
+
 int64_t SysWait(Process* proc, uint64_t pid, uint64_t faulted_addr) {
   ProcessResult result;
   if (!ProcessWait(static_cast<uint32_t>(pid), &result)) {
@@ -835,6 +881,12 @@ extern "C" void SyscallDispatch(SyscallFrame* frame) {
       break;
     case SYS_WAITX:
       result = SysWait(proc, frame->rdi, frame->rsi);
+      break;
+    case SYS_NAMES:
+      result = SysNames(proc, frame->rdi, frame->rsi, frame->rdx, frame->r10);
+      break;
+    case SYS_HISTORY_ADD:
+      result = SysHistoryAdd(proc, frame->rdi);
       break;
     case SYS_SPAWNX:
       result = SysSpawnx(proc, frame->rdi, static_cast<int64_t>(frame->rsi),
