@@ -180,6 +180,10 @@ long spawnx(const char* const* argv, int in_fd, int out_fd, unsigned long flags)
   return syscall4(SYS_SPAWNX, (long)argv, in_fd, out_fd, (long)flags);
 }
 
+long kcmd(const char* line, int out_fd) {
+  return syscall3(SYS_KCMD, (long)line, out_fd, 0);
+}
+
 long names(int kind, unsigned long index, char* buf, unsigned long cap) {
   return syscall4(SYS_NAMES, kind, (long)index, (long)buf, (long)cap);
 }

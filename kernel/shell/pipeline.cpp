@@ -156,14 +156,10 @@ Status OpenRedirect(const char* path, uint32_t flags, FdEntry* entry) {
   return Ok();
 }
 
-struct SinkState {
-  FdEntry* fd;
-  bool failed;
-  const char* error;
-};
+}  // namespace
 
-void SinkWrite(void* ctx, const char* text) {
-  SinkState* sink = static_cast<SinkState*>(ctx);
+void FdSinkWrite(void* ctx, const char* text) {
+  FdSink* sink = static_cast<FdSink*>(ctx);
   const size_t len = strlen(text);
   if (sink->failed || len == 0) {
     return;
@@ -180,6 +176,8 @@ void SinkWrite(void* ctx, const char* text) {
     sink->error = FsErrorMessage(err != FsError::kOk ? err : FsError::kNoSpace);
   }
 }
+
+namespace {
 
 int Spawn(const Resolved& r, bool background, ProcessCapture* capture,
           const ProcessStdio& stdio, const PciDevice* grant, bool console,
@@ -330,8 +328,8 @@ Status RunStages(Pipeline& pl, bool builtin_first, const PciDevice* grant,
 
   if (builtin_first) {
     if (result.code == StatusCode::kOk) {
-      SinkState state{&builtin_out, false, nullptr};
-      Output body = Output::Sink(SinkWrite, &state);
+      FdSink state{&builtin_out, false, nullptr};
+      Output body = Output::Sink(FdSinkWrite, &state);
       result = command->handler(command_args, body);
       if (result.code == StatusCode::kUsage) {
         result = Failure(command->usage, ErrorKind::kUsage);

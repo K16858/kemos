@@ -38,6 +38,16 @@ Status RunPipeline(Pipeline& pl, Output& out);
 // place) as `run` and `drvrun` do.
 Status RunProgram(char* args, const PciDevice* grant, bool console, Output& out);
 
+// Output sink writing text to a kFile or kPipeWrite fd entry. A write error
+// sets failed and, for a file, error.
+struct FdSink {
+  FdEntry* fd;
+  bool failed;
+  const char* error;
+};
+
+void FdSinkWrite(void* ctx, const char* text);
+
 // Starts the program argv[0] (resolved as in a pipeline stage) with the given
 // stdio. Returns the pid or a negative errno with *error set.
 int SpawnProgram(int argc, const char* const* argv, bool background,

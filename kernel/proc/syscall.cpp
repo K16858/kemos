@@ -532,6 +532,34 @@ int64_t SysSpawnx(Process* proc, uint64_t argv_addr, int64_t in_fd,
   return pid;
 }
 
+int64_t SysKcmd(Process* proc, uint64_t line_addr, int64_t out_fd) {
+  if (!proc->console_shell) {
+    return -EACCES;
+  }
+  FdEntry* sink = nullptr;
+  if (out_fd != -1) {
+    if (out_fd < kFirstFileFd || out_fd >= kMaxFds ||
+        (proc->fds[out_fd].kind != FdKind::kFile &&
+         proc->fds[out_fd].kind != FdKind::kPipeWrite)) {
+      return -EBADF;
+    }
+    sink = &proc->fds[out_fd];
+  }
+  char* line = static_cast<char*>(KMalloc(SHELL_LINE_MAX));
+  if (line == nullptr) {
+    return -ENOMEM;
+  }
+  int64_t result = CopyString(proc, line_addr, line, SHELL_LINE_MAX);
+  if (result >= 0) {
+    result = ShellRunUser(line, sink) ? 0 : 1;
+  }
+  KFree(line);
+  if (ShellMachineRequested()) {
+    ProcessExit(0);
+  }
+  return result;
+}
+
 int64_t SysNames(Process* proc, uint64_t kind, uint64_t index, uint64_t buf_addr,
                  uint64_t cap) {
   if (!proc->console_shell) {
@@ -881,6 +909,9 @@ extern "C" void SyscallDispatch(SyscallFrame* frame) {
       break;
     case SYS_WAITX:
       result = SysWait(proc, frame->rdi, frame->rsi);
+      break;
+    case SYS_KCMD:
+      result = SysKcmd(proc, frame->rdi, static_cast<int64_t>(frame->rsi));
       break;
     case SYS_NAMES:
       result = SysNames(proc, frame->rdi, frame->rsi, frame->rdx, frame->r10);

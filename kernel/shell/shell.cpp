@@ -432,6 +432,38 @@ size_t ShellReadRaw(char* buf, size_t max) {
   }
 }
 
+bool ShellRunUser(char* line, FdEntry* sink) {
+  const bool json = ExtractJsonFlag(line);
+  char cmd[32];
+  const char* args = SplitLine(line, cmd, sizeof(cmd));
+  Output out(json && sink == nullptr);
+  bool ok;
+  if (sink == nullptr) {
+    ok = Dispatch(cmd, args, out);
+  } else {
+    const Command* command = ShellFindCommand(cmd);
+    if (command == nullptr) {
+      Fail(out, "unknown command", ErrorKind::kNotFound);
+      return false;
+    }
+    FdSink state{sink, false, nullptr};
+    Output body = Output::Sink(FdSinkWrite, &state);
+    Status status = command->handler(args, body);
+    if (status.code == StatusCode::kOk && state.error != nullptr) {
+      status = Failure(state.error, ErrorKind::kIo);
+    }
+    ok = Report(status, command->usage, out);
+  }
+  if (g_mode_request == 0) {
+    g_mode_request = kModeNone;
+  }
+  return ok;
+}
+
+bool ShellMachineRequested() {
+  return g_mode_request == 1;
+}
+
 bool ShellRunCaptured(char* line, char* buf, size_t cap, size_t* len) {
   char cmd[32];
   char* args = SplitLine(line, cmd, sizeof(cmd));

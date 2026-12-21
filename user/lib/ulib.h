@@ -65,6 +65,8 @@ long shell_run(const char* line, char* buf, unsigned long cap);
 // パイプを作る。fds[0]が読み端、fds[1]が書き端のfd
 long pipe_open(int fds[2]);
 
+// コンソールのシェル専用。カーネルのコマンド1行を実行し、出力をout_fd(-1ならコンソール)へ書く。成功は0、失敗は1
+long kcmd(const char* line, int out_fd);
 // コンソールのシェル専用。NAMES_*の一覧(カーネルのコマンド、組み込みプログラム、履歴)のindex番目を返す。終端は-ENOENT
 long names(int kind, unsigned long index, char* buf, unsigned long cap);
 long history_add(const char* line);

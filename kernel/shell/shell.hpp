@@ -3,6 +3,7 @@
 #include <cstddef>
 
 #include "graphics/console.hpp"
+#include "proc/process.hpp"
 #include "shell/command.hpp"
 
 void InitializeShell(Console* console);
@@ -25,3 +26,11 @@ bool ShellRunCaptured(char* line, char* buf, size_t cap, size_t* len);
 // names the line number). *lines receives the number of commands that ran.
 // Task context; the shell task only (not reentrant).
 Status ShellRunScript(const char* path, size_t* lines);
+// Runs one built-in command line for the console shell process, text mode.
+// With a sink the command's output goes to that fd entry (a file or a pipe)
+// and only errors go to the console. Returns whether it succeeded. Lines
+// that start a program or a pipeline are not handled here.
+bool ShellRunUser(char* line, FdEntry* sink);
+// Whether `mode machine` is waiting to be applied. The console shell ends
+// itself then.
+bool ShellMachineRequested();

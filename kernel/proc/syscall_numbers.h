@@ -35,6 +35,7 @@ enum SyscallNumber {
   SYS_GETCWD = 111,      // getcwd(buf, cap): 作業ディレクトリをNUL終端でbufへ書き、長さを返す。収まらなければ-ERANGE
   SYS_PIPE = 150,        // pipe(int fds[2]): fds[0]が読み端、fds[1]が書き端のfd(3以降)
   SYS_SPAWNX = 151,      // spawnx(argv, in_fd, out_fd, flags): argv[0]を名前として(/を含めばパス、無ければ/bin/<名前>か組み込みプログラム)起動し、pidを返す。in_fd/out_fdは自分のfdで、子のfd 0/1になる(自分のfdは閉じられる)。-1ならコンソール。flagsはSPAWN_*
+  SYS_KCMD = 152,        // kcmd(line, out_fd): カーネルのコマンド1行を実行する。出力はout_fd(ファイルかパイプの書き端、-1ならコンソール)へテキストで書く。成功は0、失敗は1(理由はコンソールへ出る)。コンソールのシェルだけが使え、他は-EACCES
   SYS_NAMES = 153,       // names(kind, index, buf, cap): NAMES_*の一覧のindex番目をNUL終端でbufへ書き、長さを返す。終端は-ENOENT。コンソールのシェルだけが使え、他は-EACCES
   SYS_HISTORY_ADD = 154, // history_add(line): コンソールの履歴へ1行足す。コンソールのシェルだけが使え、他は-EACCES
   SYS_WAITX = 155,       // waitx(pid, faulted): 終了を待って終了コードを返し、例外で死んだなら*faultedを1にする
