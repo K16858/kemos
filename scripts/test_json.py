@@ -1093,6 +1093,68 @@ def svc_persistence(report):
     report.run("svc state survives reboot", fn)
 
 
+def unic_checks(report):
+    def fn():
+        server = ThreadingHTTPServer(("0.0.0.0", 0), FetchHandler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = "http://10.0.2.2:%d/big" % server.server_address[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            image = os.path.join(tmp, "disk.img")
+            make_disk(image, ["svc_commit_approval=none", "nic_driver=user"])
+            with Kemos("q35-fs", image) as k:
+                check_doc(k.call("ifconfig"), False)
+                nics = [d for d in k.call("lspci")["devices"]
+                        if d["vendor"] == "0x8086" and d["device_id"] == "0x10d3"]
+                bdf = "%02x:%02x.%x" % (nics[0]["bus"], nics[0]["device"],
+                                        nics[0]["function"])
+                for cmd in ("mkdir /svct", "cp /bin/svcdemo /svct/crash.elf",
+                            "svc add nic /bin/e1000d --device " + bdf,
+                            "svc enable nic"):
+                    check_doc(k.call(cmd), True)
+            with Kemos("q35-fs", image) as k:
+                def link():
+                    doc = k.call("ifconfig")
+                    return doc["ok"] and doc["interfaces"][0]["link"]
+
+                def wait_link(up, what):
+                    deadline = time.time() + 10
+                    while link() != up:
+                        assert time.time() < deadline, what
+                        time.sleep(0.1)
+
+                wait_link(True, "driver service did not bring eth0 up")
+                check_doc(k.call("dhcp"), True, {"ip": "10.0.2.15"})
+                check_doc(k.call("ping 10.0.2.2 2"), True, {"received": 2})
+                doc = k.call("fetch %s /unic_big.txt" % url, timeout=60)
+                check_doc(doc, True, {"bytes": len(FETCH_BIG), "status": 200})
+                def wait_status(pred, what):
+                    deadline = time.time() + 10
+                    while True:
+                        doc = k.call("svc status nic")
+                        if pred(doc):
+                            return
+                        assert time.time() < deadline, "%s: %s" % (what, doc)
+                        time.sleep(0.1)
+
+                kill_and_wait(k, k.call("svc status nic")["pid"])
+                wait_link(False, "eth0 stayed up after the driver died")
+                wait_status(lambda d: d["state"] == "stopped", "driver not reaped")
+                check_doc(k.call("ping 10.0.2.2 1"), False)
+                check_doc(k.call("svc start nic"), True)
+                wait_link(True, "driver restart did not bring eth0 up")
+                check_doc(k.call("ping 10.0.2.2 2"), True, {"received": 2})
+                check_doc(k.call("svc trial nic /svct/crash.elf 2000"), True)
+                wait_status(lambda d: d["state"] == "committed" and
+                            "start" in d["last_result"], "trial not reverted")
+                events = [e["event"] for e in k.call("svc log nic")["events"]]
+                assert "trial_fail" in events and "revert" in events, events
+                wait_link(True, "reverted driver did not bring eth0 up")
+                check_doc(k.call("ping 10.0.2.2 2"), True, {"received": 2})
+        server.shutdown()
+        return "dhcp, ping, fetch, kill, restart and trial revert over the user driver"
+    report.run("user space nic driver", fn)
+
+
 def script_files(directory):
     """Boot image files: /etc/profile and the scripts the sh test runs."""
     texts = {
@@ -2875,6 +2937,7 @@ def main():
         if args.internet:
             agent_internet_checks(report)
         svc_persistence(report)
+        unic_checks(report)
         locale_checks(report)
     if args.machine in ("pc", "q35-full"):
         keypad_checks(report, args.machine)
