@@ -2176,7 +2176,7 @@ def install_checks(report):
     def full_setup():
         with Kemos("q35-sata", blank, timeout=60, boot_image=live) as k:
             out = run_dialog(k, setup_answers(name, name, SETUP_FULL),
-                             b"\n> ")
+                             b"\n/> ")
             assert DUMMY_KEY.encode() not in out, "API key echoed"
             assert b"KEMOS is installed on " + name.encode() in out, out
             assert b"AI agent:   configured" in out, out
