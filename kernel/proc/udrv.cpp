@@ -8,6 +8,8 @@
 #include "memory/heap.hpp"
 #include "memory/memory.hpp"
 #include "memory/paging.hpp"
+#include "net/netif.hpp"
+#include "net/unic.hpp"
 #include "proc/process.hpp"
 #include "proc/syscall_numbers.h"
 #include "proc/udrv_abi.h"
@@ -40,6 +42,7 @@ constexpr uint32_t kMaxBarPages = 16384;
 constexpr uint32_t kMaxDmaPages = 64;
 constexpr uint32_t kMaxDmaTotalPages = 256;
 constexpr uint16_t kConfigSize = 256;
+constexpr uint64_t kEthHeaderLen = 14;
 constexpr uint16_t kBarRegsFirst = 0x10;
 constexpr uint16_t kBarRegsEnd = 0x34;
 constexpr uint16_t kMsiCapSize = 24;
@@ -251,6 +254,46 @@ int64_t IrqWait(UserDriver* d, uint64_t timeout_ms) {
   return count;
 }
 
+int64_t NetAttach(Process* proc, UserDriver* d, uint64_t mac_addr) {
+  uint8_t mac[6];
+  if (!UserCopy(proc->as, mac_addr, mac, sizeof(mac), false)) {
+    return -EFAULT;
+  }
+  return UnicAttach(d, mac) ? 0 : -EBUSY;
+}
+
+int64_t NetRx(Process* proc, UserDriver* d, uint64_t frame, uint64_t len) {
+  if (len < kEthHeaderLen || len > kEthMaxFrame) {
+    return -EINVAL;
+  }
+  uint8_t* slot = UnicRxReserve(d);
+  if (slot == nullptr) {
+    return -EAGAIN;
+  }
+  if (!UserCopy(proc->as, frame, slot, len, false)) {
+    return -EFAULT;
+  }
+  UnicRxCommit(d, len);
+  return 0;
+}
+
+int64_t NetTx(Process* proc, UserDriver* d, uint64_t buf, uint64_t cap,
+              uint64_t timeout_ms) {
+  if (cap < kEthMaxFrame) {
+    return -EINVAL;
+  }
+  const uint8_t* frame;
+  size_t len;
+  if (!UnicTxWait(d, timeout_ms) || !UnicTxPeek(d, &frame, &len)) {
+    return 0;
+  }
+  if (!UserCopy(proc->as, buf, const_cast<uint8_t*>(frame), len, true)) {
+    return -EFAULT;
+  }
+  UnicTxPop(d);
+  return len;
+}
+
 }  // namespace
 
 UserDriver* UdrvCreate(const PciDevice& dev) {
@@ -275,6 +318,7 @@ void UdrvRelease(Process* proc) {
     return;
   }
   proc->drv = nullptr;
+  UnicDetach(d);
   PciDisableMsiAndBusMaster(*d->dev);
   if (d->vector >= 0) {
     InterruptGuard guard;
@@ -295,7 +339,7 @@ void UdrvRelease(Process* proc) {
 
 int64_t UdrvSyscall(Process* proc, uint64_t number, uint64_t a1, uint64_t a2,
                     uint64_t a3, uint64_t a4) {
-  if (number < SYS_DRV_CFG_READ || number > SYS_DRV_IRQ_WAIT) {
+  if (number < SYS_DRV_CFG_READ || number > SYS_DRV_NET_TX) {
     return -ENOSYS;
   }
   UserDriver* d = proc->drv;
@@ -319,7 +363,16 @@ int64_t UdrvSyscall(Process* proc, uint64_t number, uint64_t a1, uint64_t a2,
       return DmaAlloc(proc, d, a1, a2);
     case SYS_DRV_IRQ_ENABLE:
       return IrqEnable(d);
-    default:
+    case SYS_DRV_IRQ_WAIT:
       return IrqWait(d, a1);
+    case SYS_DRV_NET_ATTACH:
+      return NetAttach(proc, d, a1);
+    case SYS_DRV_NET_LINK:
+      UnicSetLink(d, a1 != 0);
+      return 0;
+    case SYS_DRV_NET_RX:
+      return NetRx(proc, d, a1, a2);
+    default:
+      return NetTx(proc, d, a1, a2, a3);
   }
 }

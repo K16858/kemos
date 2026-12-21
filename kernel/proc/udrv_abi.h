@@ -13,7 +13,11 @@ enum UdrvSyscall {
   SYS_DRV_IO_OUT = 35,     // io_out(bar, offset, size 1/2/4, value)
   SYS_DRV_DMA_ALLOC = 36,  // dma_alloc(pages, UdrvDma*): 物理連続バッファ。終了時に解放
   SYS_DRV_IRQ_ENABLE = 37, // irq_enable(): MSIを有効にする。MSI非対応は -ENOSYS
-  SYS_DRV_IRQ_WAIT = 38    // irq_wait(timeout_ms): 割り込み回数(2以上は取りこぼし/合流)。0はタイムアウト
+  SYS_DRV_IRQ_WAIT = 38,   // irq_wait(timeout_ms): 割り込み回数(2以上は取りこぼし/合流)。0はタイムアウト
+  SYS_DRV_NET_ATTACH = 39, // net_attach(mac6): eth0をこのドライバのNICとして登録。リンクはダウンで始まる。他が接続中は -EBUSY
+  SYS_DRV_NET_LINK = 40,   // net_link(up): リンク状態を伝える
+  SYS_DRV_NET_RX = 41,     // net_rx(frame, len): 受信フレームをスタックへ渡す(FCS無し、14〜1514バイト)。キュー満杯は -EAGAIN
+  SYS_DRV_NET_TX = 42      // net_tx(buf, cap, timeout_ms): 送信すべきフレームを1件buf(cap>=1514)へ取り出し、長さを返す。timeout_msまで待ち、無ければ0
 };
 
 enum UdrvBarType {
