@@ -5,9 +5,10 @@
 #include <unistd.h>
 
 #include "ulib.h"
+#include "utf8.h"
 
 enum {
-  kKeyUp = 1000,
+  kKeyUp = 0x110000,
   kKeyDown,
   kKeyHome,
   kKeyEnd,
@@ -18,6 +19,7 @@ enum {
   kMaxInput = 16 << 20,
   kMaxCols = 256,
   kMaxRows = 64,
+  kMaxRowBytes = kMaxCols * 4 + 1,
 };
 
 static char* g_data;
@@ -30,7 +32,7 @@ static int g_rows, g_cols;
 static const char* g_name;
 static char g_query[kMaxCols];
 static char g_message[kMaxCols];
-static char g_out[kMaxRows * (kMaxCols + 16) + 256];
+static char g_out[kMaxRows * (kMaxRowBytes + 16) + 256];
 static size_t g_out_len;
 
 static void out_put(const char* s, size_t n) {
@@ -93,7 +95,7 @@ static int add_row(size_t start) {
   return 0;
 }
 
-// 表示行の先頭バイトを g_starts に並べる。1行は g_cols-1 桁まで(最終桁への書き込みで画面が動くため)
+// 表示行の先頭バイトを g_starts に並べる。1行は表示幅 g_cols-1 桁まで(最終桁への書き込みで画面が動くため)
 static int split_rows(void) {
   const int width = g_cols - 1;
   int col = 0;
@@ -101,46 +103,53 @@ static int split_rows(void) {
     return -1;
   }
   g_nrows = g_len > 0;
-  for (size_t i = 0; i < g_len; ++i) {
-    const char c = g_data[i];
-    if (c == '\n') {
+  for (size_t i = 0; i < g_len;) {
+    unsigned cp;
+    const int n = utf8_decode((const unsigned char*)g_data + i, (int)(g_len - i), &cp);
+    if (cp == '\n') {
       col = 0;
-      if (i + 1 < g_len && add_row(i + 1) < 0) {
+      i += n;
+      if (i < g_len && add_row(i) < 0) {
         return -1;
       }
       continue;
     }
-    int w = c == '\t' ? kTabWidth - col % kTabWidth : 1;
+    int w = cp == '\t' ? kTabWidth - col % kTabWidth : utf8_cells(cp);
     if (col + w > width) {
       col = 0;
-      w = c == '\t' ? kTabWidth : 1;
+      w = cp == '\t' ? kTabWidth : utf8_cells(cp);
       if (add_row(i) < 0) {
         return -1;
       }
     }
     col += w;
+    i += n;
   }
   g_starts[g_nrows] = g_len;
   return 0;
 }
 
+// 表示行のUTF-8文字列を作り、バイト数を返す
 static int expand_row(long row, char* out) {
   int col = 0;
-  for (size_t i = g_starts[row]; i < g_starts[row + 1]; ++i) {
-    const unsigned char c = (unsigned char)g_data[i];
-    if (c == '\n' || c == '\r') {
+  int n = 0;
+  for (size_t i = g_starts[row]; i < g_starts[row + 1];) {
+    unsigned cp;
+    i += utf8_decode((const unsigned char*)g_data + i, (int)(g_starts[row + 1] - i), &cp);
+    if (cp == '\n' || cp == '\r') {
       continue;
     }
-    if (c == '\t') {
+    if (cp == '\t') {
       do {
-        out[col++] = ' ';
+        out[n++] = ' ';
+        ++col;
       } while (col % kTabWidth != 0);
     } else {
-      out[col++] = c >= 0x20 && c < 0x7f ? (char)c : '?';
+      n += utf8_encode(out + n, cp < 0x20 || cp == 0x7f ? '?' : cp);
     }
   }
-  out[col] = '\0';
-  return col;
+  out[n] = '\0';
+  return n;
 }
 
 static long page_rows(void) { return g_rows - 1; }
@@ -151,7 +160,7 @@ static long max_top(void) {
 }
 
 static void draw(void) {
-  char line[kMaxCols];
+  char line[kMaxRowBytes];
   char pos[24];
   out_str("\x1b[?25l");
   for (long i = 0; i < page_rows(); ++i) {
@@ -163,7 +172,7 @@ static void draw(void) {
     out_str("\x1b[K");
   }
   const long last = g_top + page_rows() < g_nrows ? g_top + page_rows() : g_nrows;
-  char status[kMaxCols];
+  char status[kMaxRowBytes];
   if (g_message[0] != '\0') {
     snprintf(status, sizeof(status), "%s", g_message);
   } else {
@@ -173,14 +182,12 @@ static void draw(void) {
              last == g_nrows ? "(END)" : "Space:next b:back /:find q:quit");
   }
   const int width = g_cols - 1;
-  size_t n = strlen(status);
-  if (n > (size_t)width) {
-    n = (size_t)width;
-  }
+  char fitted[kMaxRowBytes];
+  const int cells = utf8_copy_cells(fitted, status, width);
   snprintf(pos, sizeof(pos), "\x1b[%d;1H\x1b[7m", g_rows);
   out_str(pos);
-  out_put(status, n);
-  for (size_t i = n; i < (size_t)width; ++i) {
+  out_str(fitted);
+  for (int i = cells; i < width; ++i) {
     out_str(" ");
   }
   out_str("\x1b[0m");
@@ -204,6 +211,12 @@ static int in_byte(void) {
 
 static int read_key(void) {
   int c = in_byte();
+  if (c >= 0xc0) {
+    return utf8_read_rest(c, in_byte);
+  }
+  if (c >= 0x80) {
+    return 0;
+  }
   if (c != 0x1b || g_in_pos == g_in_len || g_in[g_in_pos] != '[') {
     return c == 0x1b ? kKeyEsc : c;
   }
@@ -247,7 +260,7 @@ static void scroll_to(long top) {
 }
 
 static int find_next(long from) {
-  char line[kMaxCols];
+  char line[kMaxRowBytes];
   for (long row = from; row < g_nrows; ++row) {
     expand_row(row, line);
     if (strstr(line, g_query) != NULL) {
@@ -274,9 +287,10 @@ static void search(int again) {
         break;
       }
       if ((c == 0x7f || c == '\b') && len > 0) {
-        g_query[--len] = '\0';
-      } else if (c >= 0x20 && c < 0x7f && len + 1 < sizeof(g_query)) {
-        g_query[len++] = (char)c;
+        len = (size_t)utf8_prev((const unsigned char*)g_query, (int)len);
+        g_query[len] = '\0';
+      } else if (c >= 0x20 && c != 0x7f && c < kKeyUp && len + 4 < sizeof(g_query)) {
+        len += (size_t)utf8_encode(g_query + len, (unsigned)c);
         g_query[len] = '\0';
       }
     }
