@@ -1168,26 +1168,13 @@ FsError FatMakeDir(FatVolume* vol, const char* path) {
   return found == FsError::kNotFound ? FatCreate(vol, path, true, &dir) : found;
 }
 
-FsError FatCreate(FatVolume* vol, const char* path, bool directory,
-                  FatEntry* out) {
-  FatEntry parent;
-  char leaf[kFatNameMax + 1];
-  FsError r = LookupParent(vol, path, &parent, leaf);
-  if (r != FsError::kOk) {
-    return r;
-  }
-  if (!ValidName(leaf)) {
-    return FsError::kInvalid;
-  }
-  FatEntry existing;
-  r = FindInDir(vol, parent, leaf, &existing);
-  if (r == FsError::kOk) {
-    return FsError::kExists;
-  }
-  if (r != FsError::kNotFound) {
-    return r;
-  }
+namespace {
 
+// Writes the directory slots (long-name slots and the short name) of a new
+// entry for `leaf` into `parent`; attrs supplies attribute, cluster, size and
+// times.
+FsError InsertEntry(FatVolume* vol, const FatEntry& parent, const char* leaf,
+                    const FatEntry& attrs, FatEntry* out) {
   uint8_t sfn[11];
   const bool exact = MakeShortName(leaf, sfn);
   if (!exact) {
@@ -1195,7 +1182,7 @@ FsError FatCreate(FatVolume* vol, const char* path, bool directory,
     for (;; ++tail) {
       AppendTail(sfn, tail);
       bool taken;
-      r = ShortNameTaken(vol, parent, sfn, &taken);
+      const FsError r = ShortNameTaken(vol, parent, sfn, &taken);
       if (r != FsError::kOk) {
         return r;
       }
@@ -1208,28 +1195,16 @@ FsError FatCreate(FatVolume* vol, const char* path, bool directory,
   const uint32_t len = static_cast<uint32_t>(strlen(leaf));
   const uint32_t lfn_count = exact ? 0 : (len + kLfnChars - 1) / kLfnChars;
   FatDirLoc loc;
-  r = FindFreeSlots(vol, parent, lfn_count + 1, &loc);
+  FsError r = FindFreeSlots(vol, parent, lfn_count + 1, &loc);
   if (r != FsError::kOk) {
     return r;
   }
 
-  uint32_t cluster = 0;
-  if (directory) {
-    r = AllocZeroedCluster(vol, 0, &cluster);
-    if (r != FsError::kOk) {
-      return r;
-    }
-  }
-
-  FatEntry e;
-  memset(&e, 0, sizeof(e));
+  FatEntry e = attrs;
   memcpy(e.name, leaf, len + 1);
   memcpy(e.sfn, sfn, 11);
-  e.attr = directory ? kFatAttrDirectory : kFatAttrArchive;
-  e.first_cluster = cluster;
   e.start = loc;
   e.slots = static_cast<uint8_t>(lfn_count + 1);
-  Now(&e.wdate, &e.wtime);
 
   const uint8_t sum = LfnChecksum(sfn);
   FatDirLoc cur = loc;
@@ -1253,10 +1228,11 @@ FsError FatCreate(FatVolume* vol, const char* path, bool directory,
       Put16(slot + 14, e.wtime);
       Put16(slot + 16, e.wdate);
       Put16(slot + 18, e.wdate);
-      Put16(slot + 20, static_cast<uint16_t>(cluster >> 16));
+      Put16(slot + 20, static_cast<uint16_t>(e.first_cluster >> 16));
       Put16(slot + 22, e.wtime);
       Put16(slot + 24, e.wdate);
-      Put16(slot + 26, static_cast<uint16_t>(cluster));
+      Put16(slot + 26, static_cast<uint16_t>(e.first_cluster));
+      Put32(slot + 28, e.size);
       e.loc = cur;
     }
     if (!StoreSlot(vol, cur, slot)) {
@@ -1268,29 +1244,106 @@ FsError FatCreate(FatVolume* vol, const char* path, bool directory,
       r = FsError::kIo;
     }
   }
+  if (r == FsError::kOk) {
+    *out = e;
+  }
+  return r;
+}
 
-  if (r == FsError::kOk && directory) {
-    uint8_t slot[kSlotSize];
-    for (int i = 0; i < 2 && r == FsError::kOk; ++i) {
-      memset(slot, ' ', 11);
-      slot[0] = '.';
-      if (i == 1) {
-        slot[1] = '.';
-      }
-      memset(slot + 11, 0, kSlotSize - 11);
-      slot[11] = kFatAttrDirectory;
-      const uint32_t target =
-          i == 0 ? cluster : (parent.first_cluster == vol->root_cluster
-                                  ? 0
-                                  : parent.first_cluster);
-      Put16(slot + 20, static_cast<uint16_t>(target >> 16));
-      Put16(slot + 22, e.wtime);
-      Put16(slot + 24, e.wdate);
-      Put16(slot + 26, static_cast<uint16_t>(target));
-      if (!StoreSlot(vol, {cluster, static_cast<uint32_t>(i)}, slot)) {
-        r = FsError::kIo;
-      }
+// Looks up the parent directory of `path` and checks that its last component
+// is a valid name that does not exist yet.
+FsError CheckNewName(FatVolume* vol, const char* path, FatEntry* parent,
+                     char* leaf) {
+  FsError r = LookupParent(vol, path, parent, leaf);
+  if (r != FsError::kOk) {
+    return r;
+  }
+  if (!ValidName(leaf)) {
+    return FsError::kInvalid;
+  }
+  FatEntry existing;
+  r = FindInDir(vol, *parent, leaf, &existing);
+  if (r == FsError::kOk) {
+    return FsError::kExists;
+  }
+  return r == FsError::kNotFound ? FsError::kOk : r;
+}
+
+FsError WriteDotEntries(FatVolume* vol, const FatEntry& dir,
+                        const FatEntry& parent) {
+  uint8_t slot[kSlotSize];
+  for (int i = 0; i < 2; ++i) {
+    memset(slot, ' ', 11);
+    slot[0] = '.';
+    if (i == 1) {
+      slot[1] = '.';
     }
+    memset(slot + 11, 0, kSlotSize - 11);
+    slot[11] = kFatAttrDirectory;
+    const uint32_t target =
+        i == 0 ? dir.first_cluster
+               : (parent.first_cluster == vol->root_cluster
+                      ? 0
+                      : parent.first_cluster);
+    Put16(slot + 20, static_cast<uint16_t>(target >> 16));
+    Put16(slot + 22, dir.wtime);
+    Put16(slot + 24, dir.wdate);
+    Put16(slot + 26, static_cast<uint16_t>(target));
+    if (!StoreSlot(vol, {dir.first_cluster, static_cast<uint32_t>(i)}, slot)) {
+      return FsError::kIo;
+    }
+  }
+  return FsError::kOk;
+}
+
+FsError FreeSlots(FatVolume* vol, const FatEntry& e) {
+  FatDirLoc cur = e.start;
+  for (uint32_t i = 0; i < e.slots; ++i) {
+    uint8_t slot[kSlotSize];
+    if (!LoadSlot(vol, cur, slot)) {
+      return FsError::kIo;
+    }
+    slot[0] = kFreeSlot;
+    if (!StoreSlot(vol, cur, slot)) {
+      return FsError::kIo;
+    }
+    uint32_t last;
+    if (i + 1 < e.slots && NextSlot(vol, &cur, &last) != 1) {
+      return FsError::kIo;
+    }
+  }
+  return FsError::kOk;
+}
+
+}  // namespace
+
+FsError FatCreate(FatVolume* vol, const char* path, bool directory,
+                  FatEntry* out) {
+  FatEntry parent;
+  char leaf[kFatNameMax + 1];
+  FsError r = CheckNewName(vol, path, &parent, leaf);
+  if (r != FsError::kOk) {
+    return r;
+  }
+
+  FatEntry attrs;
+  memset(&attrs, 0, sizeof(attrs));
+  attrs.attr = directory ? kFatAttrDirectory : kFatAttrArchive;
+  Now(&attrs.wdate, &attrs.wtime);
+  if (directory) {
+    r = AllocZeroedCluster(vol, 0, &attrs.first_cluster);
+    if (r != FsError::kOk) {
+      return r;
+    }
+  }
+
+  FatEntry e;
+  r = InsertEntry(vol, parent, leaf, attrs, &e);
+  if (r == FsError::kOk && directory) {
+    r = WriteDotEntries(vol, e, parent);
+  }
+  if (r != FsError::kOk && directory) {
+    FreeChain(vol, attrs.first_cluster);
   }
   const FsError f = FlushFsInfo(vol);
   if (r == FsError::kOk) {
@@ -1323,20 +1376,9 @@ FsError FatRemove(FatVolume* vol, const char* path) {
       return FsError::kNotEmpty;
     }
   }
-  FatDirLoc cur = e.start;
-  for (uint32_t i = 0; i < e.slots; ++i) {
-    uint8_t slot[kSlotSize];
-    if (!LoadSlot(vol, cur, slot)) {
-      return FsError::kIo;
-    }
-    slot[0] = kFreeSlot;
-    if (!StoreSlot(vol, cur, slot)) {
-      return FsError::kIo;
-    }
-    uint32_t last;
-    if (i + 1 < e.slots && NextSlot(vol, &cur, &last) != 1) {
-      return FsError::kIo;
-    }
+  r = FreeSlots(vol, e);
+  if (r != FsError::kOk) {
+    return r;
   }
   r = FreeChain(vol, e.first_cluster);
   const FsError f = FlushFsInfo(vol);
