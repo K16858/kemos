@@ -5,6 +5,7 @@
 #include <new>
 
 #include "drivers/rtc.hpp"
+#include "lib/utf8.hpp"
 #include "memory/heap.hpp"
 #include "shell/printk.hpp"
 
@@ -355,30 +356,35 @@ void ShortNameToString(const uint8_t* sfn, uint8_t nt, char* out) {
   out[n] = '\0';
 }
 
-// Appends a UCS-2 code unit as UTF-8. Returns false when the buffer is full.
-bool AppendUtf8(char* out, size_t* n, uint16_t u) {
-  uint8_t bytes[3];
-  size_t len;
-  if (u < 0x80) {
-    bytes[0] = static_cast<uint8_t>(u);
-    len = 1;
-  } else if (u < 0x800) {
-    bytes[0] = static_cast<uint8_t>(0xc0 | u >> 6);
-    bytes[1] = static_cast<uint8_t>(0x80 | (u & 0x3f));
-    len = 2;
-  } else {
-    bytes[0] = static_cast<uint8_t>(0xe0 | u >> 12);
-    bytes[1] = static_cast<uint8_t>(0x80 | ((u >> 6) & 0x3f));
-    bytes[2] = static_cast<uint8_t>(0x80 | (u & 0x3f));
-    len = 3;
-  }
+// Appends a code point as UTF-8. Returns false when the buffer is full.
+bool AppendUtf8(char* out, size_t* n, char32_t cp) {
+  char bytes[4];
+  const size_t len = Utf8Encode(cp, bytes);
   if (*n + len > kFatNameMax) {
     return false;
   }
-  for (size_t i = 0; i < len; ++i) {
-    out[(*n)++] = static_cast<char>(bytes[i]);
-  }
+  memcpy(out + *n, bytes, len);
+  *n += len;
   return true;
+}
+
+// Converts a UTF-8 name (valid, see ValidName) into UTF-16 code units and
+// returns their count.
+size_t Utf8ToUtf16(const char* s, uint16_t* out) {
+  size_t n = 0;
+  const size_t len = strlen(s);
+  for (size_t i = 0; i < len;) {
+    char32_t cp;
+    i += Utf8Decode(s + i, len - i, &cp);
+    if (cp >= 0x10000) {
+      cp -= 0x10000;
+      out[n++] = static_cast<uint16_t>(0xd800 + (cp >> 10));
+      out[n++] = static_cast<uint16_t>(0xdc00 + (cp & 0x3ff));
+    } else {
+      out[n++] = static_cast<uint16_t>(cp);
+    }
+  }
+  return n;
 }
 
 constexpr uint32_t kLfnOffsets[kLfnChars] = {1,  3,  5,  7,  9,  14, 16,
@@ -465,8 +471,19 @@ int ScanNext(FatVolume* v, FatDirLoc* loc, FatEntry* out) {
     r->slots = 1;
     if (lfn_expect == 0 && lfn_total != 0 && lfn_sum == LfnChecksum(e)) {
       size_t n = 0;
-      for (uint32_t i = 0; i < lfn_total * kLfnChars; ++i) {
-        if (lfn[i] == 0 || !AppendUtf8(r->name, &n, lfn[i])) {
+      const uint32_t units = lfn_total * kLfnChars;
+      for (uint32_t i = 0; i < units && lfn[i] != 0; ++i) {
+        char32_t cp = lfn[i];
+        if (cp >= 0xd800 && cp <= 0xdfff) {
+          if (cp < 0xdc00 && i + 1 < units && lfn[i + 1] >= 0xdc00 &&
+              lfn[i + 1] <= 0xdfff) {
+            cp = 0x10000 + ((cp - 0xd800) << 10) + (lfn[i + 1] - 0xdc00);
+            ++i;
+          } else {
+            cp = kReplacementChar;
+          }
+        }
+        if (!AppendUtf8(r->name, &n, cp)) {
           break;
         }
       }
@@ -754,7 +771,7 @@ FsError WriteZeros(FatVolume* v, FatEntry* e, FatCursor* cursor, uint32_t from,
 // --- names -------------------------------------------------------------
 
 bool ValidNameChar(char c) {
-  if (c < 0x20 || c > 0x7e) {
+  if (c < 0x20 || c == 0x7f) {
     return false;
   }
   for (const char* p = "\"*/:<>?\\|"; *p != '\0'; ++p) {
@@ -771,10 +788,15 @@ bool ValidName(const char* name) {
       name[len - 1] == '.' || name[0] == ' ') {
     return false;
   }
-  for (size_t i = 0; i < len; ++i) {
-    if (!ValidNameChar(name[i])) {
+  for (size_t i = 0; i < len;) {
+    char32_t cp;
+    const size_t n = Utf8Decode(name + i, len - i, &cp);
+    if ((cp == kReplacementChar && n == 1) ||
+        (cp >= 0x80 && cp < 0xa0) ||
+        (cp < 0x80 && !ValidNameChar(name[i]))) {
       return false;
     }
+    i += n;
   }
   return true;
 }
@@ -1192,7 +1214,8 @@ FsError InsertEntry(FatVolume* vol, const FatEntry& parent, const char* leaf,
     }
   }
 
-  const uint32_t len = static_cast<uint32_t>(strlen(leaf));
+  uint16_t units[kFatNameMax + 1];
+  const uint32_t len = static_cast<uint32_t>(Utf8ToUtf16(leaf, units));
   const uint32_t lfn_count = exact ? 0 : (len + kLfnChars - 1) / kLfnChars;
   FatDirLoc loc;
   FsError r = FindFreeSlots(vol, parent, lfn_count + 1, &loc);
@@ -1201,7 +1224,7 @@ FsError InsertEntry(FatVolume* vol, const FatEntry& parent, const char* leaf,
   }
 
   FatEntry e = attrs;
-  memcpy(e.name, leaf, len + 1);
+  memcpy(e.name, leaf, strlen(leaf) + 1);
   memcpy(e.sfn, sfn, 11);
   e.start = loc;
   e.slots = static_cast<uint8_t>(lfn_count + 1);
@@ -1218,8 +1241,7 @@ FsError InsertEntry(FatVolume* vol, const FatEntry& parent, const char* leaf,
       slot[13] = sum;
       for (uint32_t k = 0; k < kLfnChars; ++k) {
         const uint32_t idx = (ord - 1) * kLfnChars + k;
-        const uint16_t ch = idx < len ? static_cast<uint8_t>(leaf[idx])
-                                      : (idx == len ? 0 : 0xffff);
+        const uint16_t ch = idx < len ? units[idx] : (idx == len ? 0 : 0xffff);
         Put16(slot + kLfnOffsets[k], ch);
       }
     } else {
