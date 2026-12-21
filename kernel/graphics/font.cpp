@@ -19,10 +19,13 @@ static void WritePixel(const FrameBufferConfig& config, int x, int y,
   }
 }
 
+const uint8_t* GlyphOf(char c) {
+  return terminus_font + 16 * static_cast<unsigned char>(c);
+}
+
 template <typename Draw>
 static void DrawAscii(int x, int y, char c, Draw draw) {
-  const uint8_t* font =
-      terminus_font + 16 * static_cast<unsigned char>(c);
+  const uint8_t* font = GlyphOf(c);
   for (int dy = 0; dy < 16; ++dy) {
     for (int dx = 0; dx < 8; ++dx) {
       if ((font[dy] << dx) & 0x80u) {

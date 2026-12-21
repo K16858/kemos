@@ -12,6 +12,15 @@ class PixelWriter {
  public:
   explicit PixelWriter(const FrameBufferConfig& config) : config_{config} {}
   virtual void Write(int x, int y, const PixelColor& color) = 0;
+  // glyph は 8x16 の 1bpp ビットマップ。1 が fg、0 が bg
+  virtual void DrawGlyph(int x, int y, const uint8_t* glyph,
+                         const PixelColor& fg, const PixelColor& bg) {
+    for (int dy = 0; dy < 16; ++dy) {
+      for (int dx = 0; dx < 8; ++dx) {
+        Write(x + dx, y + dy, ((glyph[dy] << dx) & 0x80u) ? fg : bg);
+      }
+    }
+  }
 
  protected:
   uint8_t* PixelAt(int x, int y) {
@@ -22,26 +31,31 @@ class PixelWriter {
   const FrameBufferConfig& config_;
 };
 
-class RGBResv8BitPerColorPixelWriter : public PixelWriter {
+template <bool kRgb>
+class PackedPixelWriter : public PixelWriter {
  public:
   using PixelWriter::PixelWriter;
 
   void Write(int x, int y, const PixelColor& color) override {
-    uint8_t* pixel = PixelAt(x, y);
-    pixel[0] = color.r;
-    pixel[1] = color.g;
-    pixel[2] = color.b;
+    *reinterpret_cast<uint32_t*>(PixelAt(x, y)) = Pack(color);
+  }
+
+  void DrawGlyph(int x, int y, const uint8_t* glyph, const PixelColor& fg,
+                 const PixelColor& bg) override {
+    const uint32_t colors[2] = {Pack(bg), Pack(fg)};
+    for (int dy = 0; dy < 16; ++dy) {
+      uint32_t* row = reinterpret_cast<uint32_t*>(PixelAt(x, y + dy));
+      for (int dx = 0; dx < 8; ++dx) {
+        row[dx] = colors[(glyph[dy] >> (7 - dx)) & 1];
+      }
+    }
+  }
+
+ private:
+  static uint32_t Pack(const PixelColor& c) {
+    return kRgb ? c.r | c.g << 8 | c.b << 16 : c.b | c.g << 8 | c.r << 16;
   }
 };
 
-class BGRResv8BitPerColorPixelWriter : public PixelWriter {
- public:
-  using PixelWriter::PixelWriter;
-
-  void Write(int x, int y, const PixelColor& color) override {
-    uint8_t* pixel = PixelAt(x, y);
-    pixel[0] = color.b;
-    pixel[1] = color.g;
-    pixel[2] = color.r;
-  }
-};
+using RGBResv8BitPerColorPixelWriter = PackedPixelWriter<true>;
+using BGRResv8BitPerColorPixelWriter = PackedPixelWriter<false>;

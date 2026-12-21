@@ -148,17 +148,12 @@ void Console::ClearCells(int row, int from, int to) {
 }
 
 void Console::DrawCell(int row, int col) {
+  static const uint8_t kBlank[16] = {};
   const bool reverse = reverse_cells_[row][col];
-  const PixelColor& bg = reverse ? fg_color_ : bg_color_;
-  const PixelColor& fg = reverse ? bg_color_ : fg_color_;
-  for (int dy = 0; dy < 16; ++dy) {
-    for (int dx = 0; dx < 8; ++dx) {
-      writer_.Write(8 * col + dx, 16 * row + dy, bg);
-    }
-  }
-  if (buffer_[row][col] != 0) {
-    WriteAscii(writer_, 8 * col, 16 * row, buffer_[row][col], fg);
-  }
+  const char c = buffer_[row][col];
+  writer_.DrawGlyph(8 * col, 16 * row, c != 0 ? GlyphOf(c) : kBlank,
+                    reverse ? bg_color_ : fg_color_,
+                    reverse ? fg_color_ : bg_color_);
 }
 
 void Console::DrawCursorGlyph(bool show) {
