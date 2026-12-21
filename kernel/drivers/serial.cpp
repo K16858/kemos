@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <string.h>
 
+#include "cpu/interrupt_guard.hpp"
 #include "interrupt/apic.hpp"
 #include "interrupt/asmfunc.h"
 #include "interrupt/interrupt.hpp"
@@ -38,14 +39,20 @@ volatile size_t g_rx_tail = 0;
 volatile bool g_console_mirror = true;
 bool g_present = false;
 
+volatile bool g_rx_paused = false;
+
+// Moves received bytes into the ring. When the ring is full the rest stays in
+// the UART and the RX interrupt is masked until SerialRxPop frees space.
 void DrainFifo() {
   while (IoIn8(kLineStatus) & kLsrDataReady) {
-    const uint8_t c = IoIn8(kData);
     const size_t next = (g_rx_head + 1) % kRxSize;
-    if (next != g_rx_tail) {
-      g_rx[g_rx_head] = c;
-      g_rx_head = next;
+    if (next == g_rx_tail) {
+      g_rx_paused = true;
+      IoOut8(kIntEnable, 0x00);
+      return;
     }
+    g_rx[g_rx_head] = IoIn8(kData);
+    g_rx_head = next;
   }
 }
 
@@ -123,10 +130,18 @@ bool SerialRxEmpty() {
 }
 
 bool SerialRxPop(char* c) {
+  InterruptGuard guard;
   if (g_rx_head == g_rx_tail) {
     return false;
   }
   *c = static_cast<char>(g_rx[g_rx_tail]);
   g_rx_tail = (g_rx_tail + 1) % kRxSize;
+  if (g_rx_paused) {
+    g_rx_paused = false;
+    DrainFifo();
+    if (!g_rx_paused) {
+      IoOut8(kIntEnable, kIerRxAvailable);
+    }
+  }
   return true;
 }
