@@ -36,6 +36,7 @@
 #include "net/net.hpp"
 #include "proc/syscall.hpp"
 #include "net/netif.hpp"
+#include "net/unic.hpp"
 #include "net/tcp.hpp"
 #include "shell/printk.hpp"
 #include "shell/shell.hpp"
@@ -121,10 +122,6 @@ void DevicePollMain(void* /*arg*/) {
   InitializeTimer();
   printk("boot: net\n");
   InitializeNet();
-  printk("boot: e1000\n");
-  InitializeE1000();
-  printk("boot: rtl8168\n");
-  InitializeRtl8168();
   printk("boot: clock\n");
   InitializeWallClock();
   printk("boot: random\n");
@@ -144,6 +141,14 @@ void DevicePollMain(void* /*arg*/) {
   printk("boot: vfs\n");
   InitializeVfs(g_boot_info.boot_partition_guid);
   KeyboardApplyConfig();
+  if (UnicConfigured()) {
+    printk("boot: nic driver in user space\n");
+  } else {
+    printk("boot: e1000\n");
+    InitializeE1000();
+    printk("boot: rtl8168\n");
+    InitializeRtl8168();
+  }
   printk("boot: i2c-hid\n");
   InitializeI2cTouchpad();
   printk("boot: shell\n");
