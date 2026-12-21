@@ -1514,6 +1514,39 @@ def agent_internet_checks(report):
         report.run("agent real %s dummy key" % provider, fn)
 
 
+KEYPAD_CASES = (
+    ("kp_multiply", "2a"), ("kp_divide", "2f"), ("kp_subtract", "2d"),
+    ("kp_add", "2b"), ("kp_enter", "0a"), ("kp_1", "31"), ("kp_0", "30"),
+    ("kp_decimal", "2e"), ("num_lock", None), ("kp_8", "1b 5b 41"),
+    ("kp_1", "1b 5b 46"), ("kp_decimal", "1b 5b 33 7e"),
+    ("kp_multiply", "2a"), ("num_lock", None), ("kp_7", "37"),
+)
+
+
+def keypad_checks(report, machine):
+    def keypad():
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "monitor.sock")
+            with Kemos(machine, qemu_arg=[
+                    "-monitor", "unix:%s,server,nowait" % path]) as k:
+                mon = socket.socket(socket.AF_UNIX)
+                mon.connect(path)
+                for key, want in KEYPAD_CASES:
+                    if want is None:
+                        mon.sendall(("sendkey %s\n" % key).encode())
+                        time.sleep(0.3)
+                        continue
+                    k.call("run -b termtest")
+                    wait_screen(k, lambda d: d["rows"][2] == "    size 80x25",
+                                "termtest output")
+                    mon.sendall(("sendkey %s\n" % key).encode())
+                    wait_screen(k, lambda d: d["rows"][7] == "got %d: %s" % (
+                        len(want.split()), want), "keypad %s" % key)
+                mon.close()
+        return "%d keypad cases" % len(KEYPAD_CASES)
+    report.run("keypad", keypad)
+
+
 def power_checks(report, machine):
     def shutdown():
         with Kemos(machine) as k:
@@ -2313,6 +2346,7 @@ def main():
         svc_persistence(report)
         locale_checks(report)
     if args.machine in ("pc", "q35-full"):
+        keypad_checks(report, args.machine)
         power_checks(report, args.machine)
     mocks.shutdown()
     if args.machine == "pc":
