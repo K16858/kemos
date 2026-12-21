@@ -57,36 +57,44 @@ void Output::Item(const char* key) {
 }
 
 void Output::QuoteBody(const char* s, size_t len) {
+  char buf[64];
+  size_t n = 0;
   for (size_t i = 0; i < len; ++i) {
     const unsigned char c = static_cast<unsigned char>(s[i]);
-    char buf[8];
+    if (n + 6 >= sizeof(buf)) {
+      buf[n] = '\0';
+      Write(buf);
+      n = 0;
+    }
     switch (c) {
       case '"':
-        Write("\\\"");
-        break;
       case '\\':
-        Write("\\\\");
+        buf[n++] = '\\';
+        buf[n++] = static_cast<char>(c);
         break;
       case '\n':
-        Write("\\n");
+        buf[n++] = '\\';
+        buf[n++] = 'n';
         break;
       case '\r':
-        Write("\\r");
+        buf[n++] = '\\';
+        buf[n++] = 'r';
         break;
       case '\t':
-        Write("\\t");
+        buf[n++] = '\\';
+        buf[n++] = 't';
         break;
       default:
         if (c < 0x20) {
-          snprintk(buf, sizeof(buf), "\\u%04x", static_cast<unsigned>(c));
+          n += snprintk(buf + n, 7, "\\u%04x", static_cast<unsigned>(c));
         } else {
-          buf[0] = static_cast<char>(c);
-          buf[1] = '\0';
+          buf[n++] = static_cast<char>(c);
         }
-        Write(buf);
         break;
     }
   }
+  buf[n] = '\0';
+  Write(buf);
 }
 
 void Output::Quote(const char* s) {
