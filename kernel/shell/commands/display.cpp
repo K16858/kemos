@@ -60,6 +60,7 @@ Status CmdScreen(const char* args, Output& out) {
   static char rows[Console::kRows][Console::kColumns + 1];
   int cursor_row, cursor_column;
   bool cursor_enabled;
+  int view_offset;
   {
     InterruptGuard guard;
     const Console* console = GetLogConsole();
@@ -75,7 +76,9 @@ Status CmdScreen(const char* args, Output& out) {
     cursor_row = console->CursorRow();
     cursor_column = console->CursorColumn();
     cursor_enabled = console->CursorEnabled();
+    view_offset = console->ViewOffset();
   }
+  out.Uint("view_offset", view_offset);
   out.Uint("cursor_row", cursor_row);
   out.Uint("cursor_column", cursor_column);
   out.Bool("cursor_enabled", cursor_enabled);
@@ -97,12 +100,14 @@ int HexDigit(char c) {
   return -1;
 }
 
-Status CmdRawkeys(const char* args, Output& /*out*/) {
+Status PushHexKeys(const char* args, bool raw) {
   if (args[0] == '\0') {
     return UsageError();
   }
-  if (!ReadLineRaw()) {
-    return Failure("console is not in raw mode", ErrorKind::kBusy);
+  if (ReadLineRaw() != raw) {
+    return Failure(raw ? "console is not in raw mode"
+                       : "console is in raw mode",
+                   ErrorKind::kBusy);
   }
   for (const char* p = args; *p != '\0'; p += 2) {
     const int hi = HexDigit(p[0]);
@@ -110,11 +115,22 @@ Status CmdRawkeys(const char* args, Output& /*out*/) {
     if (lo < 0) {
       return UsageError();
     }
-    if (!ReadLinePushRaw(static_cast<char>(hi << 4 | lo))) {
+    const char c = static_cast<char>(hi << 4 | lo);
+    if (!raw) {
+      ReadLinePushChar(c);
+    } else if (!ReadLinePushRaw(c)) {
       return Failure("input queue full", ErrorKind::kBusy);
     }
   }
   return Ok();
+}
+
+Status CmdRawkeys(const char* args, Output& /*out*/) {
+  return PushHexKeys(args, true);
+}
+
+Status CmdKeys(const char* args, Output& /*out*/) {
+  return PushHexKeys(args, false);
 }
 
 const Command kCommands[] = {
@@ -125,6 +141,8 @@ const Command kCommands[] = {
     {"screen", "show the console text and cursor", "screen", CmdScreen},
     {"rawkeys", "send hex-encoded bytes to a process reading the raw console",
      "rawkeys <hex>", CmdRawkeys},
+    {"keys", "type hex-encoded bytes into the line editor as keyboard input",
+     "keys <hex>", CmdKeys},
 };
 
 }  // namespace
