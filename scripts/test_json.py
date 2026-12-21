@@ -1547,6 +1547,46 @@ def keypad_checks(report, machine):
     report.run("keypad", keypad)
 
 
+def usb_storage_checks(report):
+    def usb_disk():
+        with tempfile.TemporaryDirectory() as tmp:
+            image = os.path.join(tmp, "usb.img")
+            note = os.path.join(tmp, "note.txt")
+            with open(note, "w") as f:
+                f.write("hello usb\n")
+            subprocess.run([sys.executable,
+                            os.path.join(ROOT, "scripts", "make_disk.py"), image,
+                            "--bin-dir", tmp, "--file", "usbfile.txt=" + note],
+                           check=True, capture_output=True)
+            with Kemos("q35-full", qemu_arg=[
+                    "-drive", "file=%s,if=none,id=usbd,format=raw" % image,
+                    "-device", "usb-storage,drive=usbd"]) as k:
+                devices = {d["name"]: d for d in k.call("lsblk")["devices"]}
+                assert devices["usb0"]["bytes"] == os.path.getsize(image), devices
+                assert "usb0p1" in devices, devices
+                doc = k.call("mount")
+                assert {"device": "usb0p1", "path": "/mnt/usb0p1"} in [
+                    {key: m[key] for key in ("device", "path")}
+                    for m in doc["mounts"]], doc
+                doc = k.call("cat /mnt/usb0p1/usbfile.txt")
+                check_doc(doc, True)
+                assert doc["content"] == "hello usb\n", doc
+                check_doc(k.call("cp /sdk.tar /mnt/usb0p1/copy.tar",
+                                 timeout=120), True)
+                check_doc(k.call("write /mnt/usb0p1/new.txt written"), True)
+                doc = k.call("cat /mnt/usb0p1/new.txt")
+                assert doc["content"] == "written", doc
+            assert fsck_ok(image)
+            with open(image, "rb") as f:
+                f.seek(2048 * 512)
+                part = f.read()
+            with open(SDK_TAR, "rb") as f:
+                assert fat_file(part, "copy.tar") == f.read()
+            assert fat_file(part, "new.txt") == b"written"
+            return "usb0 read, write, 640 KiB copy verified on the host"
+    report.run("usb storage", usb_disk)
+
+
 def power_checks(report, machine):
     def shutdown():
         with Kemos(machine) as k:
@@ -2348,6 +2388,8 @@ def main():
         locale_checks(report)
     if args.machine in ("pc", "q35-full"):
         keypad_checks(report, args.machine)
+        if args.machine == "q35-full":
+            usb_storage_checks(report)
         power_checks(report, args.machine)
     mocks.shutdown()
     if args.machine == "pc":
