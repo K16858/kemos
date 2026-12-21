@@ -1837,6 +1837,112 @@ def cwd_checks(k, report, machine):
     report.run("cwd cleanup", cleanup)
 
 
+def fsops_checks(k, report, machine):
+    if machine != "q35-fs":
+        return
+
+    def ok(cmd, expect=None):
+        doc = k.call(cmd)
+        check_doc(doc, True, expect)
+        return doc
+
+    def fails(cmd, text, code=None):
+        doc = k.call(cmd)
+        check_doc(doc, False)
+        assert text in doc["error"], doc
+        if code:
+            assert doc["code"] == code, doc
+
+    def names(path):
+        return sorted(e["name"] for e in ok("ls " + path)["entries"])
+
+    def touch_rmdir():
+        ok("touch /ft.txt", {"path": "/ft.txt"})
+        ok("cat /ft.txt", {"content": ""})
+        ok("write /ft.txt keep")
+        before = ok("stat /ft.txt")["mtime"]
+        time.sleep(2.2)
+        ok("touch /ft.txt")
+        doc = ok("stat /ft.txt")
+        assert doc["size"] == 4 and doc["mtime"] != before, (doc, before)
+        ok("mkdir /fd")
+        fails("touch /fd", "directory")
+        fails("rmdir /ft.txt", "not a directory")
+        ok("write /fd/x.txt 1")
+        fails("rmdir /fd", "not empty")
+        ok("rm /fd/x.txt")
+        ok("rmdir /fd")
+        fails("rmdir /fd", "not found", "not_found")
+        ok("rm /ft.txt")
+        return "touch creates and updates; rmdir only empty directories"
+    report.run("touch and rmdir", touch_rmdir)
+
+    def mv_files():
+        long_name = "a_long_file_name_for_the_rename_test.txt"
+        ok("write /m1.txt hello")
+        ok("mv /m1.txt /m2.txt", {"src": "/m1.txt", "dst": "/m2.txt"})
+        fails("cat /m1.txt", "not found")
+        ok("cat /m2.txt", {"content": "hello"})
+        ok("mv /m2.txt /" + long_name)
+        ok("cat /" + long_name, {"content": "hello"})
+        ok("mv /" + long_name + " /m3.txt")
+        ok("cat /m3.txt", {"content": "hello"})
+        ok("mkdir /md")
+        ok("mv /m3.txt /md", {"dst": "/md/m3.txt"})
+        assert names("/md") == ["m3.txt"], names("/md")
+        ok("write /m4.txt other")
+        fails("mv /m4.txt /md/m3.txt", "exists")
+        ok("cat /md/m3.txt", {"content": "hello"})
+        fails("mv /nosuch /m5.txt", "not found", "not_found")
+        fails("mv /m4.txt /nodir/m5.txt", "not found")
+        fails("mv /m4.txt", "usage", "usage")
+        ok("cd /md")
+        ok("mv m3.txt ../m6.txt")
+        ok("cd /")
+        ok("cat /m6.txt", {"content": "hello"})
+        ok("rm /m6.txt")
+        ok("rm /m4.txt")
+        ok("rmdir /md")
+        return "rename files, long names, into a directory, relative"
+    report.run("mv files", mv_files)
+
+    def mv_dirs():
+        ok("mkdir /da")
+        ok("mkdir /db")
+        ok("mkdir /da/sub")
+        ok("write /da/sub/f.txt deep")
+        ok("mv /da/sub /db/moved")
+        assert names("/da") == [], names("/da")
+        assert names("/db/moved") == ["f.txt"], names("/db/moved")
+        ok("cat /db/moved/f.txt", {"content": "deep"})
+        ok("cd /db/moved")
+        ok("cd ..")
+        ok("cd /")
+        ok("mkdir /db/moved/inner")
+        fails("mv /db /db/moved/inner/db", "invalid")
+        fails("mv /db /db", "invalid")
+        ok("mv /db /dc")
+        ok("cat /dc/moved/f.txt", {"content": "deep"})
+        ok("mv /dc/moved /dm")
+        ok("cat /dm/f.txt", {"content": "deep"})
+        for path in ("/dm/inner", "/dm/f.txt", "/dm", "/dc", "/da"):
+            ok("rm " + path)
+        return "rename and move directories"
+    report.run("mv directories", mv_dirs)
+
+    def mv_root():
+        fails("mv / /x", "invalid")
+        return "root cannot move"
+    report.run("mv root", mv_root)
+
+    def umount_errors():
+        fails("umount", "usage", "usage")
+        fails("umount /nowhere", "not found", "not_found")
+        fails("umount /", "busy", "busy")
+        return "umount refusals"
+    report.run("umount errors", umount_errors)
+
+
 def pipe_checks(k, report, machine):
     if machine != "q35-fs":
         return
@@ -2420,6 +2526,20 @@ def install_checks(report):
             doc = k.call("ls /data")
             check_doc(doc, True)
             assert [e["name"] for e in doc["entries"]] == ["marker.txt"], doc
+            doc = k.call("mv /data/marker.txt /marker.txt")
+            check_doc(doc, False)
+            assert "between volumes" in doc["error"], doc
+            check_doc(k.call("cd /data"), True)
+            doc = k.call("umount /data")
+            check_doc(doc, False)
+            assert doc["code"] == "busy", doc
+            check_doc(k.call("cd /"), True)
+            check_doc(k.call("umount /data"), True, {"path": "/data"})
+            doc = k.call("mount")
+            assert [m["path"] for m in doc["mounts"]] == ["/"], doc
+            check_doc(k.call("mount %sp2 /data" % name), True)
+            check_doc(k.call("cat /data/marker.txt"), True,
+                      {"content": "keep me"})
             return hello["name"]
     guarded("install: boot from installed disk, /data mounted", boot_alone)
 
@@ -2520,6 +2640,7 @@ def main():
                 output_checks(k, report)
                 io_checks(k, report)
             cwd_checks(k, report, args.machine)
+            fsops_checks(k, report, args.machine)
             pipe_checks(k, report, args.machine)
             console_checks(k, report, args.machine)
             kill_checks(k, report, args.machine)

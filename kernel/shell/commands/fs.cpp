@@ -276,6 +276,97 @@ Status CmdRm(const char* args, Output& out) {
   return Ok();
 }
 
+Status CmdRmdir(const char* args, Output& out) {
+  char path[kVfsPathMax];
+  if (!OnePath(args, nullptr, path)) {
+    return UsageError();
+  }
+  VfsStatInfo st;
+  FsError e = VfsStat(path, &st);
+  if (e == FsError::kOk && !st.is_dir) {
+    e = FsError::kNotDir;
+  }
+  if (e == FsError::kOk) {
+    e = VfsRemove(path);
+  }
+  if (e != FsError::kOk) {
+    return Fail(e);
+  }
+  out.Str("path", path);
+  return Ok();
+}
+
+Status CmdTouch(const char* args, Output& out) {
+  char path[kVfsPathMax];
+  if (!OnePath(args, nullptr, path)) {
+    return UsageError();
+  }
+  int fd;
+  FsError e = VfsOpen(path, kVfsWrite | kVfsCreate, &fd);
+  if (e != FsError::kOk) {
+    return Fail(e);
+  }
+  VfsStatInfo st;
+  e = VfsStat(path, &st);
+  if (e == FsError::kOk) {
+    e = VfsTruncate(fd, st.size);
+  }
+  VfsClose(fd);
+  if (e != FsError::kOk) {
+    return Fail(e);
+  }
+  out.Str("path", path);
+  return Ok();
+}
+
+Status CmdMv(const char* args, Output& out) {
+  char src[kVfsPathMax];
+  char dst[kVfsPathMax];
+  const char* rest = NextToken(args, src, sizeof(src));
+  rest = NextToken(rest, dst, sizeof(dst));
+  if (src[0] == '\0' || dst[0] == '\0' || *SkipSpaces(rest) != '\0') {
+    return UsageError();
+  }
+  VfsStatInfo st;
+  if (VfsStat(dst, &st) == FsError::kOk && st.is_dir) {
+    const char* leaf = src;
+    for (const char* p = src; *p != '\0'; ++p) {
+      if (*p == '/' && p[1] != '\0') {
+        leaf = p + 1;
+      }
+    }
+    const size_t dst_len = strlen(dst);
+    const bool slash = dst[dst_len - 1] == '/';
+    if (dst_len + !slash + strlen(leaf) >= sizeof(dst)) {
+      return Failure("path too long");
+    }
+    if (!slash) {
+      dst[dst_len] = '/';
+    }
+    strcpy(dst + dst_len + !slash, leaf);
+  }
+  const FsError e = VfsRename(src, dst);
+  if (e != FsError::kOk) {
+    return Fail(e);
+  }
+  out.Str("src", src);
+  out.Str("dst", dst);
+  return Ok();
+}
+
+Status CmdUmount(const char* args, Output& out) {
+  char path[kVfsPathMax];
+  if (!OnePath(args, nullptr, path)) {
+    return UsageError();
+  }
+  const FsError e = VfsUnmount(path);
+  if (e != FsError::kOk) {
+    return Fail(e);
+  }
+  out.Str("path", path);
+  return Ok();
+}
+
 Status CmdStat(const char* args, Output& out) {
   char path[kVfsPathMax];
   if (!OnePath(args, nullptr, path)) {
@@ -357,9 +448,15 @@ const Command kCommands[] = {
     {"cp", "copy a file", "cp SRC DST", CmdCp},
     {"mkdir", "create a directory", "mkdir PATH", CmdMkdir},
     {"rm", "remove a file or an empty directory", "rm PATH", CmdRm},
+    {"rmdir", "remove an empty directory", "rmdir PATH", CmdRmdir},
+    {"touch", "create an empty file or update its modification time",
+     "touch PATH", CmdTouch},
+    {"mv", "rename or move a file or directory within one volume (into DST if it is a directory)",
+     "mv SRC DST", CmdMv},
     {"stat", "show file information", "stat PATH", CmdStat},
     {"mount", "list mounts or mount a block device", "mount [DEV PATH]",
      CmdMount},
+    {"umount", "unmount the volume mounted at PATH", "umount PATH", CmdUmount},
     {"df", "show volume usage", "df", CmdDf},
 };
 
