@@ -319,6 +319,51 @@ def fsck_ok(image):
     return result.returncode == 0
 
 
+def fat_dir_names(part, cluster):
+    """Names (long names decoded from UTF-16) in a FAT32 directory, mapped to
+    the first cluster of each entry."""
+    bps, spc, reserved, nfats = struct.unpack_from("<HBHB", part, 11)
+    fat_size, = struct.unpack_from("<I", part, 36)
+    fat = part[reserved * bps:(reserved + fat_size) * bps]
+    data = (reserved + nfats * fat_size) * bps
+    found = {}
+    lfn = {}
+    while cluster < 0x0ffffff8:
+        offset = data + (cluster - 2) * spc * bps
+        for pos in range(offset, offset + spc * bps, 32):
+            e = part[pos:pos + 32]
+            if e[0] == 0 or e[0] == 0xe5:
+                lfn = {}
+                continue
+            if e[11] == 0x0f:
+                units = e[1:11] + e[14:26] + e[28:32]
+                lfn[e[0] & 0x3f] = units
+                continue
+            if lfn:
+                raw = b"".join(lfn[i] for i in sorted(lfn))
+                name = raw.decode("utf-16-le").split("\0")[0]
+                first = struct.unpack_from("<H", e, 26)[0] | \
+                    struct.unpack_from("<H", e, 20)[0] << 16
+                found[name] = first
+            lfn = {}
+        cluster, = struct.unpack_from("<I", fat, cluster * 4)
+        cluster &= 0x0fffffff
+    return found
+
+
+def host_name_check(image):
+    with open(image, "rb") as f:
+        f.seek(2048 * 512)
+        part = f.read()
+    root_cluster, = struct.unpack_from("<I", part, 44)
+    root = fat_dir_names(part, root_cluster)
+    for name in ("日本語.txt", "\U0001F600絵.txt", "ディレクトリ", "ホスト.txt"):
+        assert name in root, (name, sorted(root))
+    sub = fat_dir_names(part, root["ディレクトリ"])
+    assert "中.txt" in sub, sub
+    return "host decodes the long names the kernel wrote"
+
+
 def expected_ok(want, machine):
     if want is INTERNET:
         return True
@@ -425,6 +470,10 @@ def send_keys(k, data):
     check_doc(k.call("rawkeys " + data.encode("latin1").hex()), True)
 
 
+def send_utf8(k, data):
+    check_doc(k.call("rawkeys " + data.encode("utf-8").hex()), True)
+
+
 def raw_released(k):
     doc = k.call("rawkeys 41")
     check_doc(doc, False)
@@ -460,6 +509,7 @@ def term_checks(k, report):
     report.run("terminal raw killed", raw_killed)
 
 
+JP_EDIT_FIRST = "日本語テキスト"
 EDIT_BIG_LINES = 40000
 EDIT_BIG_SIZE = sum(len("line %d\n" % i) for i in range(1, EDIT_BIG_LINES + 1))
 CTRL_L = "\x0c"
@@ -551,6 +601,35 @@ def edit_checks(k, report):
         return "%d byte file edited and saved" % EDIT_BIG_SIZE
     report.run("edit large file", large)
 
+    def japanese():
+        pid = start("/jp_edit.txt")
+        settle(lambda d: d["rows"][0] == JP_EDIT_FIRST and d["rows"][1] == "abc"
+               and "Ln 1/3 Col 1" in d["rows"][23], "japanese text")
+        for keys, col in (("\x1b[C\x1b[C", "Ln 1/3 Col 5"),
+                          ("\x1b[D", "Ln 1/3 Col 3"),
+                          ("\x1b[B", "Ln 2/3 Col 3"),
+                          ("\x1b[A", "Ln 1/3 Col 3")):
+            send_keys(k, keys)
+            settle(status(col), "cursor %r" % keys)
+        send_utf8(k, "は")
+        settle(lambda d: d["rows"][0] == "日は本語テキスト" and
+               "Ln 1/3 Col 5" in d["rows"][23], "inserted character")
+        send_keys(k, "\x7f")
+        settle(lambda d: d["rows"][0] == JP_EDIT_FIRST and
+               "Ln 1/3 Col 3" in d["rows"][23], "backspace removed a whole character")
+        send_keys(k, "\x1b[3~")
+        settle(lambda d: d["rows"][0] == "日語テキスト", "delete removed a whole character")
+        send_utf8(k, "\U0001F600漢")
+        settle(lambda d: d["rows"][0] == "日\U0001F600漢語テキスト" and
+               "Ln 1/3 Col 7" in d["rows"][23], "non-BMP and wide characters")
+        send_keys(k, "\x13")
+        settle(lambda d: "bytes written" in d["rows"][24], "saved")
+        send_keys(k, "\x11")
+        wait_exit(pid)
+        assert cat("/jp_edit.txt") == "日\U0001F600漢語テキスト\nabc\n", cat("/jp_edit.txt")
+        return "cursor, insert, backspace and delete work per character and column"
+    report.run("edit japanese", japanese)
+
 
 PAGE_UP = "\x1b[5;2~"
 PAGE_DOWN = "\x1b[6;2~"
@@ -579,6 +658,77 @@ def scrollback_checks(k, report):
         assert k.call("screen")["view_offset"] == 0, "output stayed scrolled"
         return "Shift+PgUp/PgDn scroll the console history; key or output returns"
     report.run("console scrollback", scroll)
+
+
+def utf8_checks(k, report, machine):
+    if machine != "q35-fs":
+        return
+    UP, DOWN, RIGHT, LEFT = b"\x1b[A", b"\x1b[B", b"\x1b[C", b"\x1b[D"
+    HOME, END, DELETE = b"\x1b[H", b"\x1b[F", b"\x1b[3~"
+
+    def ok(cmd, expect=None):
+        doc = k.call(cmd)
+        check_doc(doc, True, expect)
+        return doc
+
+    def names(path):
+        return sorted(e["name"] for e in ok("ls " + path)["entries"])
+
+    def fat_names():
+        ok("write /日本語.txt テスト内容", {"path": "/日本語.txt"})
+        assert ok("cat /日本語.txt")["content"] == "テスト内容"
+        ok("write /\U0001F600絵.txt emoji")
+        ok("mkdir /ディレクトリ")
+        ok("write /ディレクトリ/中.txt x")
+        assert names("/ディレクトリ") == ["中.txt"]
+        root = names("/")
+        for name in ("日本語.txt", "\U0001F600絵.txt", "ディレクトリ", "ホスト.txt"):
+            assert name in root, (name, root)
+        assert ok("cat /ホスト.txt")["content"] == "ホストの内容\n"
+        ok("stat /\U0001F600絵.txt", {"size": 5})
+        return "UTF-8 names round-trip, including a non-BMP character"
+    report.run("fat utf-8 names", fat_names)
+
+    def type_line(*keys):
+        data = b""
+        for part in keys:
+            k.send(part)
+            data += k.read_quiet()
+        return data
+
+    check_doc(k.call("mode human"), True)
+    try:
+        type_line(b"echo ", "日本語テキスト".encode(), b"\r")
+        type_line(b"echo ", "あいう".encode(), LEFT, b"\b", b"X\r")
+        type_line(b"echo ", "漢字".encode(), b"\b\b\r")
+        type_line(b"echo ", "あいう".encode(), HOME, RIGHT * 6, b"Y", END, b"Z\r")
+        type_line(b"echo ", "あいう".encode(), HOME, RIGHT * 5, DELETE, b"\r")
+        type_line(b"echo ", "\U0001F600𠮷".encode(), LEFT, b"\b\r")
+        type_line(b"echo ", "か".encode()[:2])
+        type_line("か".encode()[2:], b"\r")
+        type_line(b"echo a\xffb\xe3\x81\r")
+        type_line(b"cat /" + "日".encode(), b"\t", b"\r")
+        type_line("cat /日本語.txt\r".encode())
+        type_line(b"echo a", "あ".encode() * 45, b"\r")
+    finally:
+        k.reenter_machine_mode()
+
+    def display():
+        rows = screen_rows(k)["rows"]
+        assert "テスト内容" in rows, rows
+        assert "a" + "あ" * 39 in rows and "あ" * 6 in rows, rows
+        return "fullwidth text wraps at 80 cells without splitting a glyph"
+    report.run("console utf-8 display", display)
+
+    def editing():
+        lines = [e["line"] for e in ok("history")["history"]]
+        want = ["echo 日本語テキスト", "echo あXう", "echo ", "echo あYいうZ",
+                "echo いう", "echo 𠮷", "echo か", "echo ab",
+                "cat /日本語.txt "]
+        got = [l for l in lines if l in want]
+        assert got == want, (got, lines[-14:])
+        return "backspace, delete, arrows, split and invalid bytes edit by character"
+    report.run("console utf-8 editing", editing)
 
 
 def output_checks(k, report):
@@ -675,6 +825,28 @@ def output_checks(k, report):
             k.reenter_machine_mode()
         return "reads keys from the console while stdin is a pipe"
     report.run("more pipe", more_pipe)
+
+    def more_japanese():
+        pid = k.call("run -b more /jp_more.txt")["pid"]
+        deadline = time.time() + 30
+        while k.call("rawkeys " + CTRL_L.encode().hex())["ok"] is False:
+            assert time.time() < deadline, "more never entered raw mode"
+            time.sleep(0.2)
+        doc = more_screen(lambda d: d["rows"][0] == "あ" * 39 and
+                          d["rows"][1] == "あ" * 11 and d["rows"][2] == "終わり",
+                          "wrapped japanese lines")
+        assert "1-3/3" in doc["rows"][24], doc["rows"][24]
+        send_utf8(k, "/わり\r")
+        more_screen(lambda d: "Pattern not found" not in d["rows"][24],
+                    "japanese search")
+        send_keys(k, "q")
+        deadline = time.time() + 10
+        while pid in task_ids(k):
+            assert time.time() < deadline, "more did not exit"
+            time.sleep(0.05)
+        raw_released(k)
+        return "fullwidth lines wrap by display width"
+    report.run("more japanese", more_japanese)
 
 
 def io_checks(k, report):
@@ -2910,6 +3082,13 @@ def main():
         with open(big, "w") as f:
             f.writelines("line %d\n" % i for i in range(1, EDIT_BIG_LINES + 1))
         mocks.files.append(("edit_big.txt", big))
+        for name, text in (("jp_edit.txt", JP_EDIT_FIRST + "\nabc\n"),
+                           ("jp_more.txt", "あ" * 50 + "\n終わり\n"),
+                           ("ホスト.txt", "ホストの内容\n")):
+            path = os.path.join(tmp.name, "host_" + name.encode().hex())
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            mocks.files.append((name, path))
         mocks.files += script_files(tmp.name)
         make_disk(image, agent_conf("claude", mocks.port("claude")), mocks.files)
         disk_image = image
@@ -2949,6 +3128,7 @@ def main():
             util_checks(k, report, args.machine)
             pipe_checks(k, report, args.machine)
             console_checks(k, report, args.machine)
+            utf8_checks(k, report, args.machine)
             kill_checks(k, report, args.machine)
             udrv_checks(k, report, args.machine)
             svc_checks(k, report, args.machine)
@@ -2971,6 +3151,7 @@ def main():
         stack_overflow_check(report)
     if args.machine == "q35-fs":
         report.failed += not fsck_ok(image)
+        report.run("fat utf-8 names on host", lambda: host_name_check(image))
     sys.exit(1 if report.failed else 0)
 
 
