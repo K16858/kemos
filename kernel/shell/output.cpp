@@ -207,7 +207,7 @@ void Output::StrChunk(const char* data, size_t len) {
     return;
   }
   raw_last_ = data[len - 1];
-  char buf[64];
+  char buf[512];
   for (size_t i = 0; i < len;) {
     size_t n = 0;
     while (n + 1 < sizeof(buf) && i < len) {
