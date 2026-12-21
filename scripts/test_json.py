@@ -2584,6 +2584,15 @@ def shell_checks(k, report, machine):
         return "the shell restarts after exit and after being killed"
     human("shell restart", restart)
 
+    def type_ahead():
+        k.send(b"sleep 2\r")
+        time.sleep(0.5)
+        k.send(b"echo typed ahead\r")
+        k.read_until(b"\ntyped ahead", timeout=30)
+        k.read_until(b"\n/> ")
+        return "a line typed while a command runs is executed afterwards"
+    human("shell type-ahead", type_ahead)
+
 
 def console_checks(k, report, machine):
     if machine != "q35-fs":
