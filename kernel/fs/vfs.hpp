@@ -52,9 +52,10 @@ struct VfsMountInfo {
   uint32_t free_clusters;
 };
 
-// Mounts the first volume that is not labelled kDataLabel at "/" and the first
-// one labelled kDataLabel at "/data".
-void InitializeVfs();
+// Mounts the boot partition (matched by its GPT unique GUID) at "/", the
+// kDataLabel volume of the same disk at "/data" and every other FAT volume at
+// "/mnt/<device>".
+void InitializeVfs(const uint8_t boot_partition_guid[16]);
 
 FsError VfsMount(const char* device, const char* path);
 // Unmounts every volume on `disk` or on one of its partitions. Fails with

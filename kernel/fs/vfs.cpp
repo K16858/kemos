@@ -12,7 +12,7 @@
 
 namespace {
 
-constexpr int kMaxMounts = 4;
+constexpr int kMaxMounts = 8;
 constexpr int kMaxFiles = 16;
 
 struct Mount {
@@ -211,7 +211,7 @@ FsError MountLocked(const char* device, const char* path) {
   bool any = false;
   for (Mount& m : g_mounts) {
     if (!m.used) {
-      slot = &m;
+      slot = slot != nullptr ? slot : &m;
       continue;
     }
     any = true;
@@ -306,26 +306,101 @@ FsError OpenLocked(const char* path, uint32_t flags, int* fd) {
   return FsError::kOk;
 }
 
-}  // namespace
+bool IsDataVolume(BlockDevice* dev) {
+  FatVolume* vol = FatMount(dev);
+  if (vol == nullptr) {
+    return false;
+  }
+  FatInfo info;
+  FatGetInfo(vol, &info);
+  FatUnmount(vol);
+  return strcmp(info.label, kDataLabel) == 0;
+}
 
-void InitializeVfs() {
-  MutexLock lock(g_lock);
+bool IsFatVolume(BlockDevice* dev) {
+  FatVolume* vol = FatMount(dev);
+  if (vol == nullptr) {
+    return false;
+  }
+  FatUnmount(vol);
+  return true;
+}
+
+BlockDevice* FindBootPartition(const uint8_t guid[16]) {
+  uint8_t zero[16] = {};
+  if (memcmp(guid, zero, sizeof(zero)) == 0) {
+    printk("vfs: the loader did not report the boot partition\n");
+    return nullptr;
+  }
+  BlockDevice* found = nullptr;
   for (int i = 0; i < BlockDeviceCount(); ++i) {
     BlockDevice* dev = BlockDeviceAt(i);
-    FatVolume* vol = FatMount(dev);
-    if (vol == nullptr) {
+    uint8_t candidate[16];
+    if (PartitionGuid(dev, candidate) && memcmp(candidate, guid, 16) == 0) {
+      if (found != nullptr) {
+        printk("vfs: several partitions have the boot partition GUID\n");
+        return nullptr;
+      }
+      found = dev;
+    }
+  }
+  return found;
+}
+
+FatVolume* RootVolume() {
+  for (const Mount& m : g_mounts) {
+    if (m.used && m.path_len == 1) {
+      return m.vol;
+    }
+  }
+  return nullptr;
+}
+
+void MountAuto(BlockDevice* dev, const char* path) {
+  const FsError e = MountLocked(dev->name, path);
+  if (e == FsError::kOk) {
+    printk("vfs: mounted %s at %s\n", dev->name, path);
+  } else {
+    printk("vfs: cannot mount %s at %s\n", dev->name, path);
+  }
+}
+
+}  // namespace
+
+void InitializeVfs(const uint8_t boot_partition_guid[16]) {
+  MutexLock lock(g_lock);
+  BlockDevice* root = FindBootPartition(boot_partition_guid);
+  if (root == nullptr) {
+    printk("vfs: boot partition not found, nothing mounted\n");
+    return;
+  }
+  MountAuto(root, "/");
+  FatVolume* root_vol = RootVolume();
+  if (root_vol == nullptr) {
+    return;
+  }
+  const BlockDevice* boot_disk = PartitionParent(root);
+  bool data_mounted = false;
+  for (int i = 0; i < BlockDeviceCount(); ++i) {
+    BlockDevice* dev = BlockDeviceAt(i);
+    if (dev == root || !IsFatVolume(dev)) {
       continue;
     }
-    FatInfo info;
-    FatGetInfo(vol, &info);
-    const bool data = strcmp(info.label, kDataLabel) == 0;
-    Mount& slot = g_mounts[data ? 1 : 0];
-    if (slot.used) {
-      FatUnmount(vol);
+    if (!data_mounted && PartitionParent(dev) == boot_disk &&
+        IsDataVolume(dev)) {
+      data_mounted = true;
+      FatMakeDir(root_vol, "/data");
+      MountAuto(dev, "/data");
       continue;
     }
-    slot = data ? Mount{true, "/data", 5, vol} : Mount{true, "/", 1, vol};
-    printk("vfs: mounted %s at %s\n", dev->name, slot.path);
+    char path[kVfsPathMax];
+    snprintk(path, sizeof(path), "/mnt/%s", dev->name);
+    if (FatMakeDir(root_vol, "/mnt") != FsError::kOk ||
+        FatMakeDir(root_vol, path) != FsError::kOk) {
+      printk("vfs: cannot create %s\n", path);
+      continue;
+    }
+    MountAuto(dev, path);
   }
 }
 

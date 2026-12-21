@@ -141,7 +141,7 @@ void DevicePollMain(void* /*arg*/) {
   printk("boot: partitions\n");
   InitializePartitions();
   printk("boot: vfs\n");
-  InitializeVfs();
+  InitializeVfs(g_boot_info.boot_partition_guid);
   KeyboardApplyConfig();
   printk("boot: i2c-hid\n");
   InitializeI2cTouchpad();
