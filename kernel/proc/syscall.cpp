@@ -47,6 +47,7 @@ static_assert(sizeof(UserDirent::name) == kVfsNameMax + 1);
 
 constexpr uint32_t kOpenFlagsMask = OPEN_READ | OPEN_WRITE | OPEN_CREATE | OPEN_TRUNC | OPEN_APPEND;
 constexpr size_t kFileChunk = 1 << 20;
+constexpr size_t kPipeChunk = 512;
 constexpr size_t kSocketChunk = 1024;
 constexpr size_t kArgBytesMax = 1024;
 constexpr size_t kWriteChunk = 128;
@@ -261,9 +262,9 @@ int64_t SysSocketWrite(Process* proc, const FdEntry& entry, uint64_t buf,
 }
 
 int64_t SysPipeRead(Process* proc, Pipe* pipe, uint64_t buf, uint64_t len) {
-  uint8_t chunk[kFileChunk];
+  uint8_t chunk[kPipeChunk];
   const int64_t n =
-      PipeRead(pipe, chunk, len < kFileChunk ? len : kFileChunk);
+      PipeRead(pipe, chunk, len < kPipeChunk ? len : kPipeChunk);
   if (n <= 0) {
     return n;
   }
@@ -271,10 +272,10 @@ int64_t SysPipeRead(Process* proc, Pipe* pipe, uint64_t buf, uint64_t len) {
 }
 
 int64_t SysPipeWrite(Process* proc, Pipe* pipe, uint64_t buf, uint64_t len) {
-  uint8_t chunk[kFileChunk];
+  uint8_t chunk[kPipeChunk];
   uint64_t done = 0;
   while (done < len) {
-    const size_t n = len - done < kFileChunk ? len - done : kFileChunk;
+    const size_t n = len - done < kPipeChunk ? len - done : kPipeChunk;
     if (!UserCopy(proc->as, buf + done, chunk, n, false)) {
       return -EFAULT;
     }
