@@ -518,6 +518,10 @@ int64_t SysReadRaw(Process* proc, uint64_t buf, uint64_t len) {
                                                 : -EFAULT;
 }
 
+int64_t SysTermRead(Process* proc, uint64_t buf, uint64_t len) {
+  return proc->raw_mode ? SysReadRaw(proc, buf, len) : -EINVAL;
+}
+
 int64_t SysTermRaw(Process* proc, uint64_t on) {
   proc->raw_mode = on != 0;
   ReadLineSetRaw(proc->raw_mode);
@@ -759,6 +763,9 @@ extern "C" void SyscallDispatch(SyscallFrame* frame) {
       break;
     case SYS_TERM_RAW:
       result = SysTermRaw(proc, frame->rdi);
+      break;
+    case SYS_TERM_READ:
+      result = SysTermRead(proc, frame->rdi, frame->rsi);
       break;
     case SYS_TERM_SIZE:
       result = (Console::kRows << 16) | Console::kColumns;

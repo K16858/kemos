@@ -44,6 +44,8 @@ long svc_heartbeat(void);
 // 1でコンソールをrawモードにする: read(0)は行編集なしのバイト列(矢印はESC [ A など、Enterは\r、Backspaceは0x7f)を返し、
 // 出力はVT100の一部(CSI H/J/K/m/?25h/?25l)を解釈する。プロセス終了で解除される
 long term_raw(int on);
+// rawモード中に、fd 0がパイプなどに差し替わっていてもコンソールのキー入力を読む。-EINVALはrawモードでない
+long term_read(char* buf, unsigned long cap);
 // コンソールの大きさ。rows<<16|cols
 long term_size(void);
 
