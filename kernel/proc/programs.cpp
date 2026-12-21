@@ -36,6 +36,8 @@ DECLARE_PROGRAM(wc);
 DECLARE_PROGRAM(more);
 DECLARE_PROGRAM(grep);
 DECLARE_PROGRAM(sort);
+DECLARE_PROGRAM(find);
+DECLARE_PROGRAM(du);
 DECLARE_PROGRAM(agent);
 
 #define PROGRAM_ENTRY(name) {#name, prog_##name##_start, prog_##name##_end}
@@ -67,6 +69,8 @@ const Program kPrograms[] = {
     PROGRAM_ENTRY(more),
     PROGRAM_ENTRY(grep),
     PROGRAM_ENTRY(sort),
+    PROGRAM_ENTRY(find),
+    PROGRAM_ENTRY(du),
     PROGRAM_ENTRY(agent),
 };
 

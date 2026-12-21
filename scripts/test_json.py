@@ -1961,6 +1961,10 @@ def util_checks(k, report, machine):
         got = out(cmd, code)
         assert got == want, (cmd, got, want)
 
+    def same(cmd, want):
+        got = sorted(out(cmd).split())
+        assert got == sorted(want.split()), (cmd, got, want)
+
     def make_file(path, lines):
         ok("write %s x" % path)
         ok("rm " + path)
@@ -2014,6 +2018,42 @@ def util_checks(k, report, machine):
         ok("rm /s1.txt")
         return "sort: -r -n, files and pipes"
     report.run("sort", sort)
+
+    def find():
+        ok("mkdir /fa")
+        ok("mkdir /fa/sub")
+        ok("write /fa/one.txt 1")
+        ok("write /fa/two.c 2")
+        ok("write /fa/sub/three.txt 3")
+        same("find /fa", "/fa\n/fa/one.txt\n/fa/two.c\n/fa/sub\n/fa/sub/three.txt\n")
+        same("find /fa -name *.txt", "/fa/one.txt\n/fa/sub/three.txt\n")
+        same("find /fa -name t?o.c", "/fa/two.c\n")
+        same("find /fa -name sub", "/fa/sub\n")
+        same("find /fa -name zz*", "")
+        same("find /fa/one.txt", "/fa/one.txt\n")
+        ok("cd /fa")
+        same("find . -name three*", "./sub/three.txt\n")
+        ok("cd /")
+        same("find /fa/", "/fa/\n/fa/one.txt\n/fa/two.c\n/fa/sub\n/fa/sub/three.txt\n")
+        assert "cannot stat" in out("find /nosuch", 1)
+        assert "usage" in out("find", 2)
+        return "find: names, globs, relative"
+    report.run("find", find)
+
+    def du():
+        ok("yes | head 600 > /fa/big.bin")
+        ok("yes | head 1500 > /fa/sub/big.bin")
+        assert "usage" in out("du a b", 2)
+        assert "cannot stat" in out("du /nosuch", 1)
+        got = out("du /fa").split("\n")
+        assert got[-2] == "5 /fa" and got[-3] == "3 /fa/sub", got
+        eq("du -s /fa", "5 /fa\n")
+        eq("du /fa/sub/big.bin", "3 /fa/sub/big.bin\n")
+        for path in ("/fa/sub/big.bin", "/fa/sub/three.txt", "/fa/sub",
+                     "/fa/big.bin", "/fa/one.txt", "/fa/two.c", "/fa"):
+            ok("rm " + path)
+        return "du: directory totals in KiB"
+    report.run("du", du)
 
 
 def pipe_checks(k, report, machine):

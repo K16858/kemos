@@ -108,6 +108,44 @@ char* read_all(int fd, size_t* len) {
   return NULL;
 }
 
+struct UserDirent* read_dir_all(const char* path, size_t* count) {
+  const int fd = open(path, O_RDONLY);
+  if (fd < 0) {
+    return NULL;
+  }
+  size_t cap = 16;
+  size_t used = 0;
+  struct UserDirent* entries = malloc(cap * sizeof(*entries));
+  for (;;) {
+    if (entries != NULL && used == cap) {
+      cap *= 2;
+      struct UserDirent* grown = realloc(entries, cap * sizeof(*entries));
+      if (grown == NULL) {
+        free(entries);
+      }
+      entries = grown;
+    }
+    if (entries == NULL) {
+      errno = ENOMEM;
+      break;
+    }
+    const long got = readdir(fd, &entries[used]);
+    if (got > 0) {
+      ++used;
+      continue;
+    }
+    if (got < 0) {
+      errno = (int)-got;
+      free(entries);
+      entries = NULL;
+    }
+    break;
+  }
+  close(fd);
+  *count = used;
+  return entries;
+}
+
 int mkdir(const char* path, unsigned int mode) {
   (void)mode;
   return (int)Result(syscall3(SYS_MKDIR, (long)path, 0, 0));

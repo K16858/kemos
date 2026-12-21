@@ -30,6 +30,8 @@ unsigned long uptime_ms(void);
 long readdir(int fd, struct UserDirent* entry);
 // fdの残りをすべて読み、NUL終端したmalloc済みバッファを返す(*lenは本体の長さ)。失敗はNULL
 char* read_all(int fd, size_t* len);
+// ディレクトリの全エントリをmalloc済みの配列で返す(*countは件数、0件でも非NULL)。失敗はNULLでerrnoを設定する
+struct UserDirent* read_dir_all(const char* path, size_t* count);
 long spawn(const char* path, const char* const* argv);
 long wait(long pid);
 // IPv4アドレスは a<<24|b<<16|c<<8|d。timeout_msは接続とそのfdの受信待ちの上限

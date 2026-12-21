@@ -45,4 +45,6 @@ PROGRAM wc
 PROGRAM more
 PROGRAM grep
 PROGRAM sort
+PROGRAM find
+PROGRAM du
 PROGRAM agent
