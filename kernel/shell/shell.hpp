@@ -7,8 +7,9 @@
 #include "shell/command.hpp"
 
 void InitializeShell(Console* console);
-// Prints the first prompt once every boot step has printed its lines.
-void ShellShowFirstPrompt();
+// Lets the shell task run once every boot step has printed its lines. In human
+// mode it runs the console shell program.
+void ShellStart();
 // IRQハンドラから呼べる。シェルタスクを入力待ちから起こす
 void ShellWake();
 // 1行入力されるまで待つ(タスク文脈)。シェルとユーザプロセスのread(0)が共用する。

@@ -9,9 +9,10 @@
 #include "input/keyboard.hpp"
 #include "input/keyboard_queue.hpp"
 #include "input/readline.hpp"
+#include "proc/process.hpp"
+#include "proc/programs.hpp"
 #include "interrupt/timer.hpp"
 #include "shell/command.hpp"
-#include "shell/complete.hpp"
 #include "shell/machine.hpp"
 #include "shell/pipeline.hpp"
 #include "shell/program_policy.hpp"
@@ -131,12 +132,6 @@ const Command* ShellFindCommand(const char* name) {
 namespace {
 
 WaitQueue g_input_wait;
-
-void PrintPrompt() {
-  char cwd[kVfsPathMax];
-  VfsGetCwd(cwd);
-  printk_console("%s> ", cwd);
-}
 
 constexpr size_t kLineMax = 4096;
 constexpr int kModeNone = -1;
@@ -262,7 +257,6 @@ void ApplyModeRequest() {
     MachineEnter();
   } else if (request == 0) {
     MachineLeave();
-    PrintPrompt();
   }
 }
 
@@ -291,7 +285,7 @@ void PollSerial() {
 }
 
 bool InputPending(bool machine_requests) {
-  return ReadLineReady() || ReadLineTabPending() || (machine_requests && MachineLineReady()) ||
+  return (machine_requests ? MachineLineReady() : ReadLineReady()) ||
          !KeyboardQueueEmpty() || (!SerialRxEmpty() && (machine_requests || !MachineActive())) ||
          TimerBlinkDue();
 }
@@ -318,28 +312,57 @@ void RunProfile() {
   } else {
     printk("boot: profile failed, %s\n", status.message);
   }
-  PrintPrompt();
 }
 
+constexpr uint32_t kRestartDelayMs = 100;
+
+// Runs the console shell until a mode switch is requested; restarts it when it
+// exits or faults.
+void SuperviseUserShell() {
+  const Program* program = FindProgram(kShellProgram);
+  const char* const argv[] = {kShellProgram};
+  for (;;) {
+    const char* error;
+    const int pid = ProcessSpawn(program->name, program->begin, program->size(),
+                                 1, argv, false, nullptr, nullptr, &error,
+                                 nullptr, true);
+    if (pid < 0) {
+      printk("shell: cannot start: %s\n", error);
+    } else {
+      ProcessResult result{};
+      ProcessWait(static_cast<uint32_t>(pid), &result);
+      if (g_mode_request != kModeNone) {
+        return;
+      }
+      printk("shell: exited with code %d, restarting\n", result.exit_code);
+    }
+    SleepMs(kRestartDelayMs);
+  }
+}
+
+WaitQueue g_start_wait;
+volatile bool g_started;
+
 void ShellMain(void* /*arg*/) {
+  {
+    InterruptGuard guard;
+    if (!g_started) {
+      g_start_wait.Wait(false);
+    }
+  }
   RunProfile();
   for (;;) {
+    if (!MachineActive()) {
+      SuperviseUserShell();
+      ApplyModeRequest();
+      continue;
+    }
     KeyboardPoll();
     PollSerial();
     TimerPoll();
     bool too_long;
-    if (ReadLineTabPending()) {
-      ShellCompleteTab(PrintPrompt);
-    } else if (MachineTryGetLine(g_line, sizeof(g_line), &too_long)) {
+    if (MachineTryGetLine(g_line, sizeof(g_line), &too_long)) {
       ExecuteRequest(g_line, too_long);
-    } else if (ReadLineTryGetLine(g_line, sizeof(g_line), &too_long)) {
-      if (too_long) {
-        Output(false).Error("line too long", ErrorKind::kUsage);
-      } else {
-        ReadLineHistoryAdd(g_line);
-        Execute(g_line, false, 0);
-      }
-      PrintPrompt();
     } else {
       InterruptGuard guard;
       if (!InputPending(true)) {
@@ -392,8 +415,9 @@ void InitializeShell(Console* console) {
   TaskCreate("shell", ShellMain, nullptr);
 }
 
-void ShellShowFirstPrompt() {
-  PrintPrompt();
+void ShellStart() {
+  g_started = true;
+  g_start_wait.WakeAll();
 }
 
 bool ShellReadLine(char* line, size_t max) {
