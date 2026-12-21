@@ -1,5 +1,7 @@
 #include "graphics/console.hpp"
 
+#include <cstring>
+
 #include "cpu/interrupt_guard.hpp"
 #include "drivers/serial.hpp"
 #include "graphics/font.hpp"
@@ -44,11 +46,15 @@ void Console::ResetTerminal() {
 }
 
 void Console::PutString(const char* s) {
+  PutString(s, strlen(s));
+}
+
+void Console::PutString(const char* s, size_t n) {
   InterruptGuard guard;
   HideCursor();
   char tx[kTxChunk + 4];
   size_t tx_len = 0;
-  for (; *s; ++s) {
+  for (const char* end = s + n; s != end; ++s) {
     if (esc_state_ != EscState::kPlain || *s == '\x1b') {
       tx[tx_len++] = *s;
       PutEscapeChar(*s);

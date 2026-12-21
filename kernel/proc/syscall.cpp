@@ -50,7 +50,7 @@ constexpr size_t kFileChunk = 1 << 20;
 constexpr size_t kPipeChunk = 512;
 constexpr size_t kSocketChunk = 1024;
 constexpr size_t kArgBytesMax = 1024;
-constexpr size_t kWriteChunk = 512;
+constexpr size_t kWriteChunk = 4096;
 constexpr size_t kConfigKeyMax = 64;
 constexpr size_t kConfigValueMax = 512;
 constexpr size_t kReadMax = 4096;
@@ -455,6 +455,9 @@ int64_t SysWait(uint64_t pid) {
                                                           : -ECHILD;
 }
 
+Mutex g_write_chunk_lock;
+char g_write_chunk[kWriteChunk];
+
 int64_t SysWrite(Process* proc, uint64_t fd, uint64_t buf, uint64_t len) {
   if (fd >= kMaxFds) {
     return -EBADF;
@@ -476,32 +479,27 @@ int64_t SysWrite(Process* proc, uint64_t fd, uint64_t buf, uint64_t len) {
   if (fd != 1 && fd != 2) {
     return -EBADF;
   }
-  char chunk[kWriteChunk + 1];
+  MutexLock lock(g_write_chunk_lock);
   uint64_t done = 0;
   while (done < len) {
     size_t n = len - done < kWriteChunk ? len - done : kWriteChunk;
-    if (!UserCopy(proc->as, buf + done, chunk, n, false)) {
+    if (!UserCopy(proc->as, buf + done, g_write_chunk, n, false)) {
       return -EFAULT;
     }
     for (size_t i = 0; i < n; ++i) {
-      if (chunk[i] == '\0') {
-        chunk[i] = '?';
+      if (g_write_chunk[i] == '\0') {
+        g_write_chunk[i] = '?';
       }
     }
-    chunk[n] = '\0';
     {
       InterruptGuard guard;
       if (proc->capture != nullptr) {
-        Capture(proc->capture, chunk, n);
+        Capture(proc->capture, g_write_chunk, n);
         done += n;
         continue;
       }
     }
-    if (proc->raw_mode) {
-      printk_console("%s", chunk);
-    } else {
-      printk("%s", chunk);
-    }
+    PrintkWrite(g_write_chunk, n, !proc->raw_mode);
     done += n;
   }
   return static_cast<int64_t>(done);

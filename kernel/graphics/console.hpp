@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+
 #include "graphics/graphics.hpp"
 
 class Console {
@@ -9,6 +11,7 @@ class Console {
 
         Console(PixelWriter& writer, const PixelColor& fg_color, const PixelColor& bg_color);
         void PutString(const char* s);
+        void PutString(const char* s, size_t n);
         void Clear();
         void Repaint();
         void BlinkCursor();

@@ -17,7 +17,7 @@ struct Sink {
   size_t size;
   size_t len;
   bool to_log;
-  char pending[128];
+  char pending[512];
   size_t pending_len;
 };
 
@@ -206,6 +206,19 @@ int vprintk_console(const char* format, va_list args) {
   const int written = Format(sink, format, args);
   FlushConsole(sink);
   return written;
+}
+
+void PrintkWrite(const char* data, size_t n, bool log) {
+  InterruptGuard guard;
+  if (g_log_console == nullptr) {
+    return;
+  }
+  g_log_console->PutString(data, n);
+  if (log) {
+    for (size_t i = 0; i < n; ++i) {
+      MachineLogChar(data[i]);
+    }
+  }
 }
 
 int vsnprintk(char* buf, size_t size, const char* format, va_list args) {
