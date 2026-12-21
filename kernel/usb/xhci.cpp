@@ -2,6 +2,7 @@
 
 #include <cstddef>
 
+#include "cpu/interrupt_guard.hpp"
 #include "input/keyboard.hpp"
 #include "input/mouse.hpp"
 #include "interrupt/timer.hpp"
@@ -10,6 +11,7 @@
 #include "memory/paging.hpp"
 #include "pci/pci.hpp"
 #include "shell/printk.hpp"
+#include "usb/usb_storage.hpp"
 
 namespace {
 
@@ -64,17 +66,24 @@ constexpr uint32_t kTrbEnableSlot = 9;
 constexpr uint32_t kTrbAddressDevice = 11;
 constexpr uint32_t kTrbConfigureEndpoint = 12;
 constexpr uint32_t kTrbEvaluateContext = 13;
+constexpr uint32_t kTrbResetEndpoint = 14;
+constexpr uint32_t kTrbSetTrDequeue = 16;
 constexpr uint32_t kTrbNoOp = 23;
 constexpr uint32_t kTrbTransferEvent = 32;
 constexpr uint32_t kTrbCommandCompletion = 33;
 
 constexpr uint32_t kTrbToggleCycle = 1u << 1;
+constexpr uint32_t kTrbChain = 1u << 4;
 constexpr uint32_t kTrbIoc = 1u << 5;
+constexpr uint32_t kTrbIsp = 1u << 2;
 constexpr uint32_t kTrbIdt = 1u << 6;
 constexpr uint32_t kTrbDirIn = 1u << 16;
 
 constexpr uint32_t kCcSuccess = 1;
 constexpr uint32_t kCcShortPacket = 13;
+constexpr uint32_t kEpStateMask = 7;
+constexpr uint32_t kEpStateHalted = 2;
+constexpr uint32_t kMaxTdPackets = 31;
 
 constexpr uint8_t kSpeedFull = 1;
 constexpr uint8_t kSpeedLow = 2;
@@ -84,6 +93,14 @@ constexpr uint8_t kDescDevice = 1;
 constexpr uint8_t kDescConfig = 2;
 constexpr uint8_t kDescInterface = 4;
 constexpr uint8_t kDescEndpoint = 5;
+constexpr uint8_t kDescSsCompanion = 0x30;
+constexpr uint8_t kClassMassStorage = 8;
+constexpr uint8_t kSubclassScsi = 6;
+constexpr uint8_t kProtocolBulkOnly = 0x50;
+constexpr int kBulkIn = 0;
+constexpr int kBulkOut = 1;
+constexpr uint32_t kEpTypeBulkOut = 2;
+constexpr uint32_t kEpTypeBulkIn = 6;
 
 struct Trb {
   volatile uint32_t d[4];
@@ -96,10 +113,22 @@ struct Ring {
   uint32_t pcs;
 };
 
+struct BulkEp {
+  Ring ring;
+  uint8_t dci;
+  uint8_t burst;
+  uint16_t max_packet;
+  volatile bool done;
+  volatile uint32_t code;
+};
+
 struct Device {
   bool used;
   bool keyboard;
   bool mouse;
+  bool storage;
+  uint8_t storage_iface;
+  BulkEp bulk[2];
   uint8_t slot;
   uint8_t port;
   uint8_t speed;
@@ -233,8 +262,8 @@ uint64_t RingPush(Ring* ring, uint64_t param, uint32_t status,
   Barrier();
   t.d[3] = control | ring->pcs;
   if (++ring->enq == kRingSize - 1) {
-    ring->trb[kRingSize - 1].d[3] =
-        (kTrbLink << 10) | kTrbToggleCycle | ring->pcs;
+    ring->trb[kRingSize - 1].d[3] = (kTrbLink << 10) | kTrbToggleCycle |
+                                    (control & kTrbChain) | ring->pcs;
     ring->pcs ^= 1;
     ring->enq = 0;
   }
@@ -307,6 +336,15 @@ void HandleTransferEvent(const Trb& e) {
     }
     return;
   }
+  if (d->storage) {
+    for (BulkEp& ep : d->bulk) {
+      if (dci == ep.dci) {
+        ep.code = code;
+        ep.done = true;
+        return;
+      }
+    }
+  }
   if ((d->keyboard || d->mouse) && dci == d->hid_dci) {
     if (code != kCcSuccess && code != kCcShortPacket) {
       printk("xhci: slot %u HID transfer error %u\n", d->slot, code);
@@ -321,7 +359,16 @@ void HandleTransferEvent(const Trb& e) {
   }
 }
 
+bool g_processing = false;
+
 void ProcessEvents() {
+  {
+    InterruptGuard guard;
+    if (g_processing) {
+      return;
+    }
+    g_processing = true;
+  }
   bool any = false;
   for (;;) {
     const Trb& e = g_event_ring[g_event_deq];
@@ -350,6 +397,7 @@ void ProcessEvents() {
     Wr64(g_rt, kIntErdp,
          (g_event_ring_phys + g_event_deq * sizeof(Trb)) | kErdpBusy);
   }
+  g_processing = false;
 }
 
 bool WaitFlag(volatile bool* flag, uint32_t ms) {
@@ -366,9 +414,11 @@ bool WaitFlag(volatile bool* flag, uint32_t ms) {
   }
 }
 
-bool RunCommand(uint32_t type, uint64_t param, uint32_t slot, uint32_t* slot_out) {
+bool RunCommand(uint32_t type, uint64_t param, uint32_t slot, uint32_t* slot_out,
+                uint32_t control = 0) {
   g_cmd_done = false;
-  g_cmd_trb = RingPush(&g_cmd_ring, param, 0, (type << 10) | (slot << 24));
+  g_cmd_trb =
+      RingPush(&g_cmd_ring, param, 0, (type << 10) | (slot << 24) | control);
   RingDoorbell(0, 0);
   if (!WaitFlag(&g_cmd_done, 2000)) {
     printk("xhci: command %u timed out\n", type);
@@ -542,12 +592,16 @@ void ParseConfiguration(Device* d, uint16_t total) {
   const uint8_t* p = d->buf;
   uint16_t pos = 0;
   bool in_hid_iface = false;
+  bool in_storage_iface = false;
+  BulkEp* last_bulk = nullptr;
   bool first_iface = true;
   while (pos + 2 <= total && p[pos] >= 2) {
     const uint8_t len = p[pos];
     const uint8_t type = p[pos + 1];
     if (type == kDescInterface && len >= 9) {
       in_hid_iface = false;
+      in_storage_iface = false;
+      last_bulk = nullptr;
       if (first_iface) {
         d->if_class = p[pos + 5];
         d->if_subclass = p[pos + 6];
@@ -561,6 +615,25 @@ void ParseConfiguration(Device* d, uint16_t total) {
         d->if_protocol = p[pos + 7];
         d->hid_iface = p[pos + 2];
         in_hid_iface = true;
+      }
+      if (!d->storage && p[pos + 5] == kClassMassStorage &&
+          p[pos + 6] == kSubclassScsi && p[pos + 7] == kProtocolBulkOnly) {
+        d->storage_iface = p[pos + 2];
+        d->bulk[0].dci = 0;
+        d->bulk[1].dci = 0;
+        in_storage_iface = true;
+      }
+    } else if (type == kDescSsCompanion && len >= 3 && last_bulk != nullptr) {
+      last_bulk->burst = p[pos + 2];
+    } else if (type == kDescEndpoint && len >= 7 && in_storage_iface) {
+      const uint8_t address = p[pos + 2];
+      if ((p[pos + 3] & 3) == 2) {
+        const bool in = (address & 0x80) != 0;
+        BulkEp& ep = d->bulk[in ? kBulkIn : kBulkOut];
+        ep.dci = static_cast<uint8_t>((address & 0xf) * 2 + (in ? 1 : 0));
+        ep.max_packet = static_cast<uint16_t>((p[pos + 4] | (p[pos + 5] << 8)) & 0x7ff);
+        last_bulk = &ep;
+        d->storage = d->bulk[kBulkIn].dci != 0 && d->bulk[kBulkOut].dci != 0;
       }
     } else if (type == kDescEndpoint && len >= 7 && in_hid_iface) {
       const uint8_t address = p[pos + 2];
@@ -576,6 +649,46 @@ void ParseConfiguration(Device* d, uint16_t total) {
     }
     pos = static_cast<uint16_t>(pos + len);
   }
+}
+
+bool ConfigureBulkEndpoints(Device* d) {
+  const uint8_t last_dci = d->bulk[kBulkIn].dci > d->bulk[kBulkOut].dci
+                               ? d->bulk[kBulkIn].dci
+                               : d->bulk[kBulkOut].dci;
+  for (BulkEp& ep : d->bulk) {
+    if (!RingInit(&ep.ring)) {
+      return false;
+    }
+  }
+  for (uint32_t i = 0; i < 33 * ContextSize() / 4; ++i) {
+    WriteCtx(d->in_ctx, i, 0);
+  }
+  WriteCtx(d->in_ctx, 1,
+           1u | (1u << d->bulk[kBulkIn].dci) | (1u << d->bulk[kBulkOut].dci));
+  uint8_t* slot_ctx = CtxAt(d->in_ctx, 1);
+  CopyCtx(slot_ctx, d->out_ctx);
+  WriteCtx(slot_ctx, 0,
+           (ReadCtx(slot_ctx, 0) & 0x07ffffffu) |
+               (static_cast<uint32_t>(last_dci) << 27));
+  for (int i = 0; i < 2; ++i) {
+    const BulkEp& ep = d->bulk[i];
+    uint8_t* ctx = CtxAt(d->in_ctx, ep.dci + 1u);
+    const uint32_t type = i == kBulkIn ? kEpTypeBulkIn : kEpTypeBulkOut;
+    WriteCtx(ctx, 1, (3u << 1) | (type << 3) |
+                         (static_cast<uint32_t>(ep.burst) << 8) |
+                         (static_cast<uint32_t>(ep.max_packet) << 16));
+    WriteCtx64(ctx, 2, ep.ring.phys | 1);
+    WriteCtx(ctx, 4, ep.max_packet);
+  }
+  return RunCommand(kTrbConfigureEndpoint, d->in_ctx_phys, d->slot, nullptr);
+}
+
+bool StartStorage(Device* d) {
+  if (!ConfigureBulkEndpoints(d) ||
+      !ControlTransfer(d, 0x00, 9, d->config_value, 0, 0)) {
+    return false;
+  }
+  return UsbStorageAttach(reinterpret_cast<XhciBulkDevice*>(d));
 }
 
 bool StartHid(Device* d) {
@@ -648,6 +761,10 @@ bool EnumerateDevice(uint8_t port, uint8_t speed) {
   if ((d->keyboard || d->mouse) && !StartHid(d)) {
     d->keyboard = false;
     d->mouse = false;
+    return false;
+  }
+  if (d->storage && !StartStorage(d)) {
+    d->storage = false;
     return false;
   }
   return true;
@@ -907,6 +1024,7 @@ XhciDeviceInfo XhciDeviceAt(int index) {
       info.if_protocol = d.if_protocol;
       info.keyboard = d.keyboard;
       info.mouse = d.mouse;
+      info.storage = d.storage;
       return info;
     }
   }
@@ -928,4 +1046,62 @@ const char* XhciSpeedName(uint8_t speed) {
     default:
       return "none";
   }
+}
+
+bool XhciAllocDmaPage(uint64_t* phys, void** virt) {
+  *phys = AllocDma(virt);
+  return *phys != 0;
+}
+
+bool XhciBulkTransfer(XhciBulkDevice* dev, bool in, const uint64_t* pages,
+                      uint32_t length, uint32_t timeout_ms) {
+  Device* d = reinterpret_cast<Device*>(dev);
+  BulkEp& ep = d->bulk[in ? kBulkIn : kBulkOut];
+  ep.done = false;
+  for (uint32_t left = length, i = 0; left != 0; ++i) {
+    const uint32_t chunk = left < kPageSize ? left : kPageSize;
+    left -= chunk;
+    uint32_t packets = (left + ep.max_packet - 1) / ep.max_packet;
+    if (packets > kMaxTdPackets) {
+      packets = kMaxTdPackets;
+    }
+    RingPush(&ep.ring, pages[i], chunk | (packets << 17),
+             (kTrbNormal << 10) | (in ? kTrbIsp : 0) |
+                 (left != 0 ? kTrbChain : kTrbIoc));
+  }
+  RingDoorbell(d->slot, ep.dci);
+  if (!WaitFlag(&ep.done, timeout_ms)) {
+    printk("xhci: slot %u bulk transfer timed out\n", d->slot);
+    return false;
+  }
+  if (ep.code != kCcSuccess && ep.code != kCcShortPacket) {
+    printk("xhci: slot %u bulk transfer failed, code %u\n", d->slot, ep.code);
+    return false;
+  }
+  return true;
+}
+
+bool XhciBulkRecover(XhciBulkDevice* dev) {
+  Device* d = reinterpret_cast<Device*>(dev);
+  if (!ControlTransfer(d, 0x21, 0xff, 0, d->storage_iface, 0)) {
+    return false;
+  }
+  for (BulkEp& ep : d->bulk) {
+    const uint32_t dci_field = static_cast<uint32_t>(ep.dci) << 16;
+    const uint8_t* ctx = CtxAt(d->out_ctx, ep.dci + 1u);
+    if ((ReadCtx(ctx, 0) & kEpStateMask) == kEpStateHalted) {
+      const uint64_t dequeue = ep.ring.phys + ep.ring.enq * sizeof(Trb);
+      if (!RunCommand(kTrbResetEndpoint, 0, d->slot, nullptr, dci_field) ||
+          !RunCommand(kTrbSetTrDequeue, dequeue | ep.ring.pcs, d->slot, nullptr,
+                      dci_field)) {
+        return false;
+      }
+    }
+    const uint16_t address = static_cast<uint16_t>(
+        ep.dci / 2 | ((ep.dci & 1) != 0 ? 0x80 : 0));
+    if (!ControlTransfer(d, 0x02, 1, 0, address, 0)) {
+      return false;
+    }
+  }
+  return true;
 }

@@ -56,6 +56,7 @@ Status CmdUsb(const char* args, Output& out) {
     out.Uint("if_protocol", d.if_protocol);
     out.Bool("keyboard", d.keyboard);
     out.Bool("mouse", d.mouse);
+    out.Bool("storage", d.storage);
     out.EndObject();
   }
   out.EndArray();
