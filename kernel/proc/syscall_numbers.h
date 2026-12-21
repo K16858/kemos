@@ -38,6 +38,7 @@ enum SyscallNumber {
   SYS_KCMD = 152,        // kcmd(line, out_fd): カーネルのコマンド1行を実行する。出力はout_fd(ファイルかパイプの書き端、-1ならコンソール)へテキストで書く。成功は0、失敗は1(理由はコンソールへ出る)。コンソールのシェルだけが使え、他は-EACCES
   SYS_NAMES = 153,       // names(kind, index, buf, cap): NAMES_*の一覧のindex番目をNUL終端でbufへ書き、長さを返す。終端は-ENOENT。コンソールのシェルだけが使え、他は-EACCES
   SYS_HISTORY_ADD = 154, // history_add(line): コンソールの履歴へ1行足す。コンソールのシェルだけが使え、他は-EACCES
+  SYS_TERM_SCROLL = 156, // term_scroll(lines): コンソールの表示を過去へlines行(負は新しい方へ)動かす。0なら最下部へ戻す
   SYS_WAITX = 155,       // waitx(pid, faulted): 終了を待って終了コードを返し、例外で死んだなら*faultedを1にする
   SYS_TIME = 61          // time(): UNIX秒
 };

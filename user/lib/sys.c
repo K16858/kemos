@@ -180,6 +180,8 @@ long spawnx(const char* const* argv, int in_fd, int out_fd, unsigned long flags)
   return syscall4(SYS_SPAWNX, (long)argv, in_fd, out_fd, (long)flags);
 }
 
+long term_scroll(int lines) { return syscall3(SYS_TERM_SCROLL, lines, 0, 0); }
+
 long kcmd(const char* line, int out_fd) {
   return syscall3(SYS_KCMD, (long)line, out_fd, 0);
 }

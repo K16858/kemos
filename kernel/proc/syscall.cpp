@@ -685,6 +685,19 @@ int64_t SysTermRead(Process* proc, uint64_t buf, uint64_t len) {
   return proc->raw_mode ? SysReadRaw(proc, buf, len) : -EINVAL;
 }
 
+int64_t SysTermScroll(int64_t lines) {
+  Console* console = ReadLineConsole();
+  if (console == nullptr) {
+    return -EINVAL;
+  }
+  if (lines == 0) {
+    console->ScrollToBottom();
+  } else {
+    console->ScrollView(static_cast<int>(lines));
+  }
+  return 0;
+}
+
 int64_t SysTermRaw(Process* proc, uint64_t on) {
   proc->raw_mode = on != 0;
   ReadLineSetRaw(proc->raw_mode);
@@ -948,6 +961,9 @@ extern "C" void SyscallDispatch(SyscallFrame* frame) {
       break;
     case SYS_TERM_READ:
       result = SysTermRead(proc, frame->rdi, frame->rsi);
+      break;
+    case SYS_TERM_SCROLL:
+      result = SysTermScroll(static_cast<int64_t>(frame->rdi));
       break;
     case SYS_TERM_SIZE:
       result = (Console::kRows << 16) | Console::kColumns;

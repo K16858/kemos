@@ -56,6 +56,8 @@ long term_raw(int on);
 long term_read(char* buf, unsigned long cap);
 // コンソールの大きさ。rows<<16|cols
 long term_size(void);
+// コンソールの表示をlines行過去へ動かす(負は新しい方へ)。0なら最下部へ戻す
+long term_scroll(int lines);
 // コードポイントのコンソールでの表示幅(1か2セル)
 long cell_width(unsigned long codepoint);
 
