@@ -31,7 +31,7 @@ FONT_DATA_CPP := $(GRAPHICS_DIR)/font/terminus_data.cpp
 
 USER_DIR := $(PROJECT_ROOT)/user
 USER_BUILD := $(USER_DIR)/build
-USER_PROGS := hello fault sleeper spin ask fpu cat ls writefile launch mkdir rm tail fsloop errtest nicdrv e1000d rtl8168d httpget svcdemo libctest shellrun cfgtest sockfault edit termtest iobench cwdtest yes head wc more grep sort find du ksh
+USER_PROGS := hello fault sleeper spin ask fpu cat ls writefile launch mkdir rm tail fsloop errtest nicdrv e1000d rtl8168d httpget svcdemo libctest shellrun cfgtest sockfault edit termtest iobench cwdtest yes head wc more grep sort find du ksh trusttest
 USER_ELFS := $(USER_PROGS:%=$(USER_BUILD)/%.elf) $(USER_BUILD)/agent.elf
 AGENT_SRCS := $(wildcard $(USER_DIR)/agent/*.c)
 AGENT_OBJS := $(AGENT_SRCS:$(USER_DIR)/agent/%.c=$(USER_BUILD)/agent_%.o)

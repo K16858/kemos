@@ -50,4 +50,5 @@ PROGRAM sort
 PROGRAM find
 PROGRAM du
 PROGRAM ksh
+PROGRAM trusttest
 PROGRAM agent
