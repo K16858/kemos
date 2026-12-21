@@ -182,6 +182,7 @@ def dir_entries(name, short, attr, cluster, size):
 def short_name(name, used):
     base = name.upper().split(".")[0].replace(" ", "")
     ext = name.upper().rsplit(".", 1)[1][:3] if "." in name else ""
+    base, ext = ("".join(c if c.isascii() else "_" for c in part) for part in (base, ext))
     if len(base) > 8:
         base = base[:6] + "~1"
     short = (base.ljust(8) + ext.ljust(3)).encode("ascii")
