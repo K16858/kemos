@@ -49,4 +49,5 @@ PROGRAM grep
 PROGRAM sort
 PROGRAM find
 PROGRAM du
+PROGRAM ksh
 PROGRAM agent
