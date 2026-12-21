@@ -6,6 +6,7 @@ usage: test_json.py [--machine pc|q35|q35-full|q35-fs|q35-sata] [--internet]
 """
 import argparse
 import os
+import re
 import socket
 import struct
 import subprocess
@@ -2515,6 +2516,75 @@ def pipe_checks(k, report, machine):
     report.run("pipe cleanup", cleanup)
 
 
+def shell_checks(k, report, machine):
+    if machine != "q35-fs":
+        return
+    ANSI = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]")
+    trust_lines = [b"kcmd=-13", b"names=-13", b"history_add=-13", b"agent=-13"]
+
+    def untrusted():
+        doc = k.call("run trusttest")
+        check_doc(doc, True, {"exit_code": 0})
+        for line in trust_lines:
+            assert line.decode() in doc["output"], doc["output"]
+        return "kcmd, names, history_add and starting the agent are refused"
+    report.run("shell trust program", untrusted)
+
+    def human(label, fn):
+        def run():
+            check_doc(k.call("mode human"), True)
+            try:
+                k.read_until(b"> ")
+                return fn()
+            finally:
+                k.reenter_machine_mode()
+        report.run(label, run)
+
+    def line(text, marker=b"\n/> "):
+        k.send(text)
+        return ANSI.sub(b"", k.read_until(marker))
+
+    def trust_from_shell():
+        data = line(b"trusttest\r")
+        for want in trust_lines:
+            assert want in data, data
+        data = line(b"run shellrun install sda sda\r")
+        assert b'"code":"refused"' in data, data
+        data = line(b"run shellrun svc add a /b\r")
+        assert b'"code":"refused"' in data, data
+        return "a program started from the shell does not gain its trust"
+    human("shell trust from the console", trust_from_shell)
+
+    def completion():
+        k.send(b"cwdte\t")
+        data = ANSI.sub(b"", k.read_quiet())
+        assert b"cwdtest " in data, data
+        data = line(b"\r")
+        assert b"cwd=/" in data, data
+        k.send(b"sleep\t")
+        data = ANSI.sub(b"", k.read_quiet())
+        assert b"sleep  sleeper" in data, data
+        k.send(b"\x15")
+        k.read_quiet()
+        return "a program name completes and runs; ambiguous names are listed"
+    human("shell completion of programs", completion)
+
+    def restart():
+        data = line(b"exit\r")
+        assert b"shell: exited with code 0, restarting" in data, data
+        data = line(b"echo alive\r")
+        assert b"alive" in data, data
+        data = line(b"ps\r")
+        shell_id = int(re.search(rb"id=(\d+) name=ksh", data).group(1))
+        data = line(b"run shellrun kill %d\r" % shell_id, b"\n/> ")
+        data += k.read_quiet(1)
+        assert b"shell: exited with code 137, restarting" in data, data
+        data = line(b"echo again\r")
+        assert b"again" in data, data
+        return "the shell restarts after exit and after being killed"
+    human("shell restart", restart)
+
+
 def console_checks(k, report, machine):
     if machine != "q35-fs":
         return
@@ -3128,6 +3198,7 @@ def main():
             util_checks(k, report, args.machine)
             pipe_checks(k, report, args.machine)
             console_checks(k, report, args.machine)
+            shell_checks(k, report, args.machine)
             utf8_checks(k, report, args.machine)
             kill_checks(k, report, args.machine)
             udrv_checks(k, report, args.machine)
