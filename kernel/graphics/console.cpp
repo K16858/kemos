@@ -27,7 +27,10 @@ Console::Console(PixelWriter& writer, const PixelColor& fg_color,
       params_{0, 0},
       csi_private_{false},
       dirty_{0},
-      update_hook_{nullptr} {
+      update_hook_{nullptr},
+      history_start_{0},
+      history_count_{0},
+      view_offset_{0} {
   for (int row = 0; row < kRows; ++row) {
     for (int col = 0; col < kColumns + 1; ++col) {
       buffer_[row][col] = 0;
@@ -51,6 +54,7 @@ void Console::PutString(const char* s) {
 
 void Console::PutString(const char* s, size_t n) {
   InterruptGuard guard;
+  SnapToBottom();
   HideCursor();
   char tx[kTxChunk + 4];
   size_t tx_len = 0;
@@ -167,10 +171,26 @@ void Console::ClearCells(int row, int from, int to) {
   dirty_ |= 1u << row;
 }
 
+void Console::RowSource(int row, const char** text,
+                        const bool** reverse) const {
+  const int line = history_count_ - view_offset_ + row;
+  if (line < history_count_) {
+    const int slot = (history_start_ + line) % kHistoryLines;
+    *text = history_[slot];
+    *reverse = history_reverse_[slot];
+  } else {
+    *text = buffer_[line - history_count_];
+    *reverse = reverse_cells_[line - history_count_];
+  }
+}
+
 void Console::DrawCell(int row, int col) {
   static const uint8_t kBlank[16] = {};
-  const bool reverse = reverse_cells_[row][col];
-  const char c = buffer_[row][col];
+  const char* text;
+  const bool* reverses;
+  RowSource(row, &text, &reverses);
+  const bool reverse = reverses[col];
+  const char c = text[col];
   writer_.DrawGlyph(8 * col, 16 * row, c != 0 ? GlyphOf(c) : kBlank,
                     reverse ? bg_color_ : fg_color_,
                     reverse ? fg_color_ : bg_color_);
@@ -196,7 +216,7 @@ void Console::HideCursor() {
 
 void Console::BlinkCursor() {
   InterruptGuard guard;
-  if (!cursor_enabled_) {
+  if (!cursor_enabled_ || view_offset_ != 0) {
     return;
   }
   cursor_visible_ = !cursor_visible_;
@@ -215,6 +235,7 @@ void Console::Backspace() {
 
 void Console::Clear() {
   InterruptGuard guard;
+  SnapToBottom();
   SerialMirror("\x1b[2J\x1b[H", 7);
   cursor_visible_ = false;
   cursor_row_ = 0;
@@ -252,6 +273,7 @@ void Console::NewLine() {
     return;
   }
 
+  PushHistory();
   for (int row = 0; row < kRows - 1; ++row) {
     for (int col = 0; col < kColumns; ++col) {
       buffer_[row][col] = buffer_[row + 1][col];
@@ -263,6 +285,49 @@ void Console::NewLine() {
     reverse_cells_[kRows - 1][col] = false;
   }
   dirty_ = (1u << kRows) - 1;
+}
+
+void Console::PushHistory() {
+  const int slot = (history_start_ + history_count_) % kHistoryLines;
+  for (int col = 0; col < kColumns; ++col) {
+    history_[slot][col] = buffer_[0][col];
+    history_reverse_[slot][col] = reverse_cells_[0][col];
+  }
+  if (history_count_ < kHistoryLines) {
+    ++history_count_;
+  } else {
+    history_start_ = (history_start_ + 1) % kHistoryLines;
+  }
+}
+
+void Console::SnapToBottom() {
+  if (view_offset_ != 0) {
+    view_offset_ = 0;
+    cursor_visible_ = false;
+    dirty_ = (1u << kRows) - 1;
+  }
+}
+
+void Console::ScrollView(int lines) {
+  InterruptGuard guard;
+  int offset = view_offset_ + lines;
+  offset = offset < 0 ? 0 : offset > history_count_ ? history_count_ : offset;
+  if (offset == view_offset_) {
+    return;
+  }
+  HideCursor();
+  view_offset_ = offset;
+  cursor_visible_ = false;
+  dirty_ = (1u << kRows) - 1;
+  Flush();
+}
+
+void Console::ScrollToBottom() {
+  InterruptGuard guard;
+  if (view_offset_ != 0) {
+    SnapToBottom();
+    Flush();
+  }
 }
 
 void Console::NotifyUpdate() {

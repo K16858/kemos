@@ -46,6 +46,7 @@
 namespace {
 
 BootInfo g_boot_info;
+alignas(Console) char g_console_storage[sizeof(Console)];
 
 void DevicePollMain(void* /*arg*/) {
   for (;;) {
@@ -86,7 +87,7 @@ void DevicePollMain(void* /*arg*/) {
 
   InitializeScreen(frame_buffer_config);
   SerialInit();
-  Console console{*writer, white, black};
+  Console& console = *new (g_console_storage) Console{*writer, white, black};
   SetLogConsole(&console);
   printk("Hello, KEMOS!\n");
   SetupInterrupt(&console);

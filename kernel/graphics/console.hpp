@@ -8,6 +8,7 @@ class Console {
     public:
         static const int kRows = 25;
         static const int kColumns = 80;
+        static const int kHistoryLines = 1000;
 
         Console(PixelWriter& writer, const PixelColor& fg_color, const PixelColor& bg_color);
         void PutString(const char* s);
@@ -17,7 +18,17 @@ class Console {
         void BlinkCursor();
         void HideCursor();
         void ResetTerminal();
-        const char* Row(int row) const { return buffer_[row]; }
+        // 正で過去へ、負で現在へ。出力・クリアで末尾へ戻る
+        void ScrollView(int lines);
+        void ScrollToBottom();
+        // 表示中の行。スクロールバック表示中は履歴を含む
+        const char* Row(int row) const {
+            const char* text;
+            const bool* reverse;
+            RowSource(row, &text, &reverse);
+            return text;
+        }
+        int ViewOffset() const { return view_offset_; }
         int CursorRow() const { return cursor_row_; }
         int CursorColumn() const { return cursor_column_; }
         bool CursorEnabled() const { return cursor_enabled_; }
@@ -25,6 +36,9 @@ class Console {
 
     private:
         void NewLine();
+        void SnapToBottom();
+        void PushHistory();
+        void RowSource(int row, const char** text, const bool** reverse) const;
         void Backspace();
         void DrawCursorGlyph(bool show);
         void DrawCell(int row, int col);
@@ -49,4 +63,9 @@ class Console {
         void (*update_hook_)();
         char buffer_[kRows][kColumns + 1];
         bool reverse_cells_[kRows][kColumns];
+        char history_[kHistoryLines][kColumns];
+        bool history_reverse_[kHistoryLines][kColumns];
+        int history_start_;
+        int history_count_;
+        int view_offset_;
 };
