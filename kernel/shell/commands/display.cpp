@@ -57,7 +57,7 @@ Status CmdScreen(const char* args, Output& out) {
   if (args[0] != '\0') {
     return UsageError();
   }
-  static char rows[Console::kRows][Console::kColumns + 1];
+  static char rows[Console::kRows][Console::kColumns * 4 + 1];
   int cursor_row, cursor_column;
   bool cursor_enabled;
   int view_offset;
@@ -65,11 +65,15 @@ Status CmdScreen(const char* args, Output& out) {
     InterruptGuard guard;
     const Console* console = GetLogConsole();
     for (int row = 0; row < Console::kRows; ++row) {
-      int len = 0;
+      size_t len = 0;
+      size_t used = 0;
       for (int col = 0; col < Console::kColumns; ++col) {
-        const char c = console->Row(row)[col];
-        rows[row][col] = c == '\0' ? ' ' : c;
-        len = c == '\0' ? len : col + 1;
+        const char32_t c = console->Cell(row, col);
+        if (c == Console::kWideTail) {
+          continue;
+        }
+        used += Utf8Encode(c == 0 ? ' ' : c, rows[row] + used);
+        len = c == 0 ? len : used;
       }
       rows[row][len] = '\0';
     }

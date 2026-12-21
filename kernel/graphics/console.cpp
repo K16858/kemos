@@ -34,10 +34,8 @@ Console::Console(PixelWriter& writer, const PixelColor& fg_color,
       history_count_{0},
       view_offset_{0} {
   for (int row = 0; row < kRows; ++row) {
-    for (int col = 0; col < kColumns + 1; ++col) {
-      buffer_[row][col] = 0;
-    }
     for (int col = 0; col < kColumns; ++col) {
+      buffer_[row][col] = 0;
       reverse_cells_[row][col] = false;
     }
   }
@@ -58,28 +56,28 @@ void Console::PutString(const char* s, size_t n) {
   InterruptGuard guard;
   SnapToBottom();
   HideCursor();
-  char tx[kTxChunk + 4];
+  char tx[kTxChunk + 8];
   size_t tx_len = 0;
   for (const char* end = s + n; s != end; ++s) {
-    if (esc_state_ != EscState::kPlain || *s == '\x1b') {
+    if (esc_state_ != EscState::kPlain) {
       tx[tx_len++] = *s;
       PutEscapeChar(*s);
-    } else if (*s == '\n') {
-      tx[tx_len++] = '\r';
-      tx[tx_len++] = '\n';
-      NewLine();
-    } else if (*s == '\b') {
-      tx[tx_len++] = '\b';
-      tx[tx_len++] = ' ';
-      tx[tx_len++] = '\b';
-      Backspace();
     } else {
-      tx[tx_len++] = *s;
-      buffer_[cursor_row_][cursor_column_] = *s;
-      reverse_cells_[cursor_row_][cursor_column_] = reverse_;
-      MarkDirty(cursor_row_, cursor_column_, cursor_column_ + 1);
-      if (++cursor_column_ == kColumns) {
-        NewLine();
+      if (*s == '\n') {
+        tx[tx_len++] = '\r';
+        tx[tx_len++] = '\n';
+      } else if (*s == '\b') {
+        const bool wide = cursor_column_ > 0 &&
+                          buffer_[cursor_row_][cursor_column_ - 1] == kWideTail;
+        memcpy(tx + tx_len, wide ? "\b\b  \b\b" : "\b \b", wide ? 6 : 3);
+        tx_len += wide ? 6 : 3;
+      } else {
+        tx[tx_len++] = *s;
+      }
+      char32_t cps[2];
+      const int count = decoder_.Feed(static_cast<uint8_t>(*s), cps);
+      for (int i = 0; i < count; ++i) {
+        PutCodePoint(cps[i]);
       }
     }
     if (tx_len >= kTxChunk) {
@@ -89,6 +87,30 @@ void Console::PutString(const char* s, size_t n) {
   }
   SerialMirror(tx, tx_len);
   Flush();
+}
+
+void Console::PutCodePoint(char32_t cp) {
+  if (cp == '\x1b') {
+    PutEscapeChar('\x1b');
+  } else if (cp == '\n') {
+    NewLine();
+  } else if (cp == '\b') {
+    Backspace();
+  } else {
+    const int cells = LookupGlyph(cp).cells;
+    if (cursor_column_ + cells > kColumns) {
+      NewLine();
+    }
+    ClearCells(cursor_row_, cursor_column_, cursor_column_ + cells);
+    for (int i = 0; i < cells; ++i) {
+      buffer_[cursor_row_][cursor_column_ + i] = i == 0 ? cp : kWideTail;
+      reverse_cells_[cursor_row_][cursor_column_ + i] = reverse_;
+    }
+    cursor_column_ += cells;
+    if (cursor_column_ == kColumns) {
+      NewLine();
+    }
+  }
 }
 
 void Console::PutEscapeChar(char c) {
@@ -156,6 +178,13 @@ void Console::ExecuteCsi(char final) {
         }
       }
       break;
+    case 'C':
+    case 'D': {
+      const int n = params_[0] > 0 ? params_[0] : 1;
+      const int col = final == 'C' ? cursor_column_ + n : cursor_column_ - n;
+      cursor_column_ = col < 0 ? 0 : col >= kColumns ? kColumns - 1 : col;
+      break;
+    }
     case 'h':
     case 'l':
       if (csi_private_ && params_[0] == 25) {
@@ -166,6 +195,12 @@ void Console::ExecuteCsi(char final) {
 }
 
 void Console::ClearCells(int row, int from, int to) {
+  if (from > 0 && buffer_[row][from] == kWideTail) {
+    --from;
+  }
+  if (to < kColumns && buffer_[row][to] == kWideTail) {
+    ++to;
+  }
   for (int col = from; col < to; ++col) {
     buffer_[row][col] = 0;
     reverse_cells_[row][col] = false;
@@ -173,7 +208,7 @@ void Console::ClearCells(int row, int from, int to) {
   MarkDirty(row, from, to);
 }
 
-void Console::RowSource(int row, const char** text,
+void Console::RowSource(int row, const char32_t** text,
                         const bool** reverse) const {
   const int line = history_count_ - view_offset_ + row;
   if (line < history_count_) {
@@ -188,15 +223,16 @@ void Console::RowSource(int row, const char** text,
 
 void Console::DrawCell(int row, int col) {
   static const uint8_t kBlank[16] = {};
-  const char* text;
+  const char32_t* text;
   const bool* reverses;
   RowSource(row, &text, &reverses);
+  if (text[col] == kWideTail) {
+    --col;
+  }
   const bool reverse = reverses[col];
-  const char c = text[col];
-  writer_.DrawGlyph(8 * col, 16 * row,
-                    c != 0 ? LookupGlyph(static_cast<unsigned char>(c)).bitmap
-                           : kBlank,
-                    1,
+  const char32_t c = text[col];
+  const Glyph glyph = c != 0 ? LookupGlyph(c) : Glyph{kBlank, 1};
+  writer_.DrawGlyph(8 * col, 16 * row, glyph.bitmap, glyph.cells,
                     reverse ? bg_color_ : fg_color_,
                     reverse ? fg_color_ : bg_color_);
 }
@@ -235,6 +271,9 @@ void Console::Backspace() {
     return;
   }
   --cursor_column_;
+  if (buffer_[cursor_row_][cursor_column_] == kWideTail) {
+    --cursor_column_;
+  }
   ClearCells(cursor_row_, cursor_column_, cursor_column_ + 1);
 }
 
@@ -280,7 +319,9 @@ void Console::Flush() {
   for (int row = 0; row < kRows; ++row) {
     if (dirty_ & (1u << row)) {
       for (int col = dirty_from_[row]; col < dirty_to_[row]; ++col) {
-        DrawCell(row, col);
+        if (col == dirty_from_[row] || Cell(row, col) != kWideTail) {
+          DrawCell(row, col);
+        }
       }
     }
   }

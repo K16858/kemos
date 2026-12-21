@@ -3,6 +3,7 @@
 #include <cstddef>
 
 #include "graphics/graphics.hpp"
+#include "lib/utf8.hpp"
 
 class Console {
     public:
@@ -21,12 +22,14 @@ class Console {
         // 正で過去へ、負で現在へ。出力・クリアで末尾へ戻る
         void ScrollView(int lines);
         void ScrollToBottom();
-        // 表示中の行。スクロールバック表示中は履歴を含む
-        const char* Row(int row) const {
-            const char* text;
+        // 全角文字は先頭のセルに文字、後続のセルに kWideTail が入る。空は 0。
+        // スクロールバック表示中は履歴を含む
+        static const char32_t kWideTail = 0xffffffff;
+        char32_t Cell(int row, int col) const {
+            const char32_t* text;
             const bool* reverse;
             RowSource(row, &text, &reverse);
-            return text;
+            return text[col];
         }
         int ViewOffset() const { return view_offset_; }
         int CursorRow() const { return cursor_row_; }
@@ -38,7 +41,8 @@ class Console {
         void NewLine();
         void SnapToBottom();
         void PushHistory();
-        void RowSource(int row, const char** text, const bool** reverse) const;
+        void RowSource(int row, const char32_t** text, const bool** reverse) const;
+        void PutCodePoint(char32_t cp);
         void Backspace();
         void DrawCursorGlyph(bool show);
         void DrawCell(int row, int col);
@@ -65,9 +69,10 @@ class Console {
         int dirty_from_[kRows];
         int dirty_to_[kRows];
         void (*update_hook_)();
-        char buffer_[kRows][kColumns + 1];
+        Utf8Decoder decoder_;
+        char32_t buffer_[kRows][kColumns];
         bool reverse_cells_[kRows][kColumns];
-        char history_[kHistoryLines][kColumns];
+        char32_t history_[kHistoryLines][kColumns];
         bool history_reverse_[kHistoryLines][kColumns];
         int history_start_;
         int history_count_;
