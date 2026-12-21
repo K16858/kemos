@@ -40,14 +40,14 @@ void EmitString(const char* s) {
 }
 
 // VT100 sequence for a navigation key, or nullptr.
-const char* NavigationSequence(uint8_t usage) {
+const char* NavigationSequence(uint8_t usage, bool shift) {
   switch (usage) {
     case 0x49: return "\x1b[2~";
     case 0x4a: return "\x1b[H";
-    case 0x4b: return "\x1b[5~";
+    case 0x4b: return shift ? "\x1b[5;2~" : "\x1b[5~";
     case 0x4c: return "\x1b[3~";
     case 0x4d: return "\x1b[F";
-    case 0x4e: return "\x1b[6~";
+    case 0x4e: return shift ? "\x1b[6;2~" : "\x1b[6~";
     case 0x4f: return "\x1b[C";
     case 0x50: return "\x1b[D";
     case 0x51: return "\x1b[B";
@@ -144,7 +144,7 @@ void KeyboardEmitUsage(uint8_t usage, bool shift, bool ctrl) {
   if (usage >= 0x59 && usage <= kUsageKeypadLast && !num_lock) {
     usage = KeypadNavigationUsage(usage);
   }
-  const char* seq = NavigationSequence(usage);
+  const char* seq = NavigationSequence(usage, shift);
   if (seq != nullptr) {
     EmitString(seq);
     return;

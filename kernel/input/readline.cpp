@@ -11,6 +11,8 @@ constexpr size_t kHistoryMax = 64;
 constexpr size_t kHistoryLine = 512;
 constexpr size_t kChunk = 96;
 constexpr size_t kRawMax = 256;
+constexpr unsigned kShiftModifier = 2;
+constexpr int kScrollPage = Console::kRows - 1;
 
 enum class Escape { kNone, kEsc, kCsi };
 
@@ -24,6 +26,8 @@ volatile bool g_tab_pending = false;
 
 Escape g_escape = Escape::kNone;
 unsigned g_param = 0;
+unsigned g_prev_param = 0;
+bool g_has_modifier = false;
 
 char g_history[kHistoryMax][kHistoryLine];
 size_t g_history_start = 0;
@@ -143,7 +147,17 @@ void Recall(bool older) {
                                                : HistoryEntry(g_history_pos));
 }
 
-void Navigate(char final, unsigned param) {
+void Navigate(char final, unsigned param, unsigned modifier) {
+  if (final == '~' && modifier == kShiftModifier &&
+      (param == 5 || param == 6)) {
+    if (g_console != nullptr) {
+      g_console->ScrollView(param == 5 ? kScrollPage : -kScrollPage);
+    }
+    return;
+  }
+  if (g_console != nullptr) {
+    g_console->ScrollToBottom();
+  }
   switch (final) {
     case 'A':
       Recall(true);
@@ -183,11 +197,21 @@ void PushEscape(char c) {
   if (g_escape == Escape::kEsc) {
     g_escape = (c == '[' || c == 'O') ? Escape::kCsi : Escape::kNone;
     g_param = 0;
+    g_prev_param = 0;
+    g_has_modifier = false;
   } else if (c >= '0' && c <= '9') {
     g_param = g_param * 10 + static_cast<unsigned>(c - '0');
+  } else if (c == ';') {
+    g_prev_param = g_param;
+    g_param = 0;
+    g_has_modifier = true;
   } else {
     g_escape = Escape::kNone;
-    Navigate(c, g_param);
+    if (g_has_modifier) {
+      Navigate(c, g_prev_param, g_param);
+    } else {
+      Navigate(c, g_param, 0);
+    }
   }
 }
 
@@ -226,6 +250,9 @@ void ReadLinePushChar(char c) {
     return;
   }
 
+  if (c != '\x1b' && g_console != nullptr) {
+    g_console->ScrollToBottom();
+  }
   switch (c) {
     case '\x1b':
       g_escape = Escape::kEsc;
