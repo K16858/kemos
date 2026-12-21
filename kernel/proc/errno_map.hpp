@@ -30,6 +30,8 @@ inline int ErrnoFromFs(FsError e) {
       return -EIO;
     case FsError::kDenied:
       return -EACCES;
+    case FsError::kCrossDevice:
+      return -EXDEV;
   }
   return -EIO;
 }

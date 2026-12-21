@@ -12,6 +12,7 @@ enum class FsError {
   kInvalid,
   kIo,
   kDenied,
+  kCrossDevice,
 };
 
 inline const char* FsErrorMessage(FsError e) {
@@ -38,6 +39,8 @@ inline const char* FsErrorMessage(FsError e) {
       return "i/o error";
     case FsError::kDenied:
       return "permission denied";
+    case FsError::kCrossDevice:
+      return "cannot move between volumes";
   }
   return "error";
 }

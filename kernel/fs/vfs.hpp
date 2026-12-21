@@ -58,6 +58,10 @@ struct VfsMountInfo {
 void InitializeVfs(const uint8_t boot_partition_guid[16]);
 
 FsError VfsMount(const char* device, const char* path);
+// Unmounts the volume mounted at `path` (kNotFound if none). Fails with kBusy
+// if the volume holds an open file, the working directory of the caller or
+// another mount point, or if it is the root.
+FsError VfsUnmount(const char* path);
 // Unmounts every volume on `disk` or on one of its partitions. Fails with
 // kBusy, unmounting nothing, if a file on one of them is open.
 FsError VfsUnmountDisk(const BlockDevice* disk);
@@ -72,6 +76,11 @@ FsError VfsStat(const char* path, VfsStatInfo* out);
 FsError VfsMkdir(const char* path);
 // Removes a file or an empty directory. Fails with kBusy if it is open.
 FsError VfsRemove(const char* path);
+
+// Moves a file or directory to a path that does not exist yet. Both paths
+// must be on the same volume (kCrossDevice otherwise); fails with kBusy if the
+// source is open or a mount point.
+FsError VfsRename(const char* from, const char* to);
 
 // Files and directories are opened into a handle. Directory handles accept
 // only VfsReadDir (flags must be exactly kVfsRead).

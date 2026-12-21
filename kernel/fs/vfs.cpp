@@ -409,6 +409,40 @@ FsError VfsMount(const char* device, const char* path) {
   return MountLocked(device, path);
 }
 
+FsError VfsUnmount(const char* path) {
+  MutexLock lock(g_lock);
+  char norm[kVfsPathMax];
+  const FsError e = Normalize(path, norm);
+  if (e != FsError::kOk) {
+    return e;
+  }
+  Mount* target = nullptr;
+  for (Mount& m : g_mounts) {
+    if (m.used && strcmp(m.path, norm) == 0) {
+      target = &m;
+    }
+  }
+  if (target == nullptr) {
+    return FsError::kNotFound;
+  }
+  if (target->path_len == 1 || StartsWithDirNoCase(CurrentCwd(), target->path)) {
+    return FsError::kBusy;
+  }
+  for (const Mount& m : g_mounts) {
+    if (m.used && &m != target && StartsWithDirNoCase(m.path, target->path)) {
+      return FsError::kBusy;
+    }
+  }
+  for (const File& f : g_files) {
+    if (f.used && f.mount == target) {
+      return FsError::kBusy;
+    }
+  }
+  FatUnmount(target->vol);
+  target->used = false;
+  return FsError::kOk;
+}
+
 FsError VfsUnmountDisk(const BlockDevice* disk) {
   MutexLock lock(g_lock);
   const auto on_disk = [disk](const Mount& m) {
@@ -535,6 +569,38 @@ FsError VfsRemove(const char* path) {
     }
   }
   return FatRemove(r.mount->vol, r.rel);
+}
+
+FsError VfsRename(const char* from, const char* to) {
+  MutexLock lock(g_lock);
+  Resolved src;
+  Resolved dst;
+  FsError e = ResolveForWrite(from, &src);
+  if (e == FsError::kOk) {
+    e = ResolveForWrite(to, &dst);
+  }
+  if (e != FsError::kOk) {
+    return e;
+  }
+  FatEntry entry;
+  e = FatLookup(src.mount->vol, src.rel, &entry);
+  if (e != FsError::kOk) {
+    return e;
+  }
+  if (src.mount != dst.mount) {
+    return FsError::kCrossDevice;
+  }
+  for (const Mount& m : g_mounts) {
+    if (m.used && m.path_len > 1 && strcmp(m.path, src.norm) == 0) {
+      return FsError::kBusy;
+    }
+  }
+  for (const File& f : g_files) {
+    if (SameFile(f, src.mount, entry)) {
+      return FsError::kBusy;
+    }
+  }
+  return FatRename(src.mount->vol, src.rel, dst.rel);
 }
 
 FsError VfsOpen(const char* path, uint32_t flags, int* fd) {

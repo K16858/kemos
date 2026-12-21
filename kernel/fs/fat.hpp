@@ -90,3 +90,6 @@ FsError FatCreate(FatVolume* vol, const char* path, bool directory,
 FsError FatMakeDir(FatVolume* vol, const char* path);
 // Removes a file or an empty directory.
 FsError FatRemove(FatVolume* vol, const char* path);
+// Moves a file or directory to the path `to`, which must not exist yet. Both
+// paths lie on this volume; the data is not copied.
+FsError FatRename(FatVolume* vol, const char* from, const char* to);

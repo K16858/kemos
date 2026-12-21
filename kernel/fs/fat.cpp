@@ -1315,6 +1315,22 @@ FsError FreeSlots(FatVolume* vol, const FatEntry& e) {
   return FsError::kOk;
 }
 
+// True if `path` is `dir` or lies below it.
+bool IsWithin(const char* path, const char* dir) {
+  char a[kFatNameMax + 1];
+  char b[kFatNameMax + 1];
+  for (;;) {
+    dir = NextComponent(dir, a);
+    if (a[0] == '\0') {
+      return true;
+    }
+    path = NextComponent(path, b);
+    if (!NameEqual(a, b)) {
+      return false;
+    }
+  }
+}
+
 }  // namespace
 
 FsError FatCreate(FatVolume* vol, const char* path, bool directory,
@@ -1383,4 +1399,40 @@ FsError FatRemove(FatVolume* vol, const char* path) {
   r = FreeChain(vol, e.first_cluster);
   const FsError f = FlushFsInfo(vol);
   return Sync(vol, r != FsError::kOk ? r : f);
+}
+
+FsError FatRename(FatVolume* vol, const char* from, const char* to) {
+  FatEntry src;
+  FsError r = FatLookup(vol, from, &src);
+  if (r != FsError::kOk) {
+    return r;
+  }
+  if (src.slots == 0 || (FatIsDir(src) && IsWithin(to, from))) {
+    return FsError::kInvalid;
+  }
+  FatEntry parent;
+  char leaf[kFatNameMax + 1];
+  r = CheckNewName(vol, to, &parent, leaf);
+  if (r != FsError::kOk) {
+    return r;
+  }
+  FatEntry moved;
+  r = InsertEntry(vol, parent, leaf, src, &moved);
+  if (r == FsError::kOk) {
+    r = FreeSlots(vol, src);
+  }
+  if (r == FsError::kOk && FatIsDir(moved)) {
+    uint8_t slot[kSlotSize];
+    const FatDirLoc dotdot = {moved.first_cluster, 1};
+    const uint32_t target =
+        parent.first_cluster == vol->root_cluster ? 0 : parent.first_cluster;
+    if (!LoadSlot(vol, dotdot, slot)) {
+      r = FsError::kIo;
+    } else {
+      Put16(slot + 20, static_cast<uint16_t>(target >> 16));
+      Put16(slot + 26, static_cast<uint16_t>(target));
+      r = StoreSlot(vol, dotdot, slot) ? FsError::kOk : FsError::kIo;
+    }
+  }
+  return Sync(vol, r);
 }

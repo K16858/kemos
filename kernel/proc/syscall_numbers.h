@@ -52,6 +52,7 @@ enum Errno {
   EFAULT = 14,
   EBUSY = 16,
   EEXIST = 17,
+  EXDEV = 18,
   ENOTDIR = 20,
   EISDIR = 21,
   EINVAL = 22,
