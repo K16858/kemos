@@ -1893,6 +1893,23 @@ def pipe_checks(k, report, machine):
         return "pipes: EOF and EPIPE"
     report.run("pipes", pipes)
 
+    def bare_programs():
+        ok("write /pb.txt abc")
+        ok("hello", {"name": "KEMOS"})
+        ok("run hello", {"exit_code": 0})
+        ok("wc < /pb.txt", {"output": "0 3\n"})
+        ok("cat /pb.txt | wc", {"output": "1 4\n"})
+        ok("ls / | wc", {"exit_code": 0})
+        ok("yes | head 2", {"output": "y\ny\n"})
+        ok("yes | run head 1", {"output": "y\n"})
+        doc = ok("cat /pb.txt")
+        assert doc["content"] == "abc" and "exit_code" not in doc, doc
+        fails("nosuchprog", "no such program")
+        fails("cat /pb.txt | echo", "built in")
+        ok("rm /pb.txt")
+        return "a name that is not built in runs a program"
+    report.run("bare programs", bare_programs)
+
     def pipe_errors():
         fails("echo a >", "missing file name")
         fails("echo a |", "empty command")

@@ -9,8 +9,6 @@ constexpr int kMaxStages = 4;
 
 struct PipelineStage {
   char* text;
-  // run stage (text is "<prog> [args...]") or a built-in command line
-  bool program;
 };
 
 struct Pipeline {
@@ -31,7 +29,8 @@ struct Pipeline {
 const char* PipelineParse(char* line, Pipeline* pl);
 
 // Runs the stages: stage 0 may be a built-in command (its text output is
-// the pipe or file input of the rest), the others are "run" programs.
+// the pipe or file input of the rest); every other stage is a program, with or
+// without a leading "run".
 Status RunPipeline(Pipeline& pl, Output& out);
 
 // Runs the single program stage `args` ("[-b] <prog> [args...]", edited in

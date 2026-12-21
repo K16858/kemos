@@ -392,7 +392,6 @@ const char* PipelineParse(char* line, Pipeline* pl) {
         ++stage;
       }
       pl->stages[pl->count].text = stage;
-      pl->stages[pl->count].program = false;
       ++pl->count;
       if (c == '\0') {
         break;
@@ -454,13 +453,23 @@ Status RunPipeline(Pipeline& pl, Output& out) {
                         (text[3] == ' ' || text[3] == '\0');
     if (is_run) {
       pl.stages[i].text = text[3] == ' ' ? text + 4 : text + 3;
-      pl.stages[i].program = true;
-    } else if (i == 0) {
-      builtin_first = true;
-    } else {
+      continue;
+    }
+    char name[32];
+    size_t n = 0;
+    while (text[n] != '\0' && text[n] != ' ' && n + 1 < sizeof(name)) {
+      name[n] = text[n];
+      ++n;
+    }
+    name[n] = '\0';
+    if (ShellFindCommand(name) == nullptr) {
+      continue;
+    }
+    if (i != 0) {
       return Failure("only the first command of a pipeline can be built in",
                      ErrorKind::kUsage);
     }
+    builtin_first = true;
   }
   return RunStages(pl, builtin_first, nullptr, true, out);
 }
@@ -468,7 +477,7 @@ Status RunPipeline(Pipeline& pl, Output& out) {
 Status RunProgram(char* args, const PciDevice* grant, bool console, Output& out) {
   Pipeline pl;
   pl.count = 1;
-  pl.stages[0] = {args, true};
+  pl.stages[0] = {args};
   pl.has_in = false;
   pl.has_out = false;
   pl.append = false;

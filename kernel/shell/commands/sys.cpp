@@ -27,7 +27,9 @@ void HelpGroups(Output& out) {
     }
     out.StrChunk("\n", 1);
   }
-  const char* hint = "help <command> shows usage\n";
+  const char* hint = "help <command> shows usage\n"
+      "any other name runs the program of that name (/bin/<name> or an embedded"
+      " one, see progs); a built-in of the same name wins, use run to force the program\n";
   out.StrChunk(hint, strlen(hint));
   out.EndStr();
 }

@@ -193,6 +193,10 @@ void Execute(char* line, bool machine, int64_t id) {
     }
     return;
   }
+  if (ShellFindCommand(cmd) == nullptr) {
+    Report(RunProgram(pipeline.stages[0].text, nullptr, true, out), nullptr, out);
+    return;
+  }
   Dispatch(cmd, args, out);
 }
 
