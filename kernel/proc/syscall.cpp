@@ -10,6 +10,7 @@
 #include "lib/config.hpp"
 #include "fs/vfs.hpp"
 #include "graphics/console.hpp"
+#include "graphics/font.hpp"
 #include "input/readline.hpp"
 #include "proc/errno_map.hpp"
 #include "proc/pipe.hpp"
@@ -769,6 +770,9 @@ extern "C" void SyscallDispatch(SyscallFrame* frame) {
       break;
     case SYS_TERM_SIZE:
       result = (Console::kRows << 16) | Console::kColumns;
+      break;
+    case SYS_CELL_WIDTH:
+      result = LookupGlyph(static_cast<char32_t>(frame->rdi)).cells;
       break;
     case SYS_SVC_HEARTBEAT:
       ProcessHeartbeat();

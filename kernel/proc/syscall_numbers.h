@@ -27,6 +27,7 @@ enum SyscallNumber {
   SYS_CONFIG_GET = 90,   // config_get(key, buf, cap): /etc/kemos.conf の値をNUL終端でbufへ書き、長さを返す。コンソールの run で起動したエージェントだけが使え、他は-EACCES。無いキーは-ENOENT、収まらなければ-ERANGE
   SYS_TERM_RAW = 100,    // term_raw(on): 1でrawモード(fd 0の読みが行編集なしのバイト列になり、出力はログに出さない)。プロセス終了で解除される
   SYS_TERM_SIZE = 101,   // term_size(): rows<<16 | cols
+  SYS_CELL_WIDTH = 140,  // cell_width(codepoint): コンソールでの表示幅(1か2セル)
   SYS_TERM_READ = 120,   // term_read(buf, cap): rawモード中、fd 0の差し替え(パイプなど)に関係なくコンソールのキー入力を読む。rawモードでなければ-EINVAL
   SYS_SVC_HEARTBEAT = 50, // svc_heartbeat(): サービスマネージャへ生存を知らせる
   SYS_BRK = 60,          // brk(addr): ヒープ末尾をaddrへ動かして新しい末尾を返す。0なら現在の末尾を返すだけ。範囲外やメモリ不足は-ENOMEM

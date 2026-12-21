@@ -207,3 +207,7 @@ long term_read(char* buf, unsigned long cap) {
 }
 
 long term_size(void) { return syscall3(SYS_TERM_SIZE, 0, 0, 0); }
+
+long cell_width(unsigned long codepoint) {
+  return syscall3(SYS_CELL_WIDTH, (long)codepoint, 0, 0);
+}

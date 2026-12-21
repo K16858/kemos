@@ -52,6 +52,8 @@ long term_raw(int on);
 long term_read(char* buf, unsigned long cap);
 // コンソールの大きさ。rows<<16|cols
 long term_size(void);
+// コードポイントのコンソールでの表示幅(1か2セル)
+long cell_width(unsigned long codepoint);
 
 // シェルの1行を実行し、結果のJSONをbuf(cap<=SHELL_BUF_MAX)へ書いて長さを返す。収まらなければ-ERANGE
 long shell_run(const char* line, char* buf, unsigned long cap);
