@@ -7,7 +7,7 @@
 void InitializeReadLine(Console* console);
 void ReadLineSetConsole(Console* console);
 Console* ReadLineConsole();
-// 1文字ずつ受け取る行エディタ。表示文字、\n、\b、Tab、Ctrl-A/E/U、
+// 1文字ずつ受け取る行エディタ。表示文字、\n、\b、Ctrl-A/E/U、
 // ESC [ A/B/C/D/H/F/3~ などのVT100シーケンス(上下は履歴、左右Home/End/Deleteは行編集)を解釈する
 void ReadLinePushChar(char c);
 bool ReadLineReady();
@@ -18,15 +18,6 @@ bool ReadLineTryGetLine(char* out, size_t max_len, bool* too_long);
 void ReadLineHistoryAdd(const char* line);
 size_t ReadLineHistoryCount();
 const char* ReadLineHistoryAt(size_t index);
-
-// Tabが押されたか。補完はVFSを使うため、割り込み禁止のPushCharではなくシェルタスクが行う
-bool ReadLineTabPending();
-// 押されたTabを取り出し、カーソルより前の入力を prefix へ返す
-bool ReadLineTakeTab(char* prefix, size_t max, size_t* length);
-// カーソル位置へ文字列を挿入して表示する
-void ReadLineInsert(const char* text);
-// 編集中の行を、カーソル位置まで含めて再表示する(プロンプトの後に呼ぶ)
-void ReadLineReprint();
 
 // rawモード: 行編集とエコーをやめ、キー入力をバイト列(矢印などはESC [ A 形式)で返す。
 // 解除するとコンソールの端末状態(反転・カーソル表示)も初期化する

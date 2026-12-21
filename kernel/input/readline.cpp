@@ -24,7 +24,6 @@ size_t g_length = 0;
 size_t g_cursor = 0;
 volatile bool g_line_ready = false;
 bool g_too_long = false;
-volatile bool g_tab_pending = false;
 
 Escape g_escape = Escape::kNone;
 unsigned g_param = 0;
@@ -282,7 +281,6 @@ void InitializeReadLine(Console* console) {
   g_cursor = 0;
   g_line_ready = false;
   g_too_long = false;
-  g_tab_pending = false;
   g_escape = Escape::kNone;
   g_buffer[0] = '\0';
 }
@@ -328,9 +326,6 @@ void ReadLinePushChar(char c) {
         EraseRange(PrevStart(g_cursor), g_cursor);
       }
       break;
-    case '\t':
-      g_tab_pending = true;
-      break;
     case '\x01':
       MoveTo(0);
       break;
@@ -366,7 +361,6 @@ bool ReadLineTryGetLine(char* out, size_t max_len, bool* too_long) {
   *too_long = g_too_long;
 
   g_too_long = false;
-  g_tab_pending = false;
   g_length = 0;
   g_cursor = 0;
   g_buffer[0] = '\0';
@@ -397,34 +391,6 @@ size_t ReadLineHistoryCount() { return g_history_count; }
 
 const char* ReadLineHistoryAt(size_t index) { return HistoryEntry(index); }
 
-bool ReadLineTabPending() { return g_tab_pending; }
-
-bool ReadLineTakeTab(char* prefix, size_t max, size_t* length) {
-  InterruptGuard guard;
-  if (!g_tab_pending) {
-    return false;
-  }
-  g_tab_pending = false;
-  const size_t n = g_cursor < max - 1 ? g_cursor : max - 1;
-  memcpy(prefix, g_buffer, n);
-  prefix[n] = '\0';
-  *length = n;
-  return true;
-}
-
-void ReadLineInsert(const char* text) {
-  InterruptGuard guard;
-  if (!g_line_ready) {
-    Insert(text, strlen(text));
-  }
-}
-
-void ReadLineReprint() {
-  InterruptGuard guard;
-  Print(g_buffer, g_length);
-  MoveLeft(Measure(g_cursor, g_length).cells);
-}
-
 void ReadLineSetRaw(bool raw) {
   InterruptGuard guard;
   g_raw = raw;
@@ -434,7 +400,6 @@ void ReadLineSetRaw(bool raw) {
   g_cursor = 0;
   g_buffer[0] = '\0';
   g_line_ready = false;
-  g_tab_pending = false;
   g_escape = Escape::kNone;
   if (!raw && g_console != nullptr) {
     g_console->ResetTerminal();
