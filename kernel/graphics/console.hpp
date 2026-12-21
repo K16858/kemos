@@ -28,6 +28,7 @@ class Console {
         void ClearCells(int row, int from, int to);
         void PutEscapeChar(char c);
         void ExecuteCsi(char final);
+        void Flush();
         void NotifyUpdate();
 
         PixelWriter& writer_;
@@ -41,6 +42,7 @@ class Console {
         int param_count_;
         int params_[2];
         bool csi_private_;
+        uint32_t dirty_;
         void (*update_hook_)();
         char buffer_[kRows][kColumns + 1];
         bool reverse_cells_[kRows][kColumns];

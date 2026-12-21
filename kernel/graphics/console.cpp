@@ -4,6 +4,12 @@
 #include "drivers/serial.hpp"
 #include "graphics/font.hpp"
 
+namespace {
+
+constexpr size_t kTxChunk = 128;
+
+}  // namespace
+
 Console::Console(PixelWriter& writer, const PixelColor& fg_color,
                  const PixelColor& bg_color)
     : writer_{writer},
@@ -18,6 +24,7 @@ Console::Console(PixelWriter& writer, const PixelColor& fg_color,
       param_count_{0},
       params_{0, 0},
       csi_private_{false},
+      dirty_{0},
       update_hook_{nullptr} {
   for (int row = 0; row < kRows; ++row) {
     for (int col = 0; col < kColumns + 1; ++col) {
@@ -39,30 +46,37 @@ void Console::ResetTerminal() {
 void Console::PutString(const char* s) {
   InterruptGuard guard;
   HideCursor();
+  char tx[kTxChunk + 4];
+  size_t tx_len = 0;
   for (; *s; ++s) {
     if (esc_state_ != EscState::kPlain || *s == '\x1b') {
-      SerialPutChar(*s);
+      tx[tx_len++] = *s;
       PutEscapeChar(*s);
     } else if (*s == '\n') {
-      SerialPutChar('\r');
-      SerialPutChar('\n');
+      tx[tx_len++] = '\r';
+      tx[tx_len++] = '\n';
       NewLine();
     } else if (*s == '\b') {
-      SerialPutChar('\b');
-      SerialPutChar(' ');
-      SerialPutChar('\b');
+      tx[tx_len++] = '\b';
+      tx[tx_len++] = ' ';
+      tx[tx_len++] = '\b';
       Backspace();
     } else {
-      SerialPutChar(*s);
+      tx[tx_len++] = *s;
       buffer_[cursor_row_][cursor_column_] = *s;
       reverse_cells_[cursor_row_][cursor_column_] = reverse_;
-      DrawCell(cursor_row_, cursor_column_);
+      dirty_ |= 1u << cursor_row_;
       if (++cursor_column_ == kColumns) {
         NewLine();
       }
     }
+    if (tx_len >= kTxChunk) {
+      SerialMirror(tx, tx_len);
+      tx_len = 0;
+    }
   }
-  NotifyUpdate();
+  SerialMirror(tx, tx_len);
+  Flush();
 }
 
 void Console::PutEscapeChar(char c) {
@@ -143,8 +157,8 @@ void Console::ClearCells(int row, int from, int to) {
   for (int col = from; col < to; ++col) {
     buffer_[row][col] = 0;
     reverse_cells_[row][col] = false;
-    DrawCell(row, col);
   }
+  dirty_ |= 1u << row;
 }
 
 void Console::DrawCell(int row, int col) {
@@ -195,26 +209,32 @@ void Console::Backspace() {
 
 void Console::Clear() {
   InterruptGuard guard;
-  for (const char* s = "\x1b[2J\x1b[H"; *s; ++s) {
-    SerialPutChar(*s);
-  }
+  SerialMirror("\x1b[2J\x1b[H", 7);
   cursor_visible_ = false;
   cursor_row_ = 0;
   cursor_column_ = 0;
   for (int row = 0; row < kRows; ++row) {
     ClearCells(row, 0, kColumns);
   }
-  NotifyUpdate();
+  Flush();
 }
 
 void Console::Repaint() {
   InterruptGuard guard;
   cursor_visible_ = false;
+  dirty_ = (1u << kRows) - 1;
+  Flush();
+}
+
+void Console::Flush() {
   for (int row = 0; row < kRows; ++row) {
-    for (int col = 0; col < kColumns; ++col) {
-      DrawCell(row, col);
+    if (dirty_ & (1u << row)) {
+      for (int col = 0; col < kColumns; ++col) {
+        DrawCell(row, col);
+      }
     }
   }
+  dirty_ = 0;
   NotifyUpdate();
 }
 
@@ -236,7 +256,7 @@ void Console::NewLine() {
     buffer_[kRows - 1][col] = 0;
     reverse_cells_[kRows - 1][col] = false;
   }
-  Repaint();
+  dirty_ = (1u << kRows) - 1;
 }
 
 void Console::NotifyUpdate() {

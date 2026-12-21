@@ -3,6 +3,7 @@
 #include <stdint.h>
 
 #include <stddef.h>
+#include <string.h>
 
 #include "interrupt/apic.hpp"
 #include "interrupt/asmfunc.h"
@@ -29,6 +30,7 @@ constexpr uint8_t kMcrLoopback = 0x1E;
 constexpr uint8_t kLoopbackProbe = 0xAE;
 constexpr uint8_t kCom1Irq = 4;
 constexpr size_t kRxSize = 1024;
+constexpr size_t kTxFifoSize = 16;
 
 uint8_t g_rx[kRxSize];
 volatile size_t g_rx_head = 0;
@@ -67,28 +69,37 @@ void SerialInit() {
   IoOut8(kModemCtrl, 0x03);  // DTR | RTS
 }
 
-void SerialPutRaw(char c) {
+void SerialWrite(const char* data, size_t n) {
   if (!g_present) {
     return;
   }
-  while ((IoIn8(kLineStatus) & kLsrTxEmpty) == 0) {
+  while (n > 0) {
+    while ((IoIn8(kLineStatus) & kLsrTxEmpty) == 0) {
+    }
+    const size_t burst = n < kTxFifoSize ? n : kTxFifoSize;
+    for (size_t i = 0; i < burst; ++i) {
+      IoOut8(kData, static_cast<uint8_t>(data[i]));
+    }
+    data += burst;
+    n -= burst;
   }
-  IoOut8(kData, static_cast<uint8_t>(c));
+}
+
+void SerialPutRaw(char c) {
+  SerialWrite(&c, 1);
 }
 
 void SerialWriteRaw(const char* s) {
-  for (; *s != '\0'; ++s) {
-    SerialPutRaw(*s);
-  }
+  SerialWrite(s, strlen(s));
 }
 
 void SerialSetConsoleMirror(bool enabled) {
   g_console_mirror = enabled;
 }
 
-void SerialPutChar(char c) {
+void SerialMirror(const char* data, size_t n) {
   if (g_console_mirror) {
-    SerialPutRaw(c);
+    SerialWrite(data, n);
   }
 }
 
