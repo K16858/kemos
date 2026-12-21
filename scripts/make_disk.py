@@ -3,7 +3,7 @@
 
 usage: make_disk.py IMAGE [--size-mib N] [--mbr] [--bin-dir DIR]
                          [--file DEST=SRC ...] [--sdk TAR]
-                         [--config KEY=VALUE ...] [--live]
+                         [--config KEY=VALUE ...] [--guid-seed N] [--live]
 
 The image has a protective MBR + GPT (primary and backup) by default, or a
 plain MBR with --mbr. The single partition starts at LBA 2048 and is formatted
@@ -70,11 +70,11 @@ def gpt_header(total, my_lba, other_lba, entries_lba, entries_crc):
     return bytes(h).ljust(SECTOR, b"\x00")
 
 
-def write_gpt(f, total):
+def write_gpt(f, total, guid_seed):
     last = total - 34
     entry = bytearray(ENTRY_SIZE)
     entry[0:16] = ESP_TYPE
-    entry[16:32] = PART_GUID
+    entry[16:32] = PART_GUID[:-1] + bytes([PART_GUID[-1] + guid_seed])
     struct.pack_into("<QQQ", entry, 32, FIRST_LBA, last, 0)
     entry[56:56 + 2 * 8] = "KEMOSTEST"[:8].encode("utf-16-le")
     entries = bytes(entry).ljust(ENTRY_COUNT * ENTRY_SIZE, b"\x00")
@@ -242,7 +242,12 @@ def populate(f, offset, files):
     while root[slot * 32] != 0:
         slot += 1
     new = b"".join(write_dir(fat, build_tree(files), 0))
-    assert slot * 32 + len(new) <= len(root), "root directory full"
+    missing = slot * 32 + len(new) - len(root)
+    if missing > 0:
+        more = fat.alloc(missing)
+        fat.set_entry(root_chain[-1], more[0])
+        root_chain += more
+        root += bytes(len(more) * fat.cluster_bytes)
     root[slot * 32:slot * 32 + len(new)] = new
     fat.write_chain(root_chain, bytes(root))
     fat.finish()
@@ -261,6 +266,8 @@ def main():
     ap.add_argument("--config", action="append", default=[], metavar="KEY=VALUE",
                     help="write /etc/kemos.conf with these lines (test values "
                          "only, never a real key)")
+    ap.add_argument("--guid-seed", type=int, default=0,
+                    help="make the partition GUID differ between images")
     ap.add_argument("--live", action="store_true",
                     help="mark the image as live media (/kemos-live)")
     args = ap.parse_args()
@@ -272,7 +279,7 @@ def main():
             part_sectors = total - FIRST_LBA
             f.write(mbr(total, 0x0C, part_sectors))
         else:
-            part_sectors = write_gpt(f, total)
+            part_sectors = write_gpt(f, total, args.guid_seed)
     subprocess.run(["mkfs.fat", "-F", "32", "-n", "KEMOSTEST", "-i", "4B454D4F",
                     "--offset", str(FIRST_LBA), args.image,
                     str(part_sectors // 2)], check=True)
