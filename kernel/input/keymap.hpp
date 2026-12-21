@@ -4,9 +4,11 @@
 
 constexpr uint8_t kUsageFirst = 0x04;
 constexpr uint8_t kUsageLast = 0x38;
-constexpr uint8_t kUsageEnter = 0x28;
 constexpr uint8_t kUsageEscape = 0x29;
 constexpr uint8_t kUsageTab = 0x2b;
+constexpr uint8_t kUsageNumLock = 0x53;
+constexpr uint8_t kUsageKeypadFirst = 0x54;
+constexpr uint8_t kUsageKeypadLast = 0x63;
 constexpr uint8_t kUsageInternational1 = 0x87;
 constexpr uint8_t kUsageInternational3 = 0x89;
 

@@ -23,6 +23,7 @@ void (*g_key_listener)(char) = nullptr;
 bool shift_pressed = false;
 bool ctrl_pressed = false;
 bool extended = false;
+bool num_lock = true;
 
 const KeyLayout* g_layout = nullptr;
 
@@ -55,10 +56,17 @@ const char* NavigationSequence(uint8_t usage) {
   }
 }
 
+// Navigation usage of a keypad digit key while NumLock is off (0 = none).
+uint8_t KeypadNavigationUsage(uint8_t usage) {
+  constexpr uint8_t kNav[] = {0x4d, 0x51, 0x4e, 0x50, 0, 0x4f,
+                              0x4a, 0x52, 0x4b, 0x49, 0x4c};
+  return kNav[usage - 0x59];
+}
+
 uint8_t Ps2ExtendedToUsage(uint8_t scancode) {
   switch (scancode) {
-    case 0x1c: return kUsageEnter;
-    case 0x35: return 0x38;
+    case 0x1c: return 0x58;
+    case 0x35: return 0x54;
     case 0x47: return 0x4a;
     case 0x48: return 0x52;
     case 0x49: return 0x4b;
@@ -129,6 +137,13 @@ bool KeyboardSetLayout(const char* name) {
 }
 
 void KeyboardEmitUsage(uint8_t usage, bool shift, bool ctrl) {
+  if (usage == kUsageNumLock) {
+    num_lock = !num_lock;
+    return;
+  }
+  if (usage >= 0x59 && usage <= kUsageKeypadLast && !num_lock) {
+    usage = KeypadNavigationUsage(usage);
+  }
   const char* seq = NavigationSequence(usage);
   if (seq != nullptr) {
     EmitString(seq);
