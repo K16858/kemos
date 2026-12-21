@@ -5,6 +5,7 @@
 #include "net/bytes.hpp"
 #include "net/ip.hpp"
 #include "net/netif.hpp"
+#include "net/unic.hpp"
 #include "net/udp.hpp"
 #include "shell/printk.hpp"
 #include "task/task.hpp"
@@ -309,7 +310,10 @@ void LeaseLoop() {
   }
 }
 
-void BootMain(void* /*arg*/) {
+void BootMain(void* arg) {
+  if (arg != nullptr) {
+    UnicWaitLinkUp();
+  }
   const char* err = DhcpAcquire();
   if (err != nullptr) {
     printk("dhcp: %s\n", err);
@@ -324,4 +328,7 @@ const char* DhcpAcquire() {
   return Acquire();
 }
 
-void StartDhcp() { TaskCreate("dhcp", BootMain, nullptr); }
+void StartDhcp(bool wait_user_nic) {
+  static int marker;
+  TaskCreate("dhcp", BootMain, wait_user_nic ? &marker : nullptr);
+}

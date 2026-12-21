@@ -28,6 +28,7 @@ NetIf g_netif;
 const void* g_owner;
 bool g_link;
 Task* g_waiter;
+WaitQueue g_link_wait;
 bool g_registered;
 
 bool Send(NetIf& /*netif*/, const void* frame, size_t len) {
@@ -100,8 +101,19 @@ void UnicDetach(const void* owner) {
 }
 
 void UnicSetLink(const void* owner, bool up) {
+  InterruptGuard guard;
   if (g_owner == owner) {
     g_link = up;
+    if (up) {
+      g_link_wait.WakeAll();
+    }
+  }
+}
+
+void UnicWaitLinkUp() {
+  InterruptGuard guard;
+  while (g_owner == nullptr || !g_link) {
+    g_link_wait.Wait(false);
   }
 }
 

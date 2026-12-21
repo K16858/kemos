@@ -1131,7 +1131,10 @@ def unic_checks(report):
                         time.sleep(0.1)
 
                 wait_link(True, "driver service did not bring eth0 up")
-                check_doc(k.call("dhcp"), True, {"ip": "10.0.2.15"})
+                deadline = time.time() + 15
+                while k.call("ifconfig")["interfaces"][0].get("ip") != "10.0.2.15":
+                    assert time.time() < deadline, "boot DHCP did not configure eth0"
+                    time.sleep(0.2)
                 check_doc(k.call("ping 10.0.2.2 2"), True, {"received": 2})
                 doc = k.call("fetch %s /unic_big.txt" % url, timeout=60)
                 check_doc(doc, True, {"bytes": len(FETCH_BIG), "status": 200})

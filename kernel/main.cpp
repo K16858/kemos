@@ -141,7 +141,8 @@ void DevicePollMain(void* /*arg*/) {
   printk("boot: vfs\n");
   InitializeVfs(g_boot_info.boot_partition_guid);
   KeyboardApplyConfig();
-  if (UnicConfigured()) {
+  const bool user_nic = UnicConfigured();
+  if (user_nic) {
     printk("boot: nic driver in user space\n");
   } else {
     printk("boot: e1000\n");
@@ -158,7 +159,7 @@ void DevicePollMain(void* /*arg*/) {
   ShellShowFirstPrompt();
 
   TaskCreate("devpoll", DevicePollMain, nullptr);
-  StartDhcp();
+  StartDhcp(user_nic);
   IdleLoop();
 }
 

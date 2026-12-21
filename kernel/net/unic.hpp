@@ -14,6 +14,8 @@ bool UnicConfigured();
 bool UnicAttach(const void* owner, const uint8_t mac[6]);
 void UnicDetach(const void* owner);
 void UnicSetLink(const void* owner, bool up);
+// ドライバがリンクアップを報告するまで眠る
+void UnicWaitLinkUp();
 
 // 受信フレーム1件の置き場を返す(満杯ならnullptr)。書き込んでからUnicRxCommitする
 uint8_t* UnicRxReserve(const void* owner);
