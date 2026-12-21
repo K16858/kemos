@@ -30,6 +30,7 @@
 
 [Protocols]
   gEfiLoadedImageProtocolGuid
+  gEfiDevicePathProtocolGuid
   gEfiSimpleFileSystemProtocolGuid
   gEfiGraphicsOutputProtocolGuid
   gEfiBlockIoProtocolGuid

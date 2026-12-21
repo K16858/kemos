@@ -11,6 +11,7 @@
 #include <Library/MemoryAllocationLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
+#include <Protocol/DevicePath.h>
 #include <Protocol/LoadedImage.h>
 #include <Protocol/SimpleFileSystem.h>
 #include <Uefi.h>
@@ -40,6 +41,35 @@ EFI_STATUS OpenRootDir(EFI_HANDLE image_handle, EFI_FILE_PROTOCOL **root) {
   }
 
   return fs->OpenVolume(fs, root);
+}
+
+EFI_STATUS FindBootPartitionGuid(EFI_HANDLE image_handle, UINT8 guid[16]) {
+  EFI_LOADED_IMAGE_PROTOCOL *loaded_image;
+  EFI_STATUS status = gBS->OpenProtocol(
+      image_handle, &gEfiLoadedImageProtocolGuid, (VOID **)&loaded_image,
+      image_handle, NULL, EFI_OPEN_PROTOCOL_BY_HANDLE_PROTOCOL);
+  if (EFI_ERROR(status)) {
+    return status;
+  }
+  EFI_DEVICE_PATH_PROTOCOL *path;
+  status = gBS->OpenProtocol(
+      loaded_image->DeviceHandle, &gEfiDevicePathProtocolGuid, (VOID **)&path,
+      image_handle, NULL, EFI_OPEN_PROTOCOL_BY_HANDLE_PROTOCOL);
+  if (EFI_ERROR(status)) {
+    return status;
+  }
+  for (; path->Type != END_DEVICE_PATH_TYPE;
+       path = (EFI_DEVICE_PATH_PROTOCOL *)((UINT8 *)path +
+                                           (path->Length[0] |
+                                            path->Length[1] << 8))) {
+    HARDDRIVE_DEVICE_PATH *hd = (HARDDRIVE_DEVICE_PATH *)path;
+    if (path->Type == MEDIA_DEVICE_PATH && path->SubType == MEDIA_HARDDRIVE_DP &&
+        hd->SignatureType == SIGNATURE_TYPE_GUID) {
+      CopyMem(guid, hd->Signature, 16);
+      return EFI_SUCCESS;
+    }
+  }
+  return EFI_NOT_FOUND;
 }
 
 EFI_STATUS OpenFile(EFI_FILE_PROTOCOL *root, CHAR16 *path,
@@ -105,6 +135,12 @@ EFI_STATUS EFIAPI UefiMain(EFI_HANDLE image_handle,
                                           EFI_FILE_MODE_READ, 0));
   if (live) {
     live_file->Close(live_file);
+  }
+
+  UINT8 boot_partition_guid[16] = {0};
+  status = FindBootPartitionGuid(image_handle, boot_partition_guid);
+  if (EFI_ERROR(status)) {
+    Print(L"boot partition GUID unavailable: %r\n", status);
   }
 
   EFI_GRAPHICS_OUTPUT_PROTOCOL *gop;
@@ -309,6 +345,7 @@ EFI_STATUS EFIAPI UefiMain(EFI_HANDLE image_handle,
                                  {loader_file_base, loader_file_size},
                                  {sdk_file_base, sdk_file_size},
                                  live};
+  CopyMem(boot_info->boot_partition_guid, boot_partition_guid, 16);
 
   __asm__ volatile("cli\n"
                    "mov %[cr3], %%cr3\n"

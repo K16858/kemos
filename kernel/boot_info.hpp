@@ -25,4 +25,5 @@ struct BootInfo {
   struct BootFile loader_file;
   struct BootFile sdk_file;
   uint64_t live;  // 1 when booted from live media (\kemos-live exists)
+  uint8_t boot_partition_guid[16];  // GPT unique GUID of the boot volume, zero if unknown
 };
