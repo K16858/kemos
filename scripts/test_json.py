@@ -1556,6 +1556,19 @@ FETCH_BIG = line_body(262144)
 FETCH_SMALL = b"hello fetch \"q\" \xc3\xa9\n"
 
 
+FETCH_REDIRECTS = {
+    "/r301": (301, "/small"),
+    "/r302": (302, "http://HOST/small"),
+    "/r303": (303, "//HOST/small"),
+    "/r307": (307, "/small"),
+    "/r308": (308, "/small"),
+    "/dir/rel": (302, "small"),
+    "/loop": (302, "/loop"),
+    "/to404": (302, "/missing"),
+    "/badloc": (302, "ftp://x/y"),
+}
+
+
 class FetchHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/small":
@@ -1572,6 +1585,20 @@ class FetchHandler(BaseHTTPRequestHandler):
                 piece = FETCH_SMALL[i:i + 5]
                 self.wfile.write(b"%x\r\n%s\r\n" % (len(piece), piece))
             self.wfile.write(b"0\r\n\r\n")
+        elif self.path in FETCH_REDIRECTS:
+            status, location = FETCH_REDIRECTS[self.path]
+            self.redirect(status, location.replace(
+                "HOST", self.headers["Host"]))
+        elif self.path == "/nolocation":
+            self.reply(302, b"")
+        elif self.path == "/dir/small":
+            self.reply(200, FETCH_SMALL)
+        elif self.path.startswith("/chain/"):
+            hops = int(self.path[7:])
+            if hops == 0:
+                self.reply(200, FETCH_SMALL)
+            else:
+                self.redirect(302, "/chain/%d" % (hops - 1))
         elif self.path == "/truncated":
             self.send_response(200)
             self.send_header("Content-Length", str(len(FETCH_BIG)))
@@ -1580,6 +1607,13 @@ class FetchHandler(BaseHTTPRequestHandler):
             self.close_connection = True
         else:
             self.reply(404, b"nope")
+
+    def redirect(self, status, location):
+        self.send_response(status)
+        self.send_header("location", location)
+        self.send_header("Content-Length", "8")
+        self.end_headers()
+        self.wfile.write(b"moved...")
 
     def reply(self, status, body):
         self.send_response(status)
@@ -1596,10 +1630,11 @@ def fetch_checks(k, report):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base = "http://10.0.2.2:%d" % server.server_address[1]
 
-    def fetch(route, path, want_ok=True, size=None, error=None):
+    def fetch(route, path, want_ok=True, size=None, error=None, redirects=0):
         def fn():
             doc = k.call("fetch %s%s %s" % (base, route, path))
-            check_doc(doc, want_ok, {"path": path, "bytes": size, "status": 200}
+            check_doc(doc, want_ok, {"path": path, "bytes": size, "status": 200,
+                                     "redirects": redirects}
                       if want_ok else None)
             if error is not None:
                 assert error in doc["error"], doc
@@ -1627,6 +1662,22 @@ def fetch_checks(k, report):
     report.run("fetch big size", lambda: check_doc(
         k.call("stat /ft_big.txt"), True, {"size": len(FETCH_BIG)}))
     report.run("fetch replaces file", fetch("/small", "/ft_big.txt", size=len(FETCH_SMALL)))
+    for route, hops in (("/r301", 1), ("/r302", 1), ("/r303", 1), ("/r307", 1),
+                        ("/r308", 1), ("/dir/rel", 1), ("/chain/5", 5)):
+        report.run("fetch redirect " + route, fetch(
+            route, "/ft_redir.txt", size=len(FETCH_SMALL), redirects=hops))
+        report.run("fetch redirect content", lambda: content(
+            "/ft_redir.txt", FETCH_SMALL.decode()))
+    for route, error in (("/chain/6", "too many redirects"),
+                         ("/loop", "too many redirects"),
+                         ("/nolocation", "Location"),
+                         ("/badloc", "bad redirect"),
+                         ("/to404", "HTTP status 404")):
+        report.run("fetch " + route, fetch(
+            route, "/ft_redir_bad.txt", False, error=error))
+    report.run("fetch redirect failures leave no file",
+               lambda: absent("/ft_redir_bad.txt"))
+    check_doc(k.call("rm /ft_redir.txt"), True)
     report.run("fetch 404", fetch("/missing", "/ft_404.txt", False, error="HTTP status 404"))
     report.run("fetch 404 leaves no file", lambda: absent("/ft_404.txt"))
     report.run("fetch truncated", fetch("/truncated", "/ft_cut.txt", False))

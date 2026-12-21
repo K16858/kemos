@@ -464,6 +464,93 @@ Status CmdHttp(const char* args, Output& out) {
   return Ok();
 }
 
+constexpr int kFetchMaxRedirects = 5;
+
+bool IsRedirect(int status) {
+  return status == 301 || status == 302 || status == 303 || status == 307 ||
+         status == 308;
+}
+
+// Copies the value of the Location header into out. False if there is none or
+// it does not fit.
+bool LocationHeader(const char* headers, char* out, size_t cap) {
+  constexpr char kName[] = "location:";
+  for (const char* line = headers; *line != '\0';) {
+    const char* end = strchr(line, '\n');
+    const size_t len = end != nullptr ? static_cast<size_t>(end - line)
+                                      : strlen(line);
+    bool match = len >= sizeof(kName) - 1;
+    for (size_t i = 0; match && i < sizeof(kName) - 1; ++i) {
+      const char c = line[i] >= 'A' && line[i] <= 'Z' ? line[i] + 32 : line[i];
+      match = c == kName[i];
+    }
+    if (match) {
+      const char* value = line + sizeof(kName) - 1;
+      const char* stop = line + len;
+      while (value < stop && *value == ' ') {
+        ++value;
+      }
+      while (stop > value && (stop[-1] == ' ' || stop[-1] == '\r')) {
+        --stop;
+      }
+      const size_t n = static_cast<size_t>(stop - value);
+      if (n == 0 || n >= cap) {
+        return false;
+      }
+      memcpy(out, value, n);
+      out[n] = '\0';
+      return true;
+    }
+    line = end != nullptr ? end + 1 : line + len;
+  }
+  return false;
+}
+
+// Builds the absolute URL that the Location value `loc` of a response to
+// `cur` points to. False if it does not fit in cap or has another scheme.
+bool RedirectUrl(const Url& cur, const char* loc, char* out, size_t cap) {
+  if (strncmp(loc, "http://", 7) == 0 || strncmp(loc, "https://", 8) == 0) {
+    if (strlen(loc) >= cap) {
+      return false;
+    }
+    strcpy(out, loc);
+    return true;
+  }
+  const char* scheme = cur.tls ? "https" : "http";
+  if (loc[0] == '/' && loc[1] == '/') {
+    if (strlen(scheme) + 1 + strlen(loc) >= cap) {
+      return false;
+    }
+    snprintk(out, cap, "%s:%s", scheme, loc);
+    return true;
+  }
+  const char* colon = loc;
+  while (*colon != '\0' && *colon != ':' && *colon != '/') {
+    ++colon;
+  }
+  if (*colon == ':') {
+    return false;
+  }
+  size_t dir_len = 0;
+  if (loc[0] != '/') {
+    const char* query = strchr(cur.path, '?');
+    dir_len = query != nullptr ? static_cast<size_t>(query - cur.path)
+                               : strlen(cur.path);
+    while (dir_len > 0 && cur.path[dir_len - 1] != '/') {
+      --dir_len;
+    }
+  }
+  if (strlen(scheme) + 3 + strlen(cur.host) + 7 + dir_len + strlen(loc) >= cap) {
+    return false;
+  }
+  snprintk(out, cap, "%s://%s:%u", scheme, cur.host,
+           static_cast<unsigned>(cur.port));
+  const size_t n = strlen(out);
+  memcpy(out + n, cur.path, dir_len);
+  strcpy(out + n + dir_len, loc);
+  return true;
+}
+
 struct FetchSink {
   const HttpResponse* resp;
   const char* path;
@@ -525,20 +612,47 @@ Status CmdFetch(const char* args, Output& out) {
   if (n == 0 || *p != '\0' || !ParseUrl(url_text, url)) {
     return UsageError();
   }
-  uint8_t ip[4];
-  if (const char* err = ResolveHost(url.host, ip)) {
-    return Failure(err);
-  }
   char headers[1024];
   HttpResponse resp = {};
-  resp.headers = headers;
-  resp.headers_cap = sizeof(headers);
   FetchSink sink = {&resp, path};
-  resp.on_body = FetchWrite;
-  resp.on_body_ctx = &sink;
-  const auto request = url.tls ? HttpRequestTls : HttpRequestTcp;
-  const char* err = request(ip, "GET", url.host, url.port, url.path, "",
-                            nullptr, 0, kHttpRecvTimeoutMs, resp);
+  const char* err = nullptr;
+  int redirects = 0;
+  for (;; ++redirects) {
+    uint8_t ip[4];
+    err = ResolveHost(url.host, ip);
+    if (err != nullptr) {
+      break;
+    }
+    resp = {};
+    headers[0] = '\0';
+    resp.headers = headers;
+    resp.headers_cap = sizeof(headers);
+    resp.on_body = FetchWrite;
+    resp.on_body_ctx = &sink;
+    const auto request = url.tls ? HttpRequestTls : HttpRequestTcp;
+    err = request(ip, "GET", url.host, url.port, url.path, "", nullptr, 0,
+                  kHttpRecvTimeoutMs, resp);
+    if (err != nullptr || !IsRedirect(resp.status)) {
+      break;
+    }
+    char location[256];
+    char next[256];
+    if (redirects == kFetchMaxRedirects) {
+      err = "too many redirects";
+    } else if (!LocationHeader(headers, location, sizeof(location))) {
+      err = "redirect without a usable Location";
+    } else if (!RedirectUrl(url, location, next, sizeof(next))) {
+      err = "bad redirect Location";
+    } else {
+      strcpy(url_text, next);
+      if (!ParseUrl(url_text, url)) {
+        err = "bad redirect Location";
+      }
+    }
+    if (err != nullptr) {
+      break;
+    }
+  }
   if (err == nullptr && resp.status != 200) {
     snprintk(message, sizeof(message), "HTTP status %d", resp.status);
     err = message;
@@ -561,6 +675,7 @@ Status CmdFetch(const char* args, Output& out) {
   out.Str("path", path);
   out.Uint("bytes", sink.bytes);
   out.Uint("status", static_cast<uint64_t>(resp.status));
+  out.Uint("redirects", static_cast<uint64_t>(redirects));
   return Ok();
 }
 
@@ -691,7 +806,7 @@ const Command kCommands[] = {
      "tcptest <a.b.c.d> <port> <text>", CmdTcptest},
     {"http", "GET a http:// or https:// URL and print status, headers and body start",
      "http http[s]://host[:port]/path", CmdHttp},
-    {"fetch", "download a http:// or https:// URL into a file",
+    {"fetch", "download a http:// or https:// URL into a file (follows up to 5 redirects)",
      "fetch http[s]://host[:port]/path <file>", CmdFetch},
     {"arping", "resolve an IPv4 address with ARP", "arping <a.b.c.d>",
      CmdArping},
