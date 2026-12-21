@@ -474,6 +474,22 @@ Status RunPipeline(Pipeline& pl, Output& out) {
   return RunStages(pl, builtin_first, nullptr, true, out);
 }
 
+int SpawnProgram(int argc, const char* const* argv, bool background,
+                 const ProcessStdio& stdio, bool console, const char** error) {
+  Resolved r;
+  r.program = nullptr;
+  r.argc = argc;
+  for (int i = 0; i < argc; ++i) {
+    r.argv[i] = argv[i];
+  }
+  const Status status = Resolve(&r);
+  if (status.code != StatusCode::kOk) {
+    *error = status.message;
+    return -ENOENT;
+  }
+  return Spawn(r, background, nullptr, stdio, nullptr, console, error);
+}
+
 Status RunProgram(char* args, const PciDevice* grant, bool console, Output& out) {
   Pipeline pl;
   pl.count = 1;

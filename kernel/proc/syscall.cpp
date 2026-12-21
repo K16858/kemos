@@ -25,6 +25,7 @@
 #include "proc/process.hpp"
 #include "proc/syscall_numbers.h"
 #include "proc/udrv.hpp"
+#include "shell/pipeline.hpp"
 #include "shell/printk.hpp"
 #include "shell/shell.hpp"
 
@@ -442,14 +443,9 @@ int64_t SysPipe(Process* proc, uint64_t fds_addr) {
   return 0;
 }
 
-int64_t SysSpawn(Process* proc, uint64_t path_addr, uint64_t argv_addr) {
-  char path[kVfsPathMax];
-  char strings[kArgBytesMax];
-  const char* argv[kMaxArgs];
-  const int64_t path_len = CopyString(proc, path_addr, path, sizeof(path));
-  if (path_len < 0) {
-    return path_len;
-  }
+// ユーザのargvを読む。argv[i]はstringsの中を指す。引数の数かエラーを返す
+int64_t CopyArgv(Process* proc, uint64_t argv_addr, char* strings,
+                 const char** argv) {
   int argc = 0;
   size_t used = 0;
   for (;; ++argc) {
@@ -462,24 +458,90 @@ int64_t SysSpawn(Process* proc, uint64_t path_addr, uint64_t argv_addr) {
       return -EFAULT;
     }
     if (arg_addr == 0) {
-      break;
+      return argc;
     }
     const int64_t n = CopyString(proc, arg_addr, strings + used,
-                                 sizeof(strings) - used);
+                                 kArgBytesMax - used);
     if (n < 0) {
       return n;
     }
     argv[argc] = strings + used;
     used += n + 1;
   }
-  const char* error;
-  return ProcessSpawnFile(path, argc, argv, false, proc, nullptr, &error);
 }
 
-int64_t SysWait(uint64_t pid) {
+int64_t SysSpawn(Process* proc, uint64_t path_addr, uint64_t argv_addr) {
+  char path[kVfsPathMax];
+  char strings[kArgBytesMax];
+  const char* argv[kMaxArgs];
+  const int64_t path_len = CopyString(proc, path_addr, path, sizeof(path));
+  if (path_len < 0) {
+    return path_len;
+  }
+  const int64_t argc = CopyArgv(proc, argv_addr, strings, argv);
+  if (argc < 0) {
+    return argc;
+  }
+  const char* error;
+  return ProcessSpawnFile(path, static_cast<int>(argc), argv, false, proc,
+                          nullptr, &error);
+}
+
+// fdが無い(-1)ならコンソール。有効なら*entryへ写す
+bool StdioEntry(const Process* proc, int64_t fd, FdKind end, FdEntry* entry) {
+  if (fd == -1) {
+    *entry = {};
+    return true;
+  }
+  if (fd < kFirstFileFd || fd >= kMaxFds ||
+      (proc->fds[fd].kind != FdKind::kFile && proc->fds[fd].kind != end)) {
+    return false;
+  }
+  *entry = proc->fds[fd];
+  return true;
+}
+
+int64_t SysSpawnx(Process* proc, uint64_t argv_addr, int64_t in_fd,
+                  int64_t out_fd, uint64_t flags) {
+  char strings[kArgBytesMax];
+  const char* argv[kMaxArgs];
+  const int64_t argc = CopyArgv(proc, argv_addr, strings, argv);
+  if (argc <= 0) {
+    return argc < 0 ? argc : -EINVAL;
+  }
+  ProcessStdio stdio;
+  if (!StdioEntry(proc, in_fd, FdKind::kPipeRead, &stdio.in) ||
+      !StdioEntry(proc, out_fd, FdKind::kPipeWrite, &stdio.out)) {
+    return -EBADF;
+  }
+  const char* error;
+  const int pid =
+      SpawnProgram(static_cast<int>(argc), argv,
+                   (flags & SPAWN_BACKGROUND) != 0, stdio,
+                   proc->console_shell, &error);
+  if (pid >= 0) {
+    if (in_fd != -1) {
+      proc->fds[in_fd].kind = FdKind::kFree;
+    }
+    if (out_fd != -1) {
+      proc->fds[out_fd].kind = FdKind::kFree;
+    }
+  }
+  return pid;
+}
+
+int64_t SysWait(Process* proc, uint64_t pid, uint64_t faulted_addr) {
   ProcessResult result;
-  return ProcessWait(static_cast<uint32_t>(pid), &result) ? result.exit_code
-                                                          : -ECHILD;
+  if (!ProcessWait(static_cast<uint32_t>(pid), &result)) {
+    return -ECHILD;
+  }
+  int32_t faulted = result.faulted;
+  if (faulted_addr != 0 &&
+      !UserCopy(proc->as, faulted_addr, &faulted,
+                sizeof(faulted), true)) {
+    return -EFAULT;
+  }
+  return result.exit_code;
 }
 
 Mutex g_write_chunk_lock;
@@ -769,7 +831,14 @@ extern "C" void SyscallDispatch(SyscallFrame* frame) {
       result = SysSpawn(proc, frame->rdi, frame->rsi);
       break;
     case SYS_WAIT:
-      result = SysWait(frame->rdi);
+      result = SysWait(proc, frame->rdi, 0);
+      break;
+    case SYS_WAITX:
+      result = SysWait(proc, frame->rdi, frame->rsi);
+      break;
+    case SYS_SPAWNX:
+      result = SysSpawnx(proc, frame->rdi, static_cast<int64_t>(frame->rsi),
+                         static_cast<int64_t>(frame->rdx), frame->r10);
       break;
     case SYS_DNS_RESOLVE:
       result = SysDnsResolve(proc, frame->rdi);

@@ -59,6 +59,7 @@ Process* AllocSlot() {
       p.capture = nullptr;
       p.heartbeat_tick = 0;
       p.config_access = false;
+      p.console_shell = false;
       p.drv = nullptr;
       for (FdEntry& fd : p.fds) {
         fd.kind = FdKind::kFree;
@@ -193,7 +194,9 @@ int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
                  const PciDevice* grant, bool console,
                  const ProcessStdio* stdio) {
   const bool is_agent = strcmp(name, kAgentProgram) == 0;
-  if (is_agent && ProcessCurrent() != nullptr) {
+  const Process* spawner = ProcessCurrent();
+  const bool trusted = spawner == nullptr || spawner->console_shell;
+  if (is_agent && !trusted) {
     *error = "the agent cannot be started by a program";
     return -EACCES;
   }
@@ -234,6 +237,7 @@ int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
   }
   p->detached = detached;
   p->config_access = console && is_agent;
+  p->console_shell = console && trusted && strcmp(name, kShellProgram) == 0;
 
   InterruptGuard guard;
   p->heartbeat_tick = TimerGetTicks();

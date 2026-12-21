@@ -34,6 +34,10 @@ char* read_all(int fd, size_t* len);
 struct UserDirent* read_dir_all(const char* path, size_t* count);
 long spawn(const char* path, const char* const* argv);
 long wait(long pid);
+// argv[0]を名前として起動する(/を含めばパス、無ければ/bin/<名前>か組み込みプログラム)。in_fd/out_fdは子のfd 0/1になり(閉じられる)、-1ならコンソール。pidを返す
+long spawnx(const char* const* argv, int in_fd, int out_fd, unsigned long flags);
+// waitに加えて、例外で死んだなら*faultedを1にする
+long waitx(long pid, int* faulted);
 // IPv4アドレスは a<<24|b<<16|c<<8|d。timeout_msは接続とそのfdの受信待ちの上限
 long dns_resolve(const char* name);
 long tcp_connect(unsigned long ip, unsigned port, unsigned long timeout_ms);

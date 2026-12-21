@@ -1,6 +1,7 @@
 #pragma once
 
 #include "fs/vfs.hpp"
+#include "proc/process.hpp"
 #include "shell/command.hpp"
 
 struct PciDevice;
@@ -36,3 +37,8 @@ Status RunPipeline(Pipeline& pl, Output& out);
 // Runs the single program stage `args` ("[-b] <prog> [args...]", edited in
 // place) as `run` and `drvrun` do.
 Status RunProgram(char* args, const PciDevice* grant, bool console, Output& out);
+
+// Starts the program argv[0] (resolved as in a pipeline stage) with the given
+// stdio. Returns the pid or a negative errno with *error set.
+int SpawnProgram(int argc, const char* const* argv, bool background,
+                 const ProcessStdio& stdio, bool console, const char** error);

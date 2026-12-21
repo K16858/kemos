@@ -34,10 +34,14 @@ enum SyscallNumber {
   SYS_CHDIR = 110,       // chdir(path): 作業ディレクトリを移す。相対パスはこの作業ディレクトリからの相対で解決される。spawnした子へ引き継がれる
   SYS_GETCWD = 111,      // getcwd(buf, cap): 作業ディレクトリをNUL終端でbufへ書き、長さを返す。収まらなければ-ERANGE
   SYS_PIPE = 150,        // pipe(int fds[2]): fds[0]が読み端、fds[1]が書き端のfd(3以降)
+  SYS_SPAWNX = 151,      // spawnx(argv, in_fd, out_fd, flags): argv[0]を名前として(/を含めばパス、無ければ/bin/<名前>か組み込みプログラム)起動し、pidを返す。in_fd/out_fdは自分のfdで、子のfd 0/1になる(自分のfdは閉じられる)。-1ならコンソール。flagsはSPAWN_*
+  SYS_WAITX = 155,       // waitx(pid, faulted): 終了を待って終了コードを返し、例外で死んだなら*faultedを1にする
   SYS_TIME = 61          // time(): UNIX秒
 };
 
 enum { SHELL_LINE_MAX = 4096, SHELL_BUF_MAX = 256 * 1024 };
+
+enum { SPAWN_BACKGROUND = 1 };
 
 enum { SEEK_SET = 0, SEEK_CUR = 1, SEEK_END = 2 };
 

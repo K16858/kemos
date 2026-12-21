@@ -78,6 +78,8 @@ struct Process {
   uint64_t heartbeat_tick;
   // コンソールの run で起動されたエージェントだけがSYS_CONFIG_GETを使える
   bool config_access;
+  // コンソールのシェル。SYS_KCMDを使え、agentを起動できる
+  bool console_shell;
   // 割り当てられたPCIデバイスの状態。無ければnullptr
   UserDriver* drv;
   // ユーザfd(3以降)の実体
@@ -93,9 +95,10 @@ struct Process {
 };
 
 constexpr const char* kAgentProgram = "agent";
+constexpr const char* kShellProgram = "ksh";
 
 // ELFイメージからプロセスを作って開始する。parentがあれば出力先(capture)は親のものを引き継ぐ。成功ならpid、失敗なら負のerrnoと*errorに理由
-// agentはユーザプロセスの文脈からは起動できない(-EACCES)。consoleは人間のコンソールの run からの起動で、agentだけがconfig_accessを得る
+// agentはコンソールのシェル以外のユーザプロセスの文脈からは起動できない(-EACCES)。consoleは人間のコンソールの run からの起動で、agentだけがconfig_accessを、シェルだけがconsole_shellを得る
 int ProcessSpawn(const char* name, const uint8_t* elf, size_t len, int argc,
                  const char* const* argv, bool detached, Process* parent,
                  ProcessCapture* capture, const char** error,

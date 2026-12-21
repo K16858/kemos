@@ -176,6 +176,14 @@ long spawn(const char* path, const char* const* argv) {
 
 long pipe_open(int fds[2]) { return syscall3(SYS_PIPE, (long)fds, 0, 0); }
 
+long spawnx(const char* const* argv, int in_fd, int out_fd, unsigned long flags) {
+  return syscall4(SYS_SPAWNX, (long)argv, in_fd, out_fd, (long)flags);
+}
+
+long waitx(long pid, int* faulted) {
+  return syscall3(SYS_WAITX, pid, (long)faulted, 0);
+}
+
 long wait(long pid) { return syscall3(SYS_WAIT, pid, 0, 0); }
 
 long dns_resolve(const char* name) {
