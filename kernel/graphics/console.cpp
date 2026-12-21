@@ -193,7 +193,10 @@ void Console::DrawCell(int row, int col) {
   RowSource(row, &text, &reverses);
   const bool reverse = reverses[col];
   const char c = text[col];
-  writer_.DrawGlyph(8 * col, 16 * row, c != 0 ? GlyphOf(c) : kBlank,
+  writer_.DrawGlyph(8 * col, 16 * row,
+                    c != 0 ? LookupGlyph(static_cast<unsigned char>(c)).bitmap
+                           : kBlank,
+                    1,
                     reverse ? bg_color_ : fg_color_,
                     reverse ? fg_color_ : bg_color_);
 }

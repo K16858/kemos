@@ -12,12 +12,13 @@ class PixelWriter {
  public:
   explicit PixelWriter(const FrameBufferConfig& config) : config_{config} {}
   virtual void Write(int x, int y, const PixelColor& color) = 0;
-  // glyph は 8x16 の 1bpp ビットマップ。1 が fg、0 が bg
-  virtual void DrawGlyph(int x, int y, const uint8_t* glyph,
+  // glyph は 1 行 cells バイト(8*cells 幅)・16 行の 1bpp ビットマップ。1 が fg、0 が bg
+  virtual void DrawGlyph(int x, int y, const uint8_t* glyph, int cells,
                          const PixelColor& fg, const PixelColor& bg) {
     for (int dy = 0; dy < 16; ++dy) {
-      for (int dx = 0; dx < 8; ++dx) {
-        Write(x + dx, y + dy, ((glyph[dy] << dx) & 0x80u) ? fg : bg);
+      for (int dx = 0; dx < 8 * cells; ++dx) {
+        Write(x + dx, y + dy,
+              ((glyph[dy * cells + dx / 8] << (dx % 8)) & 0x80u) ? fg : bg);
       }
     }
   }
@@ -40,13 +41,13 @@ class PackedPixelWriter : public PixelWriter {
     *reinterpret_cast<uint32_t*>(PixelAt(x, y)) = Pack(color);
   }
 
-  void DrawGlyph(int x, int y, const uint8_t* glyph, const PixelColor& fg,
-                 const PixelColor& bg) override {
+  void DrawGlyph(int x, int y, const uint8_t* glyph, int cells,
+                 const PixelColor& fg, const PixelColor& bg) override {
     const uint32_t colors[2] = {Pack(bg), Pack(fg)};
     for (int dy = 0; dy < 16; ++dy) {
       uint32_t* row = reinterpret_cast<uint32_t*>(PixelAt(x, y + dy));
-      for (int dx = 0; dx < 8; ++dx) {
-        row[dx] = colors[(glyph[dy] >> (7 - dx)) & 1];
+      for (int dx = 0; dx < 8 * cells; ++dx) {
+        row[dx] = colors[(glyph[dy * cells + dx / 8] >> (7 - dx % 8)) & 1];
       }
     }
   }

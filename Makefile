@@ -132,6 +132,8 @@ $(BEARSSL_LIB): $(BEARSSL_OBJS)
 	@rm -f $@
 	@llvm-ar rcs $@ $^
 
+$(GRAPHICS_DIR)/font/unifont.o: $(GRAPHICS_DIR)/font/unifont.bin
+
 $(KERNEL_DIR)/%.o: $(KERNEL_DIR)/%.asm Makefile
 	@nasm -f elf64 -I $(USER_BUILD)/ -o $@ $<
 
