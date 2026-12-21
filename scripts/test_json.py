@@ -302,6 +302,7 @@ CASES = [
     ("upgrade nope", False),
     ("setup now", False),
     ("run shellrun upgrade sda", True, {"output": "\"code\":\"refused\""}),
+    ("run shellrun sh /x", True, {"output": "\"code\":\"refused\""}),
     ("run shellrun setup", True, {"output": "\"code\":\"refused\""}),
     ("bogus", False),
 ]
@@ -1090,6 +1091,27 @@ def svc_persistence(report):
                           {"state": "committed"})
             return str(keep)
     report.run("svc state survives reboot", fn)
+
+
+def script_files(directory):
+    """Boot image files: /etc/profile and the scripts the sh test runs."""
+    texts = {
+        "etc/profile": "# boot profile\n\necho profile-ran > /profile_ran.txt\n",
+        "sh_ok.txt": "# a comment\r\n\necho one > /sh_out.txt\r\n"
+                     "  # indented comment\necho two >> /sh_out.txt\n"
+                     "wc < /sh_out.txt > /sh_wc.txt",
+        "sh_bad.txt": "echo before > /sh_bad_out.txt\ncat /nosuch\n"
+                      "echo after >> /sh_bad_out.txt\n",
+        "sh_nest.txt": "sh /sh_ok.txt\n",
+        "sh_unknown.txt": "nosuchcmd\n",
+    }
+    files = []
+    for name, text in texts.items():
+        path = os.path.join(directory, name.replace("/", "_"))
+        with open(path, "w", newline="") as f:
+            f.write(text)
+        files.append((name, path))
+    return files
 
 
 def make_disk(path, config, files=()):
@@ -2055,6 +2077,40 @@ def util_checks(k, report, machine):
         return "du: directory totals in KiB"
     report.run("du", du)
 
+    def script():
+        ok("sh /sh_ok.txt", {"lines": 3})
+        ok("cat /sh_out.txt", {"content": "one\ntwo\n"})
+        ok("cat /sh_wc.txt", {"content": "2 8\n"})
+        doc = k.call("sh /sh_bad.txt")
+        check_doc(doc, False)
+        assert "line 2: not found" in doc["error"], doc
+        ok("cat /sh_bad_out.txt", {"content": "before\n"})
+        doc = k.call("sh /sh_nest.txt")
+        check_doc(doc, False)
+        assert "line 1:" in doc["error"] and "another script" in doc["error"], doc
+        doc = k.call("sh /sh_unknown.txt")
+        check_doc(doc, False)
+        assert "line 1: no such program" in doc["error"], doc
+        for cmd in ("sh", "sh a b"):
+            doc = k.call(cmd)
+            check_doc(doc, False)
+            assert doc["code"] == "usage", doc
+        doc = k.call("sh /nosuch.sh")
+        check_doc(doc, False)
+        assert doc["code"] == "not_found", doc
+        for path in ("sh_ok.txt", "sh_bad.txt", "sh_nest.txt", "sh_unknown.txt",
+                     "sh_out.txt", "sh_wc.txt", "sh_bad_out.txt"):
+            ok("rm /" + path)
+        return "sh: comments, stop at the failing line, no nesting"
+    report.run("sh", script)
+
+    def profile():
+        ok("cat /profile_ran.txt", {"content": "profile-ran\n"})
+        assert "cannot open" in out("writefile /etc/profile x", 1)
+        ok("write /etc/profile echo changed")
+        return "/etc/profile ran at boot and is protected from programs"
+    report.run("profile", profile)
+
 
 def pipe_checks(k, report, machine):
     if machine != "q35-fs":
@@ -2719,6 +2775,7 @@ def main():
         with open(big, "w") as f:
             f.writelines("line %d\n" % i for i in range(1, EDIT_BIG_LINES + 1))
         mocks.files.append(("edit_big.txt", big))
+        mocks.files += script_files(tmp.name)
         make_disk(image, agent_conf("claude", mocks.port("claude")), mocks.files)
         disk_image = image
     try:

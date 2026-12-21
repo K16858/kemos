@@ -168,6 +168,18 @@ Status CmdHistory(const char* args, Output& out) {
   return Ok();
 }
 
+Status CmdSh(const char* args, Output& out) {
+  if (args[0] == '\0' || strchr(args, ' ') != nullptr) {
+    return UsageError();
+  }
+  size_t lines;
+  const Status status = ShellRunScript(args, &lines);
+  if (status.code == StatusCode::kOk) {
+    out.Uint("lines", lines);
+  }
+  return status;
+}
+
 const Command kCommands[] = {
     {"help", "list commands or show one command's usage", "help [command]",
      CmdHelp},
@@ -177,6 +189,8 @@ const Command kCommands[] = {
      CmdMode},
     {"clear", "clear the screen", "clear", CmdClear},
     {"echo", "print arguments", "echo [text]", CmdEcho},
+    {"sh", "run the commands of a script file (# comments; stops at the first failing line)",
+     "sh FILE", CmdSh},
     {"history", "list the commands typed at the console", "history",
      CmdHistory},
     {"uptime", "show time since boot", "uptime", CmdUptime},

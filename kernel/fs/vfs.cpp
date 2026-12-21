@@ -157,7 +157,7 @@ bool StartsWithDirNoCase(const char* path, const char* dir) {
 bool IsSystemPath(const char* rel) {
   return StartsWithDirNoCase(rel, "/bin") || StartsWithDirNoCase(rel, "/lib") ||
          StartsWithDirNoCase(rel, "/efi") ||
-         EqualNoCase(rel, "/kernel.elf") || EqualNoCase(rel, "/sdk.tar");
+         EqualNoCase(rel, "/etc/profile") || EqualNoCase(rel, "/kernel.elf") || EqualNoCase(rel, "/sdk.tar");
 }
 
 FsError ResolveForWrite(const char* path, Resolved* r) {

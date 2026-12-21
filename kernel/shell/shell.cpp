@@ -1,6 +1,7 @@
 #include "shell/shell.hpp"
 
 #include <cstddef>
+#include <cstring>
 
 #include "cpu/interrupt_guard.hpp"
 #include "drivers/serial.hpp"
@@ -142,62 +143,97 @@ constexpr int kModeNone = -1;
 
 int g_mode_request = kModeNone;
 
-void Report(const Status& status, const char* usage, Output& out) {
+char g_last_error[128];
+
+void Fail(Output& out, const char* message, ErrorKind kind) {
+  Append(g_last_error, sizeof(g_last_error), 0, message);
+  out.Error(message, kind);
+}
+
+bool Report(const Status& status, const char* usage, Output& out) {
   char message[96];
   switch (status.code) {
     case StatusCode::kOk:
       out.Finish();
-      break;
+      return true;
     case StatusCode::kUsage: {
       size_t len = Append(message, sizeof(message), 0, "usage: ");
       Append(message, sizeof(message), len, usage);
-      out.Error(message, ErrorKind::kUsage);
-      break;
+      Fail(out, message, ErrorKind::kUsage);
+      return false;
     }
     case StatusCode::kError:
-      out.Error(status.message, status.kind);
-      break;
+      Fail(out, status.message, status.kind);
+      return false;
   }
+  return false;
 }
 
-void Dispatch(const char* cmd, const char* args, Output& out) {
+bool Dispatch(const char* cmd, const char* args, Output& out) {
   const Command* command = ShellFindCommand(cmd);
   if (command == nullptr) {
     char message[96];
     size_t len = Append(message, sizeof(message), 0, "unknown: ");
     Append(message, sizeof(message), len, cmd);
-    out.Error(message, ErrorKind::kNotFound);
-    return;
+    Fail(out, message, ErrorKind::kNotFound);
+    return false;
   }
-  Report(command->handler(args, out), command->usage, out);
+  return Report(command->handler(args, out), command->usage, out);
 }
 
-void Execute(char* line, bool machine, int64_t id) {
-  const bool json = ExtractJsonFlag(line);
-  Output out = machine ? Output::Machine(id) : Output(json);
+// Runs one command line (without --json); returns whether it succeeded.
+bool RunLine(char* line, bool machine, Output& out) {
   Pipeline pipeline;
   if (const char* error = PipelineParse(line, &pipeline)) {
-    out.Error(error, ErrorKind::kUsage);
-    return;
+    Fail(out, error, ErrorKind::kUsage);
+    return false;
   }
   if (!pipeline.plain()) {
-    Report(RunPipeline(pipeline, out), nullptr, out);
-    return;
+    return Report(RunPipeline(pipeline, out), nullptr, out);
   }
 
   char cmd[32];
   const char* args = SplitLine(pipeline.stages[0].text, cmd, sizeof(cmd));
   if (cmd[0] == '\0') {
     if (machine) {
-      out.Error("empty command", ErrorKind::kUsage);
+      Fail(out, "empty command", ErrorKind::kUsage);
     }
-    return;
+    return !machine;
   }
   if (ShellFindCommand(cmd) == nullptr) {
-    Report(RunProgram(pipeline.stages[0].text, nullptr, true, out), nullptr, out);
-    return;
+    return Report(RunProgram(pipeline.stages[0].text, nullptr, true, out),
+                  nullptr, out);
   }
-  Dispatch(cmd, args, out);
+  return Dispatch(cmd, args, out);
+}
+
+void Execute(char* line, bool machine, int64_t id) {
+  const bool json = ExtractJsonFlag(line);
+  Output out = machine ? Output::Machine(id) : Output(json);
+  RunLine(line, machine, out);
+}
+
+constexpr uint32_t kScriptMax = 64 * 1024;
+char g_script[kScriptMax];
+char g_script_error[160];
+bool g_script_busy;
+
+char* TrimLine(char* line) {
+  while (*line == ' ' || *line == '\t') {
+    ++line;
+  }
+  size_t n = strlen(line);
+  while (n > 0 && (line[n - 1] == ' ' || line[n - 1] == '\t' ||
+                   line[n - 1] == '\r')) {
+    line[--n] = '\0';
+  }
+  return line;
+}
+
+Status ScriptFailure(size_t number, const char* message, ErrorKind kind) {
+  snprintk(g_script_error, sizeof(g_script_error), "line %lu: %s",
+           static_cast<unsigned long>(number), message);
+  return Failure(g_script_error, kind);
 }
 
 // "<id> <command line>" を解釈して実行し、応答フレームを1つ返す
@@ -262,7 +298,31 @@ bool InputPending(bool machine_requests) {
 
 char g_line[kLineMax];
 
+constexpr char kProfilePath[] = "/etc/profile";
+
+void RunProfile() {
+  VfsStatInfo info;
+  const FsError e = VfsStat(kProfilePath, &info);
+  if (e == FsError::kNotFound) {
+    return;
+  }
+  if (e != FsError::kOk) {
+    printk("boot: profile: %s\n", FsErrorMessage(e));
+    return;
+  }
+  printk("boot: profile %s\n", kProfilePath);
+  size_t lines;
+  const Status status = ShellRunScript(kProfilePath, &lines);
+  if (status.code == StatusCode::kOk) {
+    printk("boot: profile done, %lu commands\n", static_cast<unsigned long>(lines));
+  } else {
+    printk("boot: profile failed, %s\n", status.message);
+  }
+  PrintPrompt();
+}
+
 void ShellMain(void* /*arg*/) {
+  RunProfile();
   for (;;) {
     KeyboardPoll();
     PollSerial();
@@ -387,6 +447,51 @@ bool ShellRunCaptured(char* line, char* buf, size_t cap, size_t* len) {
   }
   *len = out.captured();
   return !out.overflowed();
+}
+
+Status ShellRunScript(const char* path, size_t* lines) {
+  if (g_script_busy) {
+    return Failure("a script cannot start another script", ErrorKind::kBusy);
+  }
+  uint32_t size;
+  const FsError e = VfsReadFile(path, g_script, kScriptMax - 1, &size);
+  if (e != FsError::kOk) {
+    return Failure(FsErrorMessage(e), e == FsError::kNotFound
+                                          ? ErrorKind::kNotFound
+                                          : ErrorKind::kFailed);
+  }
+  g_script[size] = '\0';
+  g_script_busy = true;
+  *lines = 0;
+  Status result = Ok();
+  size_t number = 0;
+  for (char* p = g_script; *p != '\0' && result.code == StatusCode::kOk;) {
+    char* end = strchr(p, '\n');
+    char* next = end != nullptr ? end + 1 : p + strlen(p);
+    if (end != nullptr) {
+      *end = '\0';
+    }
+    ++number;
+    char* line = TrimLine(p);
+    p = next;
+    if (*line == '\0' || *line == '#') {
+      continue;
+    }
+    if (strlen(line) >= kLineMax) {
+      result = ScriptFailure(number, "line too long", ErrorKind::kUsage);
+      break;
+    }
+    ExtractJsonFlag(line);
+    Output out(false);
+    g_last_error[0] = '\0';
+    if (RunLine(line, true, out)) {
+      ++*lines;
+    } else {
+      result = ScriptFailure(number, g_last_error, ErrorKind::kFailed);
+    }
+  }
+  g_script_busy = false;
+  return result;
 }
 
 void ShellRequestMode(bool machine) {

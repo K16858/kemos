@@ -43,6 +43,9 @@ const char* ProgramOriginRefusal(const char* cmd, const char* args) {
       StrEq(cmd, "setup")) {
     return "install, upgrade and setup must be run from the console";
   }
+  if (StrEq(cmd, "sh")) {
+    return "scripts bypass these refusals; run sh from the console";
+  }
   if (StrEq(cmd, "svc")) {
     if (WordIs(args, 0, "add")) {
       return "svc add bypasses the trial; run it from the console";
