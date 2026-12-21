@@ -29,6 +29,8 @@ PROGRAM tail
 PROGRAM fsloop
 PROGRAM errtest
 PROGRAM nicdrv
+PROGRAM e1000d
+PROGRAM rtl8168d
 PROGRAM httpget
 PROGRAM svcdemo
 PROGRAM libctest

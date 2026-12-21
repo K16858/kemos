@@ -21,6 +21,8 @@ DECLARE_PROGRAM(tail);
 DECLARE_PROGRAM(fsloop);
 DECLARE_PROGRAM(errtest);
 DECLARE_PROGRAM(nicdrv);
+DECLARE_PROGRAM(e1000d);
+DECLARE_PROGRAM(rtl8168d);
 DECLARE_PROGRAM(httpget);
 DECLARE_PROGRAM(svcdemo);
 DECLARE_PROGRAM(shellrun);
@@ -53,6 +55,8 @@ const Program kPrograms[] = {
     PROGRAM_ENTRY(fsloop),
     PROGRAM_ENTRY(errtest),
     PROGRAM_ENTRY(nicdrv),
+    PROGRAM_ENTRY(e1000d),
+    PROGRAM_ENTRY(rtl8168d),
     PROGRAM_ENTRY(httpget),
     PROGRAM_ENTRY(svcdemo),
     PROGRAM_ENTRY(libctest),
