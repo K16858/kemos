@@ -9,6 +9,7 @@
 #include "lib/config.hpp"
 #include "shell/printk.hpp"
 #include "shell/shell.hpp"
+#include "task/task.hpp"
 
 namespace {
 
@@ -26,6 +27,11 @@ bool extended = false;
 bool num_lock = true;
 
 const KeyLayout* g_layout = nullptr;
+
+// Keeps the bytes of one key together for readers that poll concurrently.
+Mutex g_key_lock;
+
+void EmitUsage(uint8_t usage, bool shift, bool ctrl);
 
 void Emit(char c) {
   if (g_key_listener != nullptr) {
@@ -101,7 +107,7 @@ void ProcessScancode(uint8_t keycode) {
   if (release) {
     return;
   }
-  KeyboardEmitUsage(was_extended ? Ps2ExtendedToUsage(code)
+  EmitUsage(was_extended ? Ps2ExtendedToUsage(code)
                                  : Ps2ScancodeToUsage(code),
                     shift_pressed, ctrl_pressed);
   ShellWake();
@@ -136,7 +142,9 @@ bool KeyboardSetLayout(const char* name) {
   return true;
 }
 
-void KeyboardEmitUsage(uint8_t usage, bool shift, bool ctrl) {
+namespace {
+
+void EmitUsage(uint8_t usage, bool shift, bool ctrl) {
   if (usage == kUsageNumLock) {
     num_lock = !num_lock;
     return;
@@ -165,6 +173,13 @@ void KeyboardEmitUsage(uint8_t usage, bool shift, bool ctrl) {
   }
 }
 
+}  // namespace
+
+void KeyboardEmitUsage(uint8_t usage, bool shift, bool ctrl) {
+  MutexLock lock(g_key_lock);
+  EmitUsage(usage, shift, ctrl);
+}
+
 void KeyboardApplyConfig() {
   char name[16];
   const ConfigStatus status = ConfigGet("keyboard_layout", name, sizeof(name));
@@ -185,6 +200,7 @@ void SetKeyListener(void (*listener)(char c)) {
 }
 
 void KeyboardPoll() {
+  MutexLock lock(g_key_lock);
   uint8_t keycode;
   while (KeyboardQueuePop(&keycode)) {
     ProcessScancode(keycode);
