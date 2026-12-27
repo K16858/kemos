@@ -7,11 +7,15 @@
 
 class Console {
     public:
-        static const int kRows = 25;
-        static const int kColumns = 80;
         static const int kHistoryLines = 1000;
 
-        Console(PixelWriter& writer, const PixelColor& fg_color, const PixelColor& bg_color);
+        Console(PixelWriter& writer, const PixelColor& fg_color,
+                const PixelColor& bg_color, int columns, int rows);
+        ~Console();
+        // false ならバッファを確保できておらず、使えない
+        bool Allocated() const { return cells_ != nullptr; }
+        int Columns() const { return columns_; }
+        int Rows() const { return rows_; }
         void PutString(const char* s);
         void PutString(const char* s, size_t n);
         void Clear();
@@ -42,7 +46,10 @@ class Console {
         void SnapToBottom();
         void PushHistory();
         void RowSource(int row, const char32_t** text, const bool** reverse) const;
+        void ScrollUp();
         void PutCodePoint(char32_t cp);
+        char32_t* Line(int row) const { return cells_ + row * columns_; }
+        bool* ReverseLine(int row) const { return reverse_cells_ + row * columns_; }
         void Backspace();
         void DrawCursorGlyph(bool show);
         void DrawCell(int row, int col);
@@ -56,6 +63,7 @@ class Console {
 
         PixelWriter& writer_;
         const PixelColor fg_color_, bg_color_;
+        const int columns_, rows_;
         int cursor_row_, cursor_column_;
         bool cursor_visible_;
         bool cursor_enabled_;
@@ -65,15 +73,15 @@ class Console {
         int param_count_;
         int params_[2];
         bool csi_private_;
-        uint32_t dirty_;
-        int dirty_from_[kRows];
-        int dirty_to_[kRows];
         void (*update_hook_)();
         Utf8Decoder decoder_;
-        char32_t buffer_[kRows][kColumns];
-        bool reverse_cells_[kRows][kColumns];
-        char32_t history_[kHistoryLines][kColumns];
-        bool history_reverse_[kHistoryLines][kColumns];
+        // cells_ が確保した1ブロックの先頭で、以下はその中を指す
+        char32_t* cells_;
+        char32_t* history_;
+        int* dirty_from_;
+        int* dirty_to_;
+        bool* reverse_cells_;
+        bool* history_reverse_;
         int history_start_;
         int history_count_;
         int view_offset_;

@@ -4,11 +4,14 @@
 
 namespace {
 
+constexpr int kColumns = 80;
+constexpr int kRows = 25;
+
 struct Terminal {
   Terminal(Window& window)
       : window(&window),
         writer(window),
-        console(writer, {255, 255, 255}, {0, 0, 0}) {}
+        console(writer, {255, 255, 255}, {0, 0, 0}, kColumns, kRows) {}
 
   Window* window;
   WindowWriter writer;
@@ -22,13 +25,14 @@ Terminal* g_terminal = nullptr;
 bool TerminalCreate(Compositor& compositor, int x, int y,
                     void (*on_update)()) {
   Window* window =
-      compositor.CreateWindow(x, y, 8 * Console::kColumns,
-                              16 * Console::kRows, "terminal");
+      compositor.CreateWindow(x, y, 8 * kColumns, 16 * kRows, "terminal");
   if (window == nullptr) {
     return false;
   }
   g_terminal = new Terminal(*window);
-  if (g_terminal == nullptr) {
+  if (g_terminal == nullptr || !g_terminal->console.Allocated()) {
+    delete g_terminal;
+    g_terminal = nullptr;
     compositor.DestroyWindow(window);
     return false;
   }

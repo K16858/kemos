@@ -966,7 +966,7 @@ extern "C" void SyscallDispatch(SyscallFrame* frame) {
       result = SysTermScroll(static_cast<int64_t>(frame->rdi));
       break;
     case SYS_TERM_SIZE:
-      result = (Console::kRows << 16) | Console::kColumns;
+      result = (GetLogConsole()->Rows() << 16) | GetLogConsole()->Columns();
       break;
     case SYS_CELL_WIDTH:
       result = LookupGlyph(static_cast<char32_t>(frame->rdi)).cells;

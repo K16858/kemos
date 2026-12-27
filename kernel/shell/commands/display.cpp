@@ -3,6 +3,7 @@
 #include "input/mouse.hpp"
 #include "input/readline.hpp"
 #include "interrupt/timer.hpp"
+#include "memory/heap.hpp"
 #include "shell/command.hpp"
 #include "shell/printk.hpp"
 
@@ -57,25 +58,32 @@ Status CmdScreen(const char* args, Output& out) {
   if (args[0] != '\0') {
     return UsageError();
   }
-  static char rows[Console::kRows][Console::kColumns * 4 + 1];
+  const Console* console = GetLogConsole();
+  const int height = console->Rows();
+  const int width = console->Columns();
+  const size_t stride = width * 4 + 1;
+  char* rows = static_cast<char*>(KMalloc(height * stride));
+  if (rows == nullptr) {
+    return Failure("out of memory", ErrorKind::kNoMemory);
+  }
   int cursor_row, cursor_column;
   bool cursor_enabled;
   int view_offset;
   {
     InterruptGuard guard;
-    const Console* console = GetLogConsole();
-    for (int row = 0; row < Console::kRows; ++row) {
+    for (int row = 0; row < height; ++row) {
+      char* text = rows + row * stride;
       size_t len = 0;
       size_t used = 0;
-      for (int col = 0; col < Console::kColumns; ++col) {
+      for (int col = 0; col < width; ++col) {
         const char32_t c = console->Cell(row, col);
         if (c == Console::kWideTail) {
           continue;
         }
-        used += Utf8Encode(c == 0 ? ' ' : c, rows[row] + used);
+        used += Utf8Encode(c == 0 ? ' ' : c, text + used);
         len = c == 0 ? len : used;
       }
-      rows[row][len] = '\0';
+      text[len] = '\0';
     }
     cursor_row = console->CursorRow();
     cursor_column = console->CursorColumn();
@@ -83,14 +91,16 @@ Status CmdScreen(const char* args, Output& out) {
     view_offset = console->ViewOffset();
   }
   out.Uint("view_offset", view_offset);
+  out.Uint("columns", width);
   out.Uint("cursor_row", cursor_row);
   out.Uint("cursor_column", cursor_column);
   out.Bool("cursor_enabled", cursor_enabled);
   out.BeginArray("rows");
-  for (const auto& row : rows) {
-    out.Str(nullptr, row);
+  for (int row = 0; row < height; ++row) {
+    out.Str(nullptr, rows + row * stride);
   }
   out.EndArray();
+  KFree(rows);
   return Ok();
 }
 

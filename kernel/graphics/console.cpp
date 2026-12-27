@@ -5,6 +5,7 @@
 #include "cpu/interrupt_guard.hpp"
 #include "drivers/serial.hpp"
 #include "graphics/font.hpp"
+#include "memory/heap.hpp"
 
 namespace {
 
@@ -13,10 +14,12 @@ constexpr size_t kTxChunk = 128;
 }  // namespace
 
 Console::Console(PixelWriter& writer, const PixelColor& fg_color,
-                 const PixelColor& bg_color)
+                 const PixelColor& bg_color, int columns, int rows)
     : writer_{writer},
       fg_color_{fg_color},
       bg_color_{bg_color},
+      columns_{columns},
+      rows_{rows},
       cursor_row_{0},
       cursor_column_{0},
       cursor_visible_{false},
@@ -26,19 +29,32 @@ Console::Console(PixelWriter& writer, const PixelColor& fg_color,
       param_count_{0},
       params_{0, 0},
       csi_private_{false},
-      dirty_{0},
-      dirty_from_{},
-      dirty_to_{},
       update_hook_{nullptr},
+      cells_{nullptr},
       history_start_{0},
       history_count_{0},
       view_offset_{0} {
-  for (int row = 0; row < kRows; ++row) {
-    for (int col = 0; col < kColumns; ++col) {
-      buffer_[row][col] = 0;
-      reverse_cells_[row][col] = false;
-    }
+  const size_t screen = static_cast<size_t>(rows) * columns;
+  const size_t history = static_cast<size_t>(kHistoryLines) * columns;
+  const size_t bytes = (screen + history) * (sizeof(char32_t) + sizeof(bool)) +
+                       2 * rows * sizeof(int);
+  cells_ = static_cast<char32_t*>(KMalloc(bytes));
+  if (cells_ == nullptr) {
+    return;
   }
+  memset(cells_, 0, bytes);
+  history_ = cells_ + screen;
+  dirty_from_ = reinterpret_cast<int*>(history_ + history);
+  dirty_to_ = dirty_from_ + rows;
+  reverse_cells_ = reinterpret_cast<bool*>(dirty_to_ + rows);
+  history_reverse_ = reverse_cells_ + screen;
+  for (int row = 0; row < rows; ++row) {
+    dirty_from_[row] = columns;
+  }
+}
+
+Console::~Console() {
+  KFree(cells_);
 }
 
 void Console::ResetTerminal() {
@@ -68,7 +84,7 @@ void Console::PutString(const char* s, size_t n) {
         tx[tx_len++] = '\n';
       } else if (*s == '\b') {
         const bool wide = cursor_column_ > 0 &&
-                          buffer_[cursor_row_][cursor_column_ - 1] == kWideTail;
+                          Line(cursor_row_)[cursor_column_ - 1] == kWideTail;
         memcpy(tx + tx_len, wide ? "\b\b  \b\b" : "\b \b", wide ? 6 : 3);
         tx_len += wide ? 6 : 3;
       } else {
@@ -98,16 +114,16 @@ void Console::PutCodePoint(char32_t cp) {
     Backspace();
   } else {
     const int cells = LookupGlyph(cp).cells;
-    if (cursor_column_ + cells > kColumns) {
+    if (cursor_column_ + cells > columns_) {
       NewLine();
     }
     ClearCells(cursor_row_, cursor_column_, cursor_column_ + cells);
     for (int i = 0; i < cells; ++i) {
-      buffer_[cursor_row_][cursor_column_ + i] = i == 0 ? cp : kWideTail;
-      reverse_cells_[cursor_row_][cursor_column_ + i] = reverse_;
+      Line(cursor_row_)[cursor_column_ + i] = i == 0 ? cp : kWideTail;
+      ReverseLine(cursor_row_)[cursor_column_ + i] = reverse_;
     }
     cursor_column_ += cells;
-    if (cursor_column_ == kColumns) {
+    if (cursor_column_ == columns_) {
       NewLine();
     }
   }
@@ -143,8 +159,8 @@ void Console::ExecuteCsi(char final) {
     case 'f': {
       const int row = params_[0] > 0 ? params_[0] - 1 : 0;
       const int col = params_[1] > 0 ? params_[1] - 1 : 0;
-      cursor_row_ = row < kRows ? row : kRows - 1;
-      cursor_column_ = col < kColumns ? col : kColumns - 1;
+      cursor_row_ = row < rows_ ? row : rows_ - 1;
+      cursor_column_ = col < columns_ ? col : columns_ - 1;
       break;
     }
     case 'J': {
@@ -153,11 +169,11 @@ void Console::ExecuteCsi(char final) {
         break;
       }
       const int first = mode == 0 ? cursor_row_ : 0;
-      const int last = mode == 1 ? cursor_row_ : kRows - 1;
+      const int last = mode == 1 ? cursor_row_ : rows_ - 1;
       for (int row = first; row <= last; ++row) {
         ClearCells(row, mode == 0 && row == cursor_row_ ? cursor_column_ : 0,
                    mode == 1 && row == cursor_row_ ? cursor_column_ + 1
-                                                   : kColumns);
+                                                   : columns_);
       }
       break;
     }
@@ -165,7 +181,7 @@ void Console::ExecuteCsi(char final) {
       const int mode = params_[0];
       if (mode <= 2) {
         ClearCells(cursor_row_, mode == 0 ? cursor_column_ : 0,
-                   mode == 1 ? cursor_column_ + 1 : kColumns);
+                   mode == 1 ? cursor_column_ + 1 : columns_);
       }
       break;
     }
@@ -182,7 +198,7 @@ void Console::ExecuteCsi(char final) {
     case 'D': {
       const int n = params_[0] > 0 ? params_[0] : 1;
       const int col = final == 'C' ? cursor_column_ + n : cursor_column_ - n;
-      cursor_column_ = col < 0 ? 0 : col >= kColumns ? kColumns - 1 : col;
+      cursor_column_ = col < 0 ? 0 : col >= columns_ ? columns_ - 1 : col;
       break;
     }
     case 'h':
@@ -195,15 +211,15 @@ void Console::ExecuteCsi(char final) {
 }
 
 void Console::ClearCells(int row, int from, int to) {
-  if (from > 0 && buffer_[row][from] == kWideTail) {
+  if (from > 0 && Line(row)[from] == kWideTail) {
     --from;
   }
-  if (to < kColumns && buffer_[row][to] == kWideTail) {
+  if (to < columns_ && Line(row)[to] == kWideTail) {
     ++to;
   }
   for (int col = from; col < to; ++col) {
-    buffer_[row][col] = 0;
-    reverse_cells_[row][col] = false;
+    Line(row)[col] = 0;
+    ReverseLine(row)[col] = false;
   }
   MarkDirty(row, from, to);
 }
@@ -213,11 +229,11 @@ void Console::RowSource(int row, const char32_t** text,
   const int line = history_count_ - view_offset_ + row;
   if (line < history_count_) {
     const int slot = (history_start_ + line) % kHistoryLines;
-    *text = history_[slot];
-    *reverse = history_reverse_[slot];
+    *text = history_ + slot * columns_;
+    *reverse = history_reverse_ + slot * columns_;
   } else {
-    *text = buffer_[line - history_count_];
-    *reverse = reverse_cells_[line - history_count_];
+    *text = Line(line - history_count_);
+    *reverse = ReverseLine(line - history_count_);
   }
 }
 
@@ -240,7 +256,7 @@ void Console::DrawCell(int row, int col) {
 void Console::DrawCursorGlyph(bool show) {
   if (show) {
     const PixelColor& color =
-        reverse_cells_[cursor_row_][cursor_column_] ? bg_color_ : fg_color_;
+        ReverseLine(cursor_row_)[cursor_column_] ? bg_color_ : fg_color_;
     WriteAscii(writer_, 8 * cursor_column_, 16 * cursor_row_, '_', color);
   } else {
     DrawCell(cursor_row_, cursor_column_);
@@ -271,7 +287,7 @@ void Console::Backspace() {
     return;
   }
   --cursor_column_;
-  if (buffer_[cursor_row_][cursor_column_] == kWideTail) {
+  if (Line(cursor_row_)[cursor_column_] == kWideTail) {
     --cursor_column_;
   }
   ClearCells(cursor_row_, cursor_column_, cursor_column_ + 1);
@@ -284,8 +300,8 @@ void Console::Clear() {
   cursor_visible_ = false;
   cursor_row_ = 0;
   cursor_column_ = 0;
-  for (int row = 0; row < kRows; ++row) {
-    ClearCells(row, 0, kColumns);
+  for (int row = 0; row < rows_; ++row) {
+    ClearCells(row, 0, columns_);
   }
   Flush();
 }
@@ -298,65 +314,67 @@ void Console::Repaint() {
 }
 
 void Console::MarkDirty(int row, int from, int to) {
-  if (dirty_ & (1u << row)) {
-    dirty_from_[row] = from < dirty_from_[row] ? from : dirty_from_[row];
-    dirty_to_[row] = to > dirty_to_[row] ? to : dirty_to_[row];
-  } else {
-    dirty_ |= 1u << row;
-    dirty_from_[row] = from;
-    dirty_to_[row] = to;
-  }
+  dirty_from_[row] = from < dirty_from_[row] ? from : dirty_from_[row];
+  dirty_to_[row] = to > dirty_to_[row] ? to : dirty_to_[row];
 }
 
 void Console::MarkAllDirty() {
-  for (int row = 0; row < kRows; ++row) {
-    dirty_ &= ~(1u << row);
-    MarkDirty(row, 0, kColumns);
+  for (int row = 0; row < rows_; ++row) {
+    MarkDirty(row, 0, columns_);
   }
 }
 
 void Console::Flush() {
-  for (int row = 0; row < kRows; ++row) {
-    if (dirty_ & (1u << row)) {
-      for (int col = dirty_from_[row]; col < dirty_to_[row]; ++col) {
-        if (col == dirty_from_[row] || Cell(row, col) != kWideTail) {
-          DrawCell(row, col);
-        }
+  for (int row = 0; row < rows_; ++row) {
+    for (int col = dirty_from_[row]; col < dirty_to_[row]; ++col) {
+      if (col == dirty_from_[row] || Cell(row, col) != kWideTail) {
+        DrawCell(row, col);
       }
     }
+    dirty_from_[row] = columns_;
+    dirty_to_[row] = 0;
   }
-  dirty_ = 0;
   NotifyUpdate();
 }
 
 void Console::NewLine() {
   HideCursor();
   cursor_column_ = 0;
-  if (cursor_row_ < kRows - 1) {
+  if (cursor_row_ < rows_ - 1) {
     ++cursor_row_;
     return;
   }
-
   PushHistory();
-  for (int row = 0; row < kRows - 1; ++row) {
-    for (int col = 0; col < kColumns; ++col) {
-      buffer_[row][col] = buffer_[row + 1][col];
-      reverse_cells_[row][col] = reverse_cells_[row + 1][col];
+  ScrollUp();
+}
+
+// 画面全体の描き直しは大きい画面で遅いので、内容が変わるセルだけを汚す
+void Console::ScrollUp() {
+  for (int row = 0; row < rows_; ++row) {
+    const bool last = row == rows_ - 1;
+    char32_t* text = Line(row);
+    bool* reverse = ReverseLine(row);
+    int from = columns_;
+    int to = 0;
+    for (int col = 0; col < columns_; ++col) {
+      const char32_t c = last ? 0 : Line(row + 1)[col];
+      const bool r = !last && ReverseLine(row + 1)[col];
+      if (c != text[col] || r != reverse[col]) {
+        text[col] = c;
+        reverse[col] = r;
+        from = col < from ? col : from;
+        to = col + 1;
+      }
     }
+    MarkDirty(row, from, to);
   }
-  for (int col = 0; col < kColumns; ++col) {
-    buffer_[kRows - 1][col] = 0;
-    reverse_cells_[kRows - 1][col] = false;
-  }
-  MarkAllDirty();
 }
 
 void Console::PushHistory() {
   const int slot = (history_start_ + history_count_) % kHistoryLines;
-  for (int col = 0; col < kColumns; ++col) {
-    history_[slot][col] = buffer_[0][col];
-    history_reverse_[slot][col] = reverse_cells_[0][col];
-  }
+  memcpy(history_ + slot * columns_, Line(0), columns_ * sizeof(char32_t));
+  memcpy(history_reverse_ + slot * columns_, ReverseLine(0),
+         columns_ * sizeof(bool));
   if (history_count_ < kHistoryLines) {
     ++history_count_;
   } else {

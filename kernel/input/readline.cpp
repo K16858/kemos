@@ -14,7 +14,6 @@ constexpr size_t kHistoryLine = 512;
 constexpr size_t kChunk = 96;
 constexpr size_t kRawMax = 256;
 constexpr unsigned kShiftModifier = 2;
-constexpr int kScrollPage = Console::kRows - 1;
 
 enum class Escape { kNone, kEsc, kCsi };
 
@@ -184,7 +183,8 @@ void Navigate(char final, unsigned param, unsigned modifier) {
   if (final == '~' && modifier == kShiftModifier &&
       (param == 5 || param == 6)) {
     if (g_console != nullptr) {
-      g_console->ScrollView(param == 5 ? kScrollPage : -kScrollPage);
+      const int page = g_console->Rows() - 1;
+      g_console->ScrollView(param == 5 ? page : -page);
     }
     return;
   }

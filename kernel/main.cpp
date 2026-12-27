@@ -88,7 +88,16 @@ void DevicePollMain(void* /*arg*/) {
 
   InitializeScreen(frame_buffer_config);
   SerialInit();
-  Console& console = *new (g_console_storage) Console{*writer, white, black};
+  Console& console = *new (g_console_storage) Console{
+      *writer, white, black,
+      static_cast<int>(frame_buffer_config.horizontal_resolution / 8),
+      static_cast<int>(frame_buffer_config.vertical_resolution / 16)};
+  if (!console.Allocated()) {
+    SerialMirror("console: out of memory\r\n", 24);
+    for (;;) {
+      __asm__ volatile("cli; hlt");
+    }
+  }
   SetLogConsole(&console);
   printk("Hello, KEMOS!\n");
   SetupInterrupt(&console);
