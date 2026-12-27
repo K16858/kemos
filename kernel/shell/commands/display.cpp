@@ -69,6 +69,7 @@ Status CmdScreen(const char* args, Output& out) {
   int cursor_row, cursor_column;
   bool cursor_enabled;
   int view_offset;
+  static char preedit[256], popup[512], ime[8];
   {
     InterruptGuard guard;
     for (int row = 0; row < height; ++row) {
@@ -89,12 +90,18 @@ Status CmdScreen(const char* args, Output& out) {
     cursor_column = console->CursorColumn();
     cursor_enabled = console->CursorEnabled();
     view_offset = console->ViewOffset();
+    snprintk(preedit, sizeof(preedit), "%s", console->Preedit());
+    snprintk(popup, sizeof(popup), "%s", console->Popup());
+    snprintk(ime, sizeof(ime), "%s", console->Status());
   }
   out.Uint("view_offset", view_offset);
   out.Uint("columns", width);
   out.Uint("cursor_row", cursor_row);
   out.Uint("cursor_column", cursor_column);
   out.Bool("cursor_enabled", cursor_enabled);
+  out.Str("ime", ime);
+  out.Str("preedit", preedit);
+  out.Str("popup", popup);
   out.BeginArray("rows");
   for (int row = 0; row < height; ++row) {
     out.Str(nullptr, rows + row * stride);
