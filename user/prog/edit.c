@@ -27,9 +27,7 @@ enum {
   kCtrlL = 12,
   kCtrlQ = 17,
   kCtrlS = 19,
-  kMaxCols = 256,
-  kMaxRows = 64,
-  kMaxRowBytes = kMaxCols * 4 + 1,
+  kMaxText = 256,
 };
 
 typedef struct {
@@ -46,11 +44,12 @@ static int g_rowoff, g_coloff;
 static int g_rows, g_cols;
 static int g_modified;
 static const char* g_path;
-static char g_msg[kMaxCols];
-static char g_query[kMaxCols];
-static char g_prompt_text[kMaxCols];
+static char g_msg[kMaxText];
+static char g_query[kMaxText];
+static char g_prompt_text[kMaxText];
 static int g_prompting;
-static char g_shadow[kMaxRows][kMaxRowBytes];
+static int g_row_bytes;
+static char* g_shadow;
 
 static char* g_out;
 static size_t g_out_len, g_out_cap;
@@ -324,10 +323,11 @@ static void scroll(int rx) {
 }
 
 static void put_row(int row, const char* text, int cells, int reverse) {
-  if (strcmp(g_shadow[row], text) == 0) {
+  char* shadow = g_shadow + row * g_row_bytes;
+  if (strcmp(shadow, text) == 0) {
     return;
   }
-  strcpy(g_shadow[row], text);
+  strcpy(shadow, text);
   char pos[16];
   snprintf(pos, sizeof(pos), "\x1b[%d;1H", row + 1);
   out_str(pos);
@@ -346,16 +346,16 @@ static void render(void) {
   const int rx = g_cy < g_nlines ? render_col(&g_lines[g_cy], g_cx) : 0;
   scroll(rx);
   out_str("\x1b[?25l");
-  char text[kMaxRowBytes];
+  char text[g_row_bytes];
   for (int row = 0; row < g_rows - 2; ++row) {
     const int cells = format_row(g_rowoff + row, text);
     put_row(row, text, cells, 0);
   }
-  char left[kMaxCols];
+  char left[kMaxText];
   char right[64];
   snprintf(left, sizeof(left), " %s%s", g_path, g_modified ? " [modified]" : "");
   snprintf(right, sizeof(right), "Ln %d/%d Col %d ", g_cy + 1, g_nlines, rx + 1);
-  const int width = g_cols - 1;
+  const int width = g_cols;
   const int rlen = (int)strlen(right);
   const int lcells = utf8_copy_cells(text, left, width);
   int n = (int)strlen(text);
@@ -382,7 +382,7 @@ static void render(void) {
 }
 
 static void redraw_all(void) {
-  memset(g_shadow, 0xff, sizeof(g_shadow));
+  memset(g_shadow, 0xff, (size_t)g_rows * g_row_bytes);
   out_str("\x1b[2J");
 }
 
@@ -574,7 +574,7 @@ static void move_key(int key) {
 }
 
 static void find(void) {
-  char buf[kMaxCols];
+  char buf[kMaxText];
   if (!prompt("Find: ", buf, sizeof(buf))) {
     return;
   }
@@ -626,7 +626,7 @@ int main(int argc, char** argv) {
   long size = term_size();
   g_rows = (int)(size >> 16);
   g_cols = (int)(size & 0xffff);
-  if (g_rows < 4 || g_rows > kMaxRows || g_cols < 20 || g_cols > kMaxCols) {
+  if (g_rows < 4 || g_cols < 20) {
     printf("edit: unsupported terminal size %dx%d\n", g_cols, g_rows);
     return 1;
   }
@@ -637,6 +637,8 @@ int main(int argc, char** argv) {
   if (g_msg[0] == '\0') {
     snprintf(g_msg, sizeof(g_msg), "Ctrl+S save  Ctrl+Q quit  Ctrl+F find  Ctrl+G goto");
   }
+  g_row_bytes = g_cols * 4 + 1;
+  g_shadow = xrealloc(NULL, (size_t)g_rows * g_row_bytes);
   term_raw(1);
   redraw_all();
   int quit_armed = 0;
