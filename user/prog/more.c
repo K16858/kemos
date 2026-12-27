@@ -17,9 +17,7 @@ enum {
   kKeyEsc,
   kTabWidth = 8,
   kMaxInput = 16 << 20,
-  kMaxCols = 256,
-  kMaxRows = 64,
-  kMaxRowBytes = kMaxCols * 4 + 1,
+  kMaxText = 256,
 };
 
 static char* g_data;
@@ -30,9 +28,10 @@ static long g_nrows;
 static long g_top;
 static int g_rows, g_cols;
 static const char* g_name;
-static char g_query[kMaxCols];
-static char g_message[kMaxCols];
-static char g_out[kMaxRows * (kMaxRowBytes + 16) + 256];
+static char g_query[kMaxText];
+static char g_message[kMaxText];
+static int g_row_bytes;
+static char* g_out;
 static size_t g_out_len;
 
 static void out_put(const char* s, size_t n) {
@@ -160,7 +159,7 @@ static long max_top(void) {
 }
 
 static void draw(void) {
-  char line[kMaxRowBytes];
+  char line[g_row_bytes];
   char pos[24];
   out_str("\x1b[?25l");
   for (long i = 0; i < page_rows(); ++i) {
@@ -172,7 +171,7 @@ static void draw(void) {
     out_str("\x1b[K");
   }
   const long last = g_top + page_rows() < g_nrows ? g_top + page_rows() : g_nrows;
-  char status[kMaxRowBytes];
+  char status[g_row_bytes];
   if (g_message[0] != '\0') {
     snprintf(status, sizeof(status), "%s", g_message);
   } else {
@@ -182,7 +181,7 @@ static void draw(void) {
              last == g_nrows ? "(END)" : "Space:next b:back /:find q:quit");
   }
   const int width = g_cols - 1;
-  char fitted[kMaxRowBytes];
+  char fitted[g_row_bytes];
   const int cells = utf8_copy_cells(fitted, status, width);
   snprintf(pos, sizeof(pos), "\x1b[%d;1H\x1b[7m", g_rows);
   out_str(pos);
@@ -260,7 +259,7 @@ static void scroll_to(long top) {
 }
 
 static int find_next(long from) {
-  char line[kMaxRowBytes];
+  char line[g_row_bytes];
   for (long row = from; row < g_nrows; ++row) {
     expand_row(row, line);
     if (strstr(line, g_query) != NULL) {
@@ -374,9 +373,11 @@ int main(int argc, char** argv) {
     return 1;
   }
   const long size = term_size();
-  g_rows = (int)(size >> 16) < kMaxRows ? (int)(size >> 16) : kMaxRows;
-  g_cols = (int)(size & 0xffff) < kMaxCols ? (int)(size & 0xffff) : kMaxCols;
-  if (split_rows() < 0) {
+  g_rows = (int)(size >> 16);
+  g_cols = (int)(size & 0xffff);
+  g_row_bytes = g_cols * 4 + 1;
+  g_out = malloc((size_t)g_rows * (g_row_bytes + 16) + 256);
+  if (g_out == NULL || split_rows() < 0) {
     printf("more: out of memory\n");
     return 1;
   }
