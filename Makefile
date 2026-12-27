@@ -205,12 +205,21 @@ $(TCC_BUILD)/crtn.o: Makefile
 	@mkdir -p $(dir $@)
 	@clang --target=x86_64-elf -x c -c /dev/null -o $@
 
-$(SDK_TAR): $(USER_BUILD)/tcc.elf $(TCC_BUILD)/libtcc1.a $(TCC_BUILD)/crtn.o $(USER_BUILD)/crt0.o $(USER_LIBC) \
+SKK_DIC := $(PROJECT_ROOT)/build/skk.dic
+SKK_DIR := $(PROJECT_ROOT)/third_party/skk
+
+$(SKK_DIC): $(SKK_DIR)/SKK-JISYO.L $(SCRIPTS_DIR)/make_skk.py
+	@mkdir -p $(dir $@)
+	@python3 $(SCRIPTS_DIR)/make_skk.py $@ $<
+
+$(SDK_TAR): $(SKK_DIC) $(SKK_DIR)/COPYING $(USER_BUILD)/tcc.elf $(TCC_BUILD)/libtcc1.a $(TCC_BUILD)/crtn.o $(USER_BUILD)/crt0.o $(USER_LIBC) \
 		$(TCC_HEADERS) $(wildcard $(USER_DIR)/lib/include/*.h $(USER_DIR)/lib/include/sys/*.h $(USER_DIR)/tcc/include/*.h) \
 		$(USER_DIR)/lib/ulib.h $(USER_DIR)/lib/udrv.h $(KERNEL_DIR)/proc/syscall_numbers.h $(KERNEL_DIR)/proc/udrv_abi.h \
 		$(SCRIPTS_DIR)/make_sdk.py
 	@python3 $(SCRIPTS_DIR)/make_sdk.py $@ \
 		bin/tcc=$(USER_BUILD)/tcc.elf \
+		lib/skk.dic=$(SKK_DIC) \
+		lib/skk.COPYING=$(SKK_DIR)/COPYING \
 		lib/tcc/crt1.o=$(USER_BUILD)/crt0.o \
 		lib/tcc/crti.o=$(TCC_BUILD)/crtn.o \
 		lib/tcc/crtn.o=$(TCC_BUILD)/crtn.o \
