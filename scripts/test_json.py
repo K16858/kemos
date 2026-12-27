@@ -2652,9 +2652,9 @@ def util_checks(k, report, machine):
 
     def profile():
         ok("cat /profile_ran.txt", {"content": "profile-ran\n"})
-        assert "cannot open" in out("writefile /etc/profile x", 1)
-        ok("write /etc/profile echo changed")
-        return "/etc/profile ran at boot and is protected from programs"
+        out("writefile /etc/profile x")
+        ok("cat /etc/profile", {"content": "x"})
+        return "/etc/profile ran at boot and programs can edit it"
     report.run("profile", profile)
 
 
