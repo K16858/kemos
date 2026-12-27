@@ -2013,6 +2013,24 @@ def keypad_checks(report, machine):
     report.run("keypad", keypad)
 
 
+def resolution_checks(report):
+    def resolution():
+        with Kemos("pc", qemu_arg=["-vga", "none", "-device",
+                                   "VGA,xres=1366,yres=768"]) as k:
+            assert screen_size(k) == (170, 48), screen_size(k)
+            pid = k.call("run -b termtest")["pid"]
+            wait_screen(k, lambda d: d["rows"][2] == "    size 170x48",
+                        "termtest output")
+            kill_and_wait(k, pid)
+            pid = k.call("run -b edit /wide.txt")["pid"]
+            doc = wait_screen(k, lambda d: d["rows"][-2].startswith(" /wide.txt"),
+                              "edit status line")
+            assert len(doc["rows"][-2]) == 170, doc["rows"][-2]
+            kill_and_wait(k, pid)
+        return "1366x768 gives a 170x48 console used in full"
+    report.run("console resolution", resolution)
+
+
 def usb_storage_checks(report):
     def usb_disk():
         with tempfile.TemporaryDirectory() as tmp:
@@ -3247,6 +3265,7 @@ def main():
         power_checks(report, args.machine)
     mocks.shutdown()
     if args.machine == "pc":
+        resolution_checks(report)
         stack_overflow_check(report)
     if args.machine == "q35-fs":
         report.failed += not fsck_ok(image)
