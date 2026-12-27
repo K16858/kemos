@@ -308,7 +308,7 @@ clean:
 	@rm -f Loader.efi $(KERNEL_ELF) $(DISK_IMG) $(EDITION_STAMP)
 	@rm -f $(KERNEL_OBJS) $(KERNEL_OBJS:.o=.d)
 	@rm -f $(FONT_BIN) $(FONT_DATA_CPP)
-	@rm -rf $(USER_BUILD) $(BEARSSL_BUILD) $(TCC_BUILD) $(SDK_TAR)
+	@rm -rf $(USER_BUILD) $(BEARSSL_BUILD) $(TCC_BUILD) $(SDK_TAR) $(SKK_DIC)
 	@if [ -d $(BUILD_DIR) ]; then \
 		echo "  Cleaning EDK2 build directory..."; \
 		rm -rf $(EDK2_DIR)/Build/LoaderX64; \
