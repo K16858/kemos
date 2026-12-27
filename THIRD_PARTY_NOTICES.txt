@@ -33,6 +33,12 @@ GNU Unifont 18.0.02, Japanese variant, subset (in kernel.elf)
   exception: LICENSES/Unifont.txt, LICENSES/Unifont-OFL-1.1.txt
   Source: kernel/graphics/font/mkunifont.py
 
+SKK-JISYO.L dictionary, converted to /lib/skk.dic (in sdk.tar)
+  Copyright (C) SKK Development Team and contributors
+  GNU GPL 2 or later: LICENSES/GPL-2.0.txt (also /lib/skk.COPYING)
+  Source: third_party/skk/SKK-JISYO.L, scripts/make_skk.py
+  (upstream https://github.com/skk-dev/dict)
+
 EDK II MdePkg libraries (in EFI/BOOT/BOOTX64.EFI)
   Copyright (c) 2019, TianoCore and contributors
   BSD-2-Clause-Patent: LICENSES/EDK2.txt
