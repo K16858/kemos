@@ -2031,6 +2031,218 @@ def resolution_checks(report):
     report.run("console resolution", resolution)
 
 
+# QEMU sendkey names of characters that are not their own name (us layout)
+IME_KEY_NAMES = {" ": "spc", "-": "minus", ".": "dot", ",": "comma",
+                 "[": "bracket_left", "]": "bracket_right", "/": "slash",
+                 "'": "apostrophe", "\n": "ret", "\x1b": "esc",
+                 "\b": "backspace"}
+
+
+def skk_candidates(reading):
+    with open(os.path.join(ROOT, "build", "skk.dic"), encoding="utf-8") as f:
+        for line in f:
+            key, words = line.rstrip("\n").split(" ", 1)
+            if key == reading:
+                return words.split("/")
+    raise AssertionError("no dictionary entry for " + reading)
+
+
+def ime_checks(report, machine):
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "monitor.sock")
+        with Kemos(machine, qemu_arg=[
+                "-monitor", "unix:%s,server,nowait" % path]) as k:
+            mon = socket.socket(socket.AF_UNIX)
+            mon.connect(path)
+
+            def key(name):
+                mon.sendall(("sendkey %s 20\n" % name).encode())
+                time.sleep(0.06)
+
+            def typed(text):
+                for c in text:
+                    name = IME_KEY_NAMES.get(c, c)
+                    key("shift-" + c.lower() if c.isupper() else name)
+
+            # The `screen` command prints its own result on the console, so
+            # look once, after the keys arrived. In machine mode the line editor
+            # echoes what reaches it: the cursor row then holds the text
+            # committed since the previous look.
+            def look():
+                time.sleep(0.5)
+                return screen_rows(k)
+
+            def expect(committed, preedit="", popup=lambda p: p == ""):
+                d = look()
+                line = d["rows"][d["cursor_row"]].rstrip()
+                assert (line, d["preedit"]) == (committed, preedit) \
+                    and popup(d["popup"]), (line, d["preedit"], d["popup"])
+
+            def clear():
+                key("ctrl-u")
+
+            def toggle():
+                assert look()["ime"] == ""
+                key("ctrl-spc")
+                assert look()["ime"] == "あ"
+
+            def romaji():
+                typed("ka")
+                expect("ka")
+                clear()
+                toggle()
+                typed("k")
+                expect("", "k")
+                typed("a")
+                expect("か")
+                clear()
+                typed("shisitsutuchitifuhujazyajyannn'")
+                expect("ししつつちちふふじゃじゃじゃんん")
+                clear()
+                typed("gakkoumatchaxtulaxyasanpo")
+                expect("がっこうまっちゃっぁゃさんぽ")
+                clear()
+                typed("ko-hi-,[ten].")
+                expect("こーひー、「てん」。")
+                clear()
+                typed("qko-hi-qde")
+                expect("コーヒーで")
+                clear()
+                return "variants, small kana, っ, punctuation, katakana toggle"
+            report.run("ime romaji", romaji)
+
+            if machine != "q35-fs":
+                def no_dictionary():
+                    typed("Nihon ")
+                    expect("", "▽にほん",
+                           lambda p: p.startswith("変換できません"))
+                    typed("\n")
+                    expect("にほん")
+                    clear()
+                    return "kana input works, conversion is reported missing"
+                report.run("ime without dictionary", no_dictionary)
+                mon.close()
+                return
+
+            def convert():
+                typed("Nihongo")
+                expect("", "▽にほんご")
+                typed(" ")
+                expect("", "▼日本語")
+                typed("\n")
+                expect("日本語")
+                typed("Nihongo ")
+                expect("", "▼日本語")
+                typed("desu")
+                expect("日本語です")
+                clear()
+                return "conversion commits on Enter or further typing"
+            report.run("ime conversion", convert)
+
+            def okurigana():
+                for keys, word in (("KaKu", "書く"), ("OkuRu", "送る"),
+                                   ("MoTte", skk_candidates("もt")[0] + "って")):
+                    typed(keys)
+                    expect("", "▼" + word)
+                    typed("\n")
+                    expect(word)
+                    clear()
+                return "uppercase marks the okurigana, also after っ"
+            report.run("ime okurigana", okurigana)
+
+            def candidates():
+                words = skk_candidates("こう")
+                typed("Kou ")
+                expect("", "▼" + words[0])
+                typed(" ")
+                expect("", "▼" + words[1])
+                typed("x")
+                expect("", "▼" + words[0])
+                typed("    ")
+                expect("", "▼" + words[4],
+                       lambda p: p.startswith("[%s]" % words[4]))
+                typed("       ")
+                expect("", "▼" + words[11],
+                       lambda p: p.startswith("[%s]" % words[11]))
+                typed("\n")
+                expect(words[11])
+                clear()
+                return "Space and x step through; a paged list after four"
+            report.run("ime candidates", candidates)
+
+            def cancel():
+                typed("Kanji ")
+                expect("", "▼" + skk_candidates("かんじ")[0])
+                typed("\x1b")
+                expect("", "▽かんじ")
+                typed("\b")
+                expect("", "▽かん")
+                key("ctrl-g")
+                expect("")
+                typed("Kana")
+                key("ctrl-spc")
+                expect("かな")
+                assert look()["ime"] == ""
+                clear()
+                return "Esc, Ctrl+G and Backspace; turning off commits"
+            report.run("ime cancel", cancel)
+
+            def hankaku_zenkaku():
+                check_doc(k.call("kbd jp"), True)
+                key("grave_accent")
+                typed("a")
+                expect("あ")
+                key("grave_accent")
+                typed("a")
+                expect("a")
+                check_doc(k.call("kbd us"), True)
+                clear()
+                return "the JIS key toggles under the jp layout"
+            report.run("ime hankaku/zenkaku", hankaku_zenkaku)
+
+            def edit():
+                k.call("run -b edit /ime.txt")
+                deadline = time.time() + 60
+                while k.call("rawkeys 0c")["ok"] is False:
+                    assert time.time() < deadline, "edit never entered raw mode"
+                    time.sleep(0.2)
+                key("ctrl-spc")
+                typed("Nihongo \n")
+                typed("KaKu\n")
+                key("ctrl-spc")
+                key("ctrl-s")
+                key("ctrl-q")
+                deadline = time.time() + 30
+                while k.call("rawkeys 41")["ok"]:
+                    assert time.time() < deadline, "edit did not exit"
+                    time.sleep(0.2)
+                doc = k.call("cat /ime.txt")
+                check_doc(doc, True, {"content": "日本語書く"})
+                return "edit receives the committed text"
+            report.run("ime in edit", edit)
+
+            def shell():
+                check_doc(k.call("mode human"), True)
+                try:
+                    k.read_quiet()
+                    typed("echo ")
+                    key("ctrl-spc")
+                    typed("Nihongo \n")
+                    key("ctrl-spc")
+                    typed("\n")
+                    k.read_until("\n日本語".encode())
+                    k.read_quiet()
+                finally:
+                    k.reenter_machine_mode()
+                doc = k.call("history")
+                check_doc(doc, True)
+                lines = [e["line"] for e in doc["history"]]
+                assert "echo 日本語" in lines, lines
+                return "the user shell receives the committed text"
+            report.run("ime in ksh", shell)
+            mon.close()
+
+
 def usb_storage_checks(report):
     def usb_disk():
         with tempfile.TemporaryDirectory() as tmp:
@@ -3264,6 +3476,8 @@ def main():
             usb_storage_checks(report)
         power_checks(report, args.machine)
     mocks.shutdown()
+    if args.machine in ("pc", "q35-fs"):
+        ime_checks(report, args.machine)
     if args.machine == "pc":
         resolution_checks(report)
         stack_overflow_check(report)
