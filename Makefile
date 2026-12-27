@@ -1,7 +1,7 @@
 # KEMOS Makefile
 # ビルドからQEMU起動テストまでを一貫して実行
 
-.PHONY: all build loader kernel user sdk disk run clean help test test-qemu test-all
+.PHONY: all build loader kernel user sdk disk release runclean help test test-qemu test-all
 
 # === 設定 ===
 PROJECT_ROOT := $(shell pwd)
@@ -10,6 +10,8 @@ BUILD_DIR := $(EDK2_DIR)/Build/LoaderX64/DEBUG_CLANG38/X64
 LOADER_EFI := $(BUILD_DIR)/Loader.efi
 KERNEL_ELF := kernel.elf
 DISK_IMG := disk.img
+RELEASE_DIR := $(PROJECT_ROOT)/release
+ESP_IMG := $(PROJECT_ROOT)/build/esp.img
 LICENSE_FILES := THIRD_PARTY_NOTICES.txt=THIRD_PARTY_NOTICES.txt \
 	LICENSES/GPL-2.0.txt=LICENSES/GPL-2.0.txt \
 	LICENSES/GPL-3.0.txt=LICENSES/GPL-3.0.txt \
@@ -20,6 +22,7 @@ LICENSE_FILES := THIRD_PARTY_NOTICES.txt=THIRD_PARTY_NOTICES.txt \
 	LICENSES/Terminus-OFL-1.1.txt=kernel/graphics/font/OFL.TXT \
 	LICENSES/Unifont.txt=third_party/unifont/LICENSE \
 	LICENSES/Unifont-OFL-1.1.txt=third_party/unifont/OFL-1.1.txt
+LICENSE_SRCS := $(foreach f,$(LICENSE_FILES),$(lastword $(subst =, ,$(f))))
 
 # ソースディレクトリ
 LOADER_DIR := $(PROJECT_ROOT)/LoaderPkg
@@ -90,6 +93,7 @@ help:
 	@echo "  make kernel     - Build kernel only (EDITION=server|desktop, default server)"
 	@echo "  make user       - Build user programs"
 	@echo "  make disk       - Create disk image"
+	@echo "  make release    - Create release/ (disk image, ISO, SHA256SUMS)"
 	@echo "  make run        - Run on QEMU"
 	@echo "  make test-qemu  - Headless QEMU test over serial (CMDS=\"echo hi\")"
 	@echo "  make test-all   - JSON test suite: server on pc, q35-full, q35-fs, q35-sata; desktop on q35-full"
@@ -272,12 +276,20 @@ disk: build $(DISK_IMG)
 	@echo "[DONE] Disk image created"
 
 $(DISK_IMG): Loader.efi $(KERNEL_ELF) $(USER_ELFS) $(SDK_TAR) $(SCRIPTS_DIR)/make_disk.py \
-		$(foreach f,$(LICENSE_FILES),$(lastword $(subst =, ,$(f))))
+		$(LICENSE_SRCS)
 	@echo "[BUILD] Creating disk image..."
 	@python3 $(SCRIPTS_DIR)/make_disk.py $(DISK_IMG) --size-mib 64 \
 		--file EFI/BOOT/BOOTX64.EFI=Loader.efi --file kernel.elf=$(KERNEL_ELF) --file sdk.tar=$(SDK_TAR) \
 		$(addprefix --file ,$(LICENSE_FILES)) --live || \
 		(echo "[ERROR] Disk image creation failed"; exit 1)
+
+# === 配布物作成 ===
+release: disk
+	@sh $(SCRIPTS_DIR)/make_release.sh $(DISK_IMG) $(ESP_IMG) $(USER_BUILD) \
+		$(RELEASE_DIR) $$(git describe --tags --always) \
+		EFI/BOOT/BOOTX64.EFI=Loader.efi kernel.elf=$(KERNEL_ELF) sdk.tar=$(SDK_TAR) \
+		$(LICENSE_FILES)
+	@ls -lh $(RELEASE_DIR)
 
 # === QEMU実行 ===
 run: disk
