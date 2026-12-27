@@ -1,5 +1,6 @@
 #include "input/keyboard.hpp"
 
+#include "input/ime.hpp"
 #include "input/keyboard_queue.hpp"
 #include "input/keymap.hpp"
 #include "interrupt/asmfunc.h"
@@ -39,10 +40,20 @@ void Emit(char c) {
   }
 }
 
-void EmitString(const char* s) {
-  for (; *s != '\0'; ++s) {
-    Emit(*s);
+// Delivers the bytes of one key press, through the input method if it is on.
+void EmitKey(const char* key) {
+  if (ImeEnabled()) {
+    ImeKey(key, Emit);
+    return;
   }
+  for (; *key != '\0'; ++key) {
+    Emit(*key);
+  }
+}
+
+void EmitKeyChar(char c) {
+  const char key[] = {c, '\0'};
+  EmitKey(key);
 }
 
 // VT100 sequence for a navigation key, or nullptr.
@@ -145,6 +156,12 @@ bool KeyboardSetLayout(const char* name) {
 namespace {
 
 void EmitUsage(uint8_t usage, bool shift, bool ctrl) {
+  // The JIS Hankaku/Zenkaku key sits where US keyboards have the backquote.
+  if ((usage == kUsageGrave && KeyLayoutChar(*g_layout, usage, shift) == 0) ||
+      (usage == kUsageSpace && ctrl)) {
+    ImeToggle(Emit);
+    return;
+  }
   if (usage == kUsageNumLock) {
     num_lock = !num_lock;
     return;
@@ -154,22 +171,22 @@ void EmitUsage(uint8_t usage, bool shift, bool ctrl) {
   }
   const char* seq = NavigationSequence(usage, shift);
   if (seq != nullptr) {
-    EmitString(seq);
+    EmitKey(seq);
     return;
   }
   if (usage == kUsageEscape) {
-    Emit('\x1b');
+    EmitKeyChar('\x1b');
     return;
   }
   if (usage == kUsageTab) {
-    Emit('\t');
+    EmitKeyChar('\t');
     return;
   }
   const char c = KeyLayoutChar(*g_layout, usage, shift);
   if (ctrl && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))) {
-    Emit(static_cast<char>(c & 0x1f));
+    EmitKeyChar(static_cast<char>(c & 0x1f));
   } else if (c != 0) {
-    Emit(c);
+    EmitKeyChar(c);
   }
 }
 
