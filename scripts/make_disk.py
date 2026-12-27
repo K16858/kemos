@@ -70,13 +70,13 @@ def gpt_header(total, my_lba, other_lba, entries_lba, entries_crc):
     return bytes(h).ljust(SECTOR, b"\x00")
 
 
-def write_gpt(f, total, guid_seed):
+def write_gpt(f, total, guid_seed, label):
     last = total - 34
     entry = bytearray(ENTRY_SIZE)
     entry[0:16] = ESP_TYPE
     entry[16:32] = PART_GUID[:-1] + bytes([PART_GUID[-1] + guid_seed])
     struct.pack_into("<QQQ", entry, 32, FIRST_LBA, last, 0)
-    entry[56:56 + 2 * 8] = "KEMOSTEST"[:8].encode("utf-16-le")
+    entry[56:56 + 2 * len(label)] = label.encode("utf-16-le")
     entries = bytes(entry).ljust(ENTRY_COUNT * ENTRY_SIZE, b"\x00")
     crc = zlib.crc32(entries)
     f.seek(0)
@@ -274,14 +274,15 @@ def main():
     args = ap.parse_args()
 
     total = args.size_mib * 1024 * 1024 // SECTOR
+    label = "KEMOSLIVE" if args.live else "KEMOSTEST"
     with open(args.image, "wb") as f:
         f.truncate(total * SECTOR)
         if args.mbr:
             part_sectors = total - FIRST_LBA
             f.write(mbr(total, 0x0C, part_sectors))
         else:
-            part_sectors = write_gpt(f, total, args.guid_seed)
-    subprocess.run(["mkfs.fat", "-F", "32", "-n", "KEMOSTEST", "-i", "4B454D4F",
+            part_sectors = write_gpt(f, total, args.guid_seed, label)
+    subprocess.run(["mkfs.fat", "-F", "32", "-n", label, "-i", "4B454D4F",
                     "--offset", str(FIRST_LBA), args.image,
                     str(part_sectors // 2)], check=True)
     with open(args.image, "r+b") as f:
