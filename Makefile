@@ -18,6 +18,7 @@ LICENSE_FILES := LICENSE.txt=LICENSE \
 	LICENSES/GPL-3.0.txt=LICENSES/GPL-3.0.txt \
 	LICENSES/GCC-exception-3.1.txt=LICENSES/GCC-exception-3.1.txt \
 	LICENSES/EDK2.txt=LICENSES/EDK2.txt \
+	LICENSES/Apache-2.0.txt=LICENSES/Apache-2.0.txt \
 	LICENSES/LGPL-2.1.txt=third_party/tinycc/COPYING \
 	LICENSES/BearSSL.txt=third_party/bearssl/LICENSE.txt \
 	LICENSES/Terminus-OFL-1.1.txt=kernel/graphics/font/OFL.TXT \

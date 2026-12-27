@@ -4,6 +4,11 @@ KEMOS release images contain the components below. The license texts are in the
 LICENSES directory of the image. The complete corresponding source of each release is the
 tag of the same version at https://github.com/K16858/kemos.
 
+MikanOS (parts of the loader and kernel, modified; in EFI/BOOT/BOOTX64.EFI and kernel.elf)
+  Copyright (c) Kota Uchida and MikanOS contributors
+  Apache License 2.0: LICENSES/Apache-2.0.txt
+  Upstream: https://github.com/uchan-nos/mikanos
+
 TinyCC 0.9.28rc (/bin/tcc, lib/tcc in sdk.tar)
   Copyright (c) 2001-2004 Fabrice Bellard and TinyCC contributors
   GNU LGPL 2.1 or later: LICENSES/LGPL-2.1.txt
