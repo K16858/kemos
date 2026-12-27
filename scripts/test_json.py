@@ -467,6 +467,11 @@ def wait_screen(k, want, what):
         time.sleep(0.1)
 
 
+def screen_size(k):
+    doc = screen_rows(k)
+    return doc["columns"], len(doc["rows"])
+
+
 def send_keys(k, data):
     check_doc(k.call("rawkeys " + data.encode("latin1").hex()), True)
 
@@ -484,9 +489,9 @@ def raw_released(k):
 
 def term_checks(k, report):
     def raw_roundtrip():
+        size = "    size %dx%d" % screen_size(k)
         pid = k.call("run -b termtest")["pid"]
-        doc = wait_screen(k, lambda d: d["rows"][2] == "    size 80x25",
-                          "termtest output")
+        doc = wait_screen(k, lambda d: d["rows"][2] == size, "termtest output")
         assert doc["rows"][4] == "rev!", doc["rows"][:6]
         assert not doc["cursor_enabled"], "cursor not hidden"
         assert (doc["cursor_row"], doc["cursor_column"]) == (4, 4), doc
@@ -511,6 +516,7 @@ def term_checks(k, report):
 
 
 JP_EDIT_FIRST = "日本語テキスト"
+JP_MORE_CHARS = 100
 EDIT_BIG_LINES = 40000
 EDIT_BIG_SIZE = sum(len("line %d\n" % i) for i in range(1, EDIT_BIG_LINES + 1))
 CTRL_L = "\x0c"
@@ -536,7 +542,7 @@ def edit_checks(k, report):
         while k.call("rawkeys " + CTRL_L.encode().hex())["ok"] is False:
             assert time.time() < deadline, "edit never entered raw mode"
             time.sleep(0.2)
-        settle(lambda d: d["rows"][23].startswith(" " + path), "status line")
+        settle(lambda d: d["rows"][-2].startswith(" " + path), "status line")
         return pid
 
     def wait_exit(pid):
@@ -552,7 +558,7 @@ def edit_checks(k, report):
         return doc["content"]
 
     def status(text):
-        return lambda d: text in d["rows"][23]
+        return lambda d: text in d["rows"][-2]
 
     def basic():
         pid = start("/jt_edit.txt")
@@ -574,7 +580,7 @@ def edit_checks(k, report):
         send_keys(k, "Z")
         settle(status("[modified]"), "modified flag")
         send_keys(k, "\x11")
-        wait_screen(k, lambda d: "Ctrl+Q again" in d["rows"][24], "quit prompt")
+        wait_screen(k, lambda d: "Ctrl+Q again" in d["rows"][-1], "quit prompt")
         assert pid in task_ids(k), "edit quit without confirmation"
         send_keys(k, "\x11")
         wait_exit(pid)
@@ -585,14 +591,14 @@ def edit_checks(k, report):
     def large():
         pid = start("/edit_big.txt")
         settle(lambda d: d["rows"][0] == "line 1" and
-               "Ln 1/%d" % (EDIT_BIG_LINES + 1) in d["rows"][23],
+               "Ln 1/%d" % (EDIT_BIG_LINES + 1) in d["rows"][-2],
                "large file loaded")
         send_keys(k, "\x07%d\r" % EDIT_BIG_LINES)
-        settle(lambda d: "Ln %d/" % EDIT_BIG_LINES in d["rows"][23] and
+        settle(lambda d: "Ln %d/" % EDIT_BIG_LINES in d["rows"][-2] and
                any(r == "line %d" % EDIT_BIG_LINES for r in d["rows"]),
                "goto last line")
         send_keys(k, "\x1b[FX\x13")
-        settle(lambda d: "bytes written" in d["rows"][24], "saved")
+        settle(lambda d: "bytes written" in d["rows"][-1], "saved")
         send_keys(k, "\x11")
         wait_exit(pid)
         doc = k.call("ls /")
@@ -605,7 +611,7 @@ def edit_checks(k, report):
     def japanese():
         pid = start("/jp_edit.txt")
         settle(lambda d: d["rows"][0] == JP_EDIT_FIRST and d["rows"][1] == "abc"
-               and "Ln 1/3 Col 1" in d["rows"][23], "japanese text")
+               and "Ln 1/3 Col 1" in d["rows"][-2], "japanese text")
         for keys, col in (("\x1b[C\x1b[C", "Ln 1/3 Col 5"),
                           ("\x1b[D", "Ln 1/3 Col 3"),
                           ("\x1b[B", "Ln 2/3 Col 3"),
@@ -614,17 +620,17 @@ def edit_checks(k, report):
             settle(status(col), "cursor %r" % keys)
         send_utf8(k, "は")
         settle(lambda d: d["rows"][0] == "日は本語テキスト" and
-               "Ln 1/3 Col 5" in d["rows"][23], "inserted character")
+               "Ln 1/3 Col 5" in d["rows"][-2], "inserted character")
         send_keys(k, "\x7f")
         settle(lambda d: d["rows"][0] == JP_EDIT_FIRST and
-               "Ln 1/3 Col 3" in d["rows"][23], "backspace removed a whole character")
+               "Ln 1/3 Col 3" in d["rows"][-2], "backspace removed a whole character")
         send_keys(k, "\x1b[3~")
         settle(lambda d: d["rows"][0] == "日語テキスト", "delete removed a whole character")
         send_utf8(k, "\U0001F600漢")
         settle(lambda d: d["rows"][0] == "日\U0001F600漢語テキスト" and
-               "Ln 1/3 Col 7" in d["rows"][23], "non-BMP and wide characters")
+               "Ln 1/3 Col 7" in d["rows"][-2], "non-BMP and wide characters")
         send_keys(k, "\x13")
-        settle(lambda d: "bytes written" in d["rows"][24], "saved")
+        settle(lambda d: "bytes written" in d["rows"][-1], "saved")
         send_keys(k, "\x11")
         wait_exit(pid)
         assert cat("/jp_edit.txt") == "日\U0001F600漢語テキスト\nabc\n", cat("/jp_edit.txt")
@@ -642,14 +648,14 @@ def type_keys(k, data):
 
 def scrollback_checks(k, report):
     def scroll():
-        check_doc(k.call("screen"), True)
+        page = screen_size(k)[1] - 1
         type_keys(k, PAGE_UP)
         doc = k.call("screen")
         check_doc(doc, True)
-        assert doc["view_offset"] == 24, doc["view_offset"]
+        assert doc["view_offset"] == page, doc["view_offset"]
         assert any("view_offset: 0" in r for r in doc["rows"]), doc["rows"]
         type_keys(k, PAGE_UP * 2 + PAGE_DOWN)
-        assert k.call("screen")["view_offset"] == 24
+        assert k.call("screen")["view_offset"] == page
         type_keys(k, PAGE_UP + "\x15")
         assert k.call("screen")["view_offset"] == 0, "key press stayed scrolled"
         type_keys(k, PAGE_DOWN * 3)
@@ -697,6 +703,8 @@ def utf8_checks(k, report, machine):
             data += k.read_quiet()
         return data
 
+    columns = screen_size(k)[0]
+    head = (columns - 1) // 2
     check_doc(k.call("mode human"), True)
     try:
         type_line(b"echo ", "日本語テキスト".encode(), b"\r")
@@ -710,15 +718,15 @@ def utf8_checks(k, report, machine):
         type_line(b"echo a\xffb\xe3\x81\r")
         type_line(b"cat /" + "日".encode(), b"\t", b"\r")
         type_line("cat /日本語.txt\r".encode())
-        type_line(b"echo a", "あ".encode() * 45, b"\r")
+        type_line(b"echo a", "あ".encode() * (head + 6), b"\r")
     finally:
         k.reenter_machine_mode()
 
     def display():
         rows = screen_rows(k)["rows"]
         assert "テスト内容" in rows, rows
-        assert "a" + "あ" * 39 in rows and "あ" * 6 in rows, rows
-        return "fullwidth text wraps at 80 cells without splitting a glyph"
+        assert "a" + "あ" * head in rows and "あ" * 6 in rows, rows
+        return "fullwidth text wraps at %d cells without splitting a glyph" % columns
     report.run("console utf-8 display", display)
 
     def editing():
@@ -771,6 +779,11 @@ def output_checks(k, report):
                 what, doc["rows"])
 
     def more_file():
+        page = screen_size(k)[1] - 1
+
+        def span(first):
+            return "%d-%d/%d" % (first, first + page - 1, EDIT_BIG_LINES)
+
         pid = k.call("run -b more /edit_big.txt")["pid"]
         deadline = time.time() + 30
         while k.call("rawkeys " + CTRL_L.encode().hex())["ok"] is False:
@@ -778,19 +791,19 @@ def output_checks(k, report):
             time.sleep(0.2)
 
         def status(text):
-            return lambda d: text in d["rows"][24]
+            return lambda d: text in d["rows"][-1]
 
         more_screen(lambda d: d["rows"][0] == "line 1" and
-                    status("1-24/%d" % EDIT_BIG_LINES)(d), "first page")
+                    status(span(1))(d), "first page")
         for keys, want in (
-                (" ", "25-48/"),
-                ("b", "1-24/"),
-                ("\r", "2-25/"),
-                ("\x1b[6~", "26-49/"),
-                ("\x1b[5~", "2-25/"),
-                ("\x1b[A", "1-24/"),
+                (" ", span(page + 1)),
+                ("b", span(1)),
+                ("\r", span(2)),
+                ("\x1b[6~", span(page + 2)),
+                ("\x1b[5~", span(2)),
+                ("\x1b[A", span(1)),
                 ("\x1b[F", "(END)"),
-                ("\x1b[H", "1-24/")):
+                ("\x1b[H", span(1))):
             send_keys(k, keys)
             more_screen(status(want), "status %r after %r" % (want, keys))
         send_keys(k, "/line 123\r")
@@ -811,14 +824,15 @@ def output_checks(k, report):
     report.run("more file", more_file)
 
     def more_pipe():
+        page = screen_size(k)[1] - 1
         check_doc(k.call("mode human"), True)
         try:
             k.read_quiet(0.5)
             k.send(b"run tail /edit_big.txt 0 | run more\r")
-            data = k.read_until(b"(stdin)  1-24/", timeout=30)
-            assert b"line 24" in data, data
+            data = k.read_until(b"(stdin)  1-%d/" % page, timeout=30)
+            assert b"line %d" % page in data, data
             k.send(b" ")
-            k.read_until(b"(stdin)  25-48/")
+            k.read_until(b"(stdin)  %d-%d/" % (page + 1, 2 * page))
             k.send(b"q")
             data = k.read_until(b"exit_code: 0")
             k.read_until(b"> ")
@@ -828,17 +842,21 @@ def output_checks(k, report):
     report.run("more pipe", more_pipe)
 
     def more_japanese():
+        # more wraps one column short of the screen.
+        per_row = (screen_size(k)[0] - 1) // 2
+        wrapped = ["あ" * min(per_row, JP_MORE_CHARS - i)
+                   for i in range(0, JP_MORE_CHARS, per_row)] + ["終わり"]
         pid = k.call("run -b more /jp_more.txt")["pid"]
         deadline = time.time() + 30
         while k.call("rawkeys " + CTRL_L.encode().hex())["ok"] is False:
             assert time.time() < deadline, "more never entered raw mode"
             time.sleep(0.2)
-        doc = more_screen(lambda d: d["rows"][0] == "あ" * 39 and
-                          d["rows"][1] == "あ" * 11 and d["rows"][2] == "終わり",
+        doc = more_screen(lambda d: d["rows"][:len(wrapped)] == wrapped,
                           "wrapped japanese lines")
-        assert "1-3/3" in doc["rows"][24], doc["rows"][24]
+        total = "1-%d/%d" % (len(wrapped), len(wrapped))
+        assert total in doc["rows"][-1], doc["rows"][-1]
         send_utf8(k, "/わり\r")
-        more_screen(lambda d: "Pattern not found" not in d["rows"][24],
+        more_screen(lambda d: "Pattern not found" not in d["rows"][-1],
                     "japanese search")
         send_keys(k, "q")
         deadline = time.time() + 10
@@ -1983,8 +2001,9 @@ def keypad_checks(report, machine):
                         mon.sendall(("sendkey %s\n" % key).encode())
                         time.sleep(0.3)
                         continue
+                    size = "    size %dx%d" % screen_size(k)
                     k.call("run -b termtest")
-                    wait_screen(k, lambda d: d["rows"][2] == "    size 80x25",
+                    wait_screen(k, lambda d: d["rows"][2] == size,
                                 "termtest output")
                     mon.sendall(("sendkey %s\n" % key).encode())
                     wait_screen(k, lambda d: d["rows"][7] == "got %d: %s" % (
@@ -3162,7 +3181,7 @@ def main():
             f.writelines("line %d\n" % i for i in range(1, EDIT_BIG_LINES + 1))
         mocks.files.append(("edit_big.txt", big))
         for name, text in (("jp_edit.txt", JP_EDIT_FIRST + "\nabc\n"),
-                           ("jp_more.txt", "あ" * 50 + "\n終わり\n"),
+                           ("jp_more.txt", "あ" * JP_MORE_CHARS + "\n終わり\n"),
                            ("ホスト.txt", "ホストの内容\n")):
             path = os.path.join(tmp.name, "host_" + name.encode().hex())
             with open(path, "w", encoding="utf-8") as f:
