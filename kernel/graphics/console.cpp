@@ -33,7 +33,12 @@ Console::Console(PixelWriter& writer, const PixelColor& fg_color,
       cells_{nullptr},
       history_start_{0},
       history_count_{0},
-      view_offset_{0} {
+      view_offset_{0},
+      preedit_{},
+      popup_{},
+      status_{},
+      spans_{},
+      span_count_{0} {
   const size_t screen = static_cast<size_t>(rows) * columns;
   const size_t history = static_cast<size_t>(kHistoryLines) * columns;
   const size_t bytes = (screen + history) * (sizeof(char32_t) + sizeof(bool)) +
@@ -273,7 +278,7 @@ void Console::HideCursor() {
 
 void Console::BlinkCursor() {
   InterruptGuard guard;
-  if (!cursor_enabled_ || view_offset_ != 0) {
+  if (!cursor_enabled_ || view_offset_ != 0 || preedit_[0] != '\0') {
     return;
   }
   cursor_visible_ = !cursor_visible_;
@@ -325,6 +330,10 @@ void Console::MarkAllDirty() {
 }
 
 void Console::Flush() {
+  for (int i = 0; i < span_count_; ++i) {
+    MarkDirty(spans_[i].row, spans_[i].from, spans_[i].to);
+  }
+  span_count_ = 0;
   for (int row = 0; row < rows_; ++row) {
     for (int col = dirty_from_[row]; col < dirty_to_[row]; ++col) {
       if (col == dirty_from_[row] || Cell(row, col) != kWideTail) {
@@ -334,6 +343,7 @@ void Console::Flush() {
     dirty_from_[row] = columns_;
     dirty_to_[row] = 0;
   }
+  DrawOverlay();
   NotifyUpdate();
 }
 

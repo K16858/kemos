@@ -40,6 +40,13 @@ class Console {
         int CursorColumn() const { return cursor_column_; }
         bool CursorEnabled() const { return cursor_enabled_; }
         void SetUpdateHook(void (*hook)()) { update_hook_ = hook; }
+        // UTF-8 text drawn over the screen without changing its cells: preedit
+        // at the cursor, popup near it, status at the top right. "" hides one.
+        void SetOverlay(const char* preedit, const char* popup,
+                        const char* status);
+        const char* Preedit() const { return preedit_; }
+        const char* Popup() const { return popup_; }
+        const char* Status() const { return status_; }
 
     private:
         void NewLine();
@@ -60,6 +67,10 @@ class Console {
         void MarkAllDirty();
         void Flush();
         void NotifyUpdate();
+        static int OverlayCells(const char* s);
+        int DrawOverlayText(const char* s, int row, int col);
+        void AddOverlaySpan(int row, int from, int to);
+        void DrawOverlay();
 
         PixelWriter& writer_;
         const PixelColor fg_color_, bg_color_;
@@ -85,4 +96,11 @@ class Console {
         int history_start_;
         int history_count_;
         int view_offset_;
+        static const int kOverlaySpans = 16;
+        struct Span { int row, from, to; };
+        char preedit_[256];
+        char popup_[512];
+        char status_[8];
+        Span spans_[kOverlaySpans];
+        int span_count_;
 };
