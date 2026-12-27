@@ -1,0 +1,7 @@
+SKK-JISYO.L (large SKK dictionary, EUC-JP, unmodified)
+Source: https://github.com/skk-dev/dict (commit 0a164e6b990c5eb5b59eb7d8789f08865dc2f644)
+Copyright (C) SKK Development Team and contributors (see the file header).
+License: GNU General Public License version 2 or later (COPYING).
+
+scripts/make_skk.py converts it at build time into /lib/skk.dic (UTF-8,
+annotations removed), which ships with /lib/skk.COPYING on the system volume.
