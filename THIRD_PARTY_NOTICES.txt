@@ -1,0 +1,39 @@
+KEMOS third-party notices
+
+KEMOS release images contain the components below. The license texts are in the
+LICENSES directory of the image. The complete corresponding source of each release is the
+tag of the same version at https://github.com/K16858/kemos.
+
+TinyCC 0.9.28rc (/bin/tcc, lib/tcc in sdk.tar)
+  Copyright (c) 2001-2004 Fabrice Bellard and TinyCC contributors
+  GNU LGPL 2.1 or later: LICENSES/LGPL-2.1.txt
+  Source: third_party/tinycc (upstream https://repo.or.cz/tinycc.git)
+
+TinyCC runtime library (lib/tcc/libtcc1.a in sdk.tar)
+  Copyright (C) Free Software Foundation, Inc. and TinyCC contributors
+  libtcc1.c: GNU GPL 2 or later with a linking exception: LICENSES/GPL-2.0.txt
+  atomic.S: GNU GPL 3 or later with the GCC Runtime Library Exception 3.1:
+  LICENSES/GPL-3.0.txt, LICENSES/GCC-exception-3.1.txt
+  Other files: GNU LGPL 2.1 or later: LICENSES/LGPL-2.1.txt
+  Source: third_party/tinycc/lib
+
+BearSSL (in kernel.elf)
+  Copyright (c) 2016 Thomas Pornin <pornin@bolet.org>
+  MIT License: LICENSES/BearSSL.txt
+  Source: third_party/bearssl
+
+Terminus Font 8x16, converted to a bitmap table (in kernel.elf)
+  Copyright (C) 2020 Dimitar Toshkov Zhekov, Reserved Font Name "Terminus Font"
+  SIL Open Font License 1.1: LICENSES/Terminus-OFL-1.1.txt
+  Source: kernel/graphics/font/ter-u16n.bdf
+
+GNU Unifont 18.0.02, Japanese variant, subset (in kernel.elf)
+  Copyright (C) 1998-2026 Roman Czyborra, Paul Hardy and others
+  SIL Open Font License 1.1, or GNU GPL 2 or later with the font embedding
+  exception: LICENSES/Unifont.txt, LICENSES/Unifont-OFL-1.1.txt
+  Source: kernel/graphics/font/mkunifont.py
+
+EDK II MdePkg libraries (in EFI/BOOT/BOOTX64.EFI)
+  Copyright (c) 2019, TianoCore and contributors
+  BSD-2-Clause-Patent: LICENSES/EDK2.txt
+  Source: https://github.com/tianocore/edk2 (tag edk2-stable202208)
