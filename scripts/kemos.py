@@ -177,7 +177,9 @@ class Kemos:
         self._buf.clear()
         while marker not in data:
             data += self._recv(deadline, repr(marker))
-        return data
+        end = data.index(marker) + len(marker)
+        self._buf += data[end:]
+        return data[:end]
 
     def read_quiet(self, quiet=0.4):
         """Raw bytes received until the console has been silent for `quiet` seconds."""
