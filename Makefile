@@ -122,7 +122,7 @@ $(LOADER_EFI): $(LOADER_SRC) $(LOADER_DIR)/Loader.inf $(LOADER_DIR)/LoaderPkg.ds
 		ln -s $(LOADER_DIR) $(EDK2_DIR)/LoaderPkg; \
 	fi
 	@cd $(EDK2_DIR) && \
-		bash -c "source edksetup.sh > /dev/null 2>&1 && build" || \
+		bash -c "source edksetup.sh > /dev/null 2>&1 && build -p LoaderPkg/LoaderPkg.dsc -a X64 -t CLANG38 -b DEBUG" || \
 		(echo "[ERROR] Build failed"; exit 1)
 
 # === カーネルビルド ===
