@@ -17,7 +17,6 @@ enum {
   kMaxStages = 4,
   kMaxArgs = 16,
   kMaxCandidates = 64,
-  kScrollPage = 24,
   kShiftModifier = 2,
   kOutMax = 8192,
 };
@@ -187,7 +186,8 @@ static void recall(int older) {
 
 static void navigate(char final, unsigned param, unsigned modifier) {
   if (final == '~' && modifier == kShiftModifier && (param == 5 || param == 6)) {
-    term_scroll(param == 5 ? kScrollPage : -kScrollPage);
+    const int page = (int)(term_size() >> 16) - 1;
+    term_scroll(param == 5 ? page : -page);
     return;
   }
   term_scroll(0);
