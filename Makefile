@@ -10,6 +10,16 @@ BUILD_DIR := $(EDK2_DIR)/Build/LoaderX64/DEBUG_CLANG38/X64
 LOADER_EFI := $(BUILD_DIR)/Loader.efi
 KERNEL_ELF := kernel.elf
 DISK_IMG := disk.img
+LICENSE_FILES := THIRD_PARTY_NOTICES.txt=THIRD_PARTY_NOTICES.txt \
+	LICENSES/GPL-2.0.txt=LICENSES/GPL-2.0.txt \
+	LICENSES/GPL-3.0.txt=LICENSES/GPL-3.0.txt \
+	LICENSES/GCC-exception-3.1.txt=LICENSES/GCC-exception-3.1.txt \
+	LICENSES/EDK2.txt=LICENSES/EDK2.txt \
+	LICENSES/LGPL-2.1.txt=third_party/tinycc/COPYING \
+	LICENSES/BearSSL.txt=third_party/bearssl/LICENSE.txt \
+	LICENSES/Terminus-OFL-1.1.txt=kernel/graphics/font/OFL.TXT \
+	LICENSES/Unifont.txt=third_party/unifont/LICENSE \
+	LICENSES/Unifont-OFL-1.1.txt=third_party/unifont/OFL-1.1.txt
 
 # ソースディレクトリ
 LOADER_DIR := $(PROJECT_ROOT)/LoaderPkg
@@ -261,10 +271,12 @@ build: loader kernel
 disk: build $(DISK_IMG)
 	@echo "[DONE] Disk image created"
 
-$(DISK_IMG): Loader.efi $(KERNEL_ELF) $(USER_ELFS) $(SDK_TAR) $(SCRIPTS_DIR)/make_disk.py
+$(DISK_IMG): Loader.efi $(KERNEL_ELF) $(USER_ELFS) $(SDK_TAR) $(SCRIPTS_DIR)/make_disk.py \
+		$(foreach f,$(LICENSE_FILES),$(lastword $(subst =, ,$(f))))
 	@echo "[BUILD] Creating disk image..."
 	@python3 $(SCRIPTS_DIR)/make_disk.py $(DISK_IMG) --size-mib 64 \
-		--file EFI/BOOT/BOOTX64.EFI=Loader.efi --file kernel.elf=$(KERNEL_ELF) --file sdk.tar=$(SDK_TAR) --live || \
+		--file EFI/BOOT/BOOTX64.EFI=Loader.efi --file kernel.elf=$(KERNEL_ELF) --file sdk.tar=$(SDK_TAR) \
+		$(addprefix --file ,$(LICENSE_FILES)) --live || \
 		(echo "[ERROR] Disk image creation failed"; exit 1)
 
 # === QEMU実行 ===
